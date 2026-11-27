@@ -9,7 +9,15 @@
  * Used both as a CLI (for the token-usage skill) and imported by the
  * token_dashboard sidecar.
  */
-import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -56,8 +64,119 @@ const CANONICAL_DISPLAY_NAMES = {
   'unknown': 'Unknown Model',
 };
 
-// Public API reference pricing (USD per 1M tokens: [uncachedInput, cacheRead, output])
-export function getModelPricingPerMillion(modelId) {
+// ---------------------------------------------------------------------------
+// Plugin data directory & configurable pricing (${PLUGIN_DATA}/pricing.json)
+// ---------------------------------------------------------------------------
+export function getPluginDataDir() {
+  return (
+    process.env.TOKEN_TRACKER_DATA_DIR ||
+    process.env.ANTIGRAVITY_PLUGIN_DATA_DIR ||
+    join(homedir(), '.gemini', 'antigravity', 'plugin_data', 'token-tracker')
+  );
+}
+
+export function getPricingFilePath() {
+  return join(getPluginDataDir(), 'pricing.json');
+}
+
+function getDiskCachePath() {
+  return join(getPluginDataDir(), 'transcript-cache-v1.json');
+}
+
+function sanitizePricingEntry(entry) {
+  if (!entry || typeof entry !== 'object') return null;
+  const input = Number(entry.input);
+  const cacheRead = Number(entry.cacheRead);
+  const output = Number(entry.output);
+  if (!Number.isFinite(input) || input < 0) return null;
+  if (!Number.isFinite(cacheRead) || cacheRead < 0) return null;
+  if (!Number.isFinite(output) || output < 0) return null;
+  return { input, cacheRead, output };
+}
+
+let pricingState = {
+  loadedPath: '',
+  mtimeMs: -1,
+  models: {},
+  sortedKeys: [],
+};
+
+function reloadPricingOverridesIfNeeded() {
+  const pricingPath = getPricingFilePath();
+  let mtimeMs = 0;
+  try {
+    mtimeMs = statSync(pricingPath).mtimeMs;
+  } catch {
+    mtimeMs = 0;
+  }
+  if (pricingState.loadedPath === pricingPath && pricingState.mtimeMs === mtimeMs) {
+    return;
+  }
+  const models = {};
+  if (mtimeMs > 0) {
+    try {
+      const raw = JSON.parse(readFileSync(pricingPath, 'utf-8'));
+      const source = raw && typeof raw.models === 'object' && raw.models ? raw.models : raw;
+      if (source && typeof source === 'object') {
+        for (const [k, v] of Object.entries(source)) {
+          if (k === 'version' || k === 'updatedAt' || k === 'note') continue;
+          const clean = sanitizePricingEntry(v);
+          if (clean && k.trim()) {
+            models[k.trim().toLowerCase()] = clean;
+          }
+        }
+      }
+    } catch {
+      // Ignore malformed user pricing.json and fall back to defaults.
+    }
+  }
+  pricingState = {
+    loadedPath: pricingPath,
+    mtimeMs,
+    models,
+    sortedKeys: Object.keys(models).sort((a, b) => b.length - a.length),
+  };
+  aggCache.clear();
+}
+
+export function getPricingOverrides() {
+  reloadPricingOverridesIfNeeded();
+  return {
+    path: pricingState.loadedPath,
+    mtimeMs: pricingState.mtimeMs,
+    models: { ...pricingState.models },
+  };
+}
+
+export function savePricingOverrides(modelsMap = {}) {
+  const pricingPath = getPricingFilePath();
+  const dataDir = getPluginDataDir();
+  const cleanModels = {};
+  if (modelsMap && typeof modelsMap === 'object') {
+    for (const [k, v] of Object.entries(modelsMap)) {
+      const clean = sanitizePricingEntry(v);
+      if (clean && k.trim()) {
+        cleanModels[k.trim().toLowerCase()] = clean;
+      }
+    }
+  }
+  mkdirSync(dataDir, { recursive: true });
+  const payload = {
+    version: 1,
+    updatedAt: new Date().toISOString(),
+    note: 'Custom model pricing in USD per 1M tokens: input (uncached), cacheRead, output. Keys match exact model IDs or case-insensitive substrings.',
+    models: cleanModels,
+  };
+  const tmpPath = `${pricingPath}.${process.pid}.tmp`;
+  writeFileSync(tmpPath, JSON.stringify(payload, null, 2) + '\n', 'utf-8');
+  renameSync(tmpPath, pricingPath);
+  pricingState.mtimeMs = -1;
+  reloadPricingOverridesIfNeeded();
+  return getPricingOverrides();
+}
+
+// Built-in public API reference pricing (USD per 1M tokens: input, cacheRead, output)
+export function getDefaultPricingPerMillion(modelId) {
   const id = String(modelId || '').toLowerCase();
   if (id.includes('opus')) return { input: 5.0, cacheRead: 0.5, output: 25.0 };
   if (id.includes('sonnet')) return { input: 3.0, cacheRead: 0.3, output: 15.0 };
@@ -78,15 +197,33 @@ export function getModelPricingPerMillion(modelId) {
   return { input: 1.25, cacheRead: 0.125, output: 10.0 };
 }
 
+function lookupPricingWithMeta(modelId) {
+  if (pricingState.mtimeMs === -1) reloadPricingOverridesIfNeeded();
+  const id = String(modelId || '').toLowerCase();
+  const def = getDefaultPricingPerMillion(id);
+  if (pricingState.models[id]) {
+    return { ...pricingState.models[id], isCustom: true, matchedRule: id, defaultPricing: def };
+  }
+  for (const key of pricingState.sortedKeys) {
+    if (id.includes(key)) {
+      return { ...pricingState.models[key], isCustom: true, matchedRule: key, defaultPricing: def };
+    }
+  }
+  return { ...def, isCustom: false, matchedRule: null, defaultPricing: def };
+}
+
+export function getModelPricingPerMillion(modelId) {
+  const p = lookupPricingWithMeta(modelId);
+  return { input: p.input, cacheRead: p.cacheRead, output: p.output };
+}
+
 export function estimateCostUsd(modelId, inputTokens, cacheReadTokens, outputTokens) {
   const p = getModelPricingPerMillion(modelId);
-  const estCostUsd =
-    ((inputTokens || 0) * p.input +
-      (cacheReadTokens || 0) * p.cacheRead +
-      (outputTokens || 0) * p.output) /
-    1_000_000;
+  const freshCostUsd = ((inputTokens || 0) * p.input + (outputTokens || 0) * p.output) / 1_000_000;
+  const cacheCostUsd = ((cacheReadTokens || 0) * p.cacheRead) / 1_000_000;
+  const estCostUsd = freshCostUsd + cacheCostUsd;
   const savedByCacheUsd = ((cacheReadTokens || 0) * Math.max(0, p.input - p.cacheRead)) / 1_000_000;
-  return { estCostUsd, savedByCacheUsd };
+  return { estCostUsd, freshCostUsd, savedByCacheUsd };
 }
 
 export function normalizeModelId(rawModel, fallbackSettingsLabel) {
@@ -155,11 +292,100 @@ export function shiftDateKey(dateKey, deltaDays) {
   return `${yy}-${mm}-${dd}`;
 }
 
-// Per-file parse cache keyed by path -> { mtimeMs, size, records }
+// Per-file parse cache keyed by path -> { mtimeMs, size, convId, product, snippet, records }
 const fileCache = new Map();
+let diskCacheLoaded = false;
+let diskCacheDirty = false;
+let cacheMutationSeq = 0;
+
+// In-memory O(1) aggregation cache keyed by query options -> { snapshotSig, stats }
+const aggCache = new Map();
+const MAX_AGG_CACHE = 16;
 
 // Optional SQLite metadata cache for conversation titles & parent links
 let metaCache = { loadedAt: 0, byId: new Map() };
+
+function getTimezoneKey() {
+  const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'Local';
+  return `${tz}:${new Date().getTimezoneOffset()}`;
+}
+
+function hydrateDiskCacheOnce(tzKey) {
+  if (diskCacheLoaded) return;
+  diskCacheLoaded = true;
+  const cachePath = getDiskCachePath();
+  try {
+    if (!existsSync(cachePath)) return;
+    const raw = JSON.parse(readFileSync(cachePath, 'utf-8'));
+    if (!raw || raw.v !== 1 || raw.tz !== tzKey || !raw.files || typeof raw.files !== 'object') {
+      return;
+    }
+    for (const [filePath, entry] of Object.entries(raw.files)) {
+      if (!entry || !Array.isArray(entry.r)) continue;
+      const convId = entry.c || '';
+      const product = entry.p || 'antigravity';
+      const snippet = entry.u || '';
+      const records = entry.r.map((row) => ({
+        conversationId: convId,
+        product,
+        createdAt: row[7] || '',
+        tsMs: row[0] || 0,
+        date: row[1] || '',
+        hour: row[2] || 0,
+        model: row[3] || 'unknown',
+        inputTokens: row[4] || 0,
+        cacheReadTokens: row[5] || 0,
+        outputTokens: row[6] || 0,
+        firstUserSnippet: snippet,
+      }));
+      fileCache.set(filePath, {
+        mtimeMs: entry.m || 0,
+        size: entry.s || 0,
+        convId,
+        product,
+        snippet,
+        records,
+      });
+    }
+  } catch {
+    // Non-fatal: corrupt or unreadable cache simply rebuilds incrementally.
+  }
+}
+
+function flushDiskCacheIfDirty(tzKey) {
+  if (!diskCacheDirty) return;
+  diskCacheDirty = false;
+  const cachePath = getDiskCachePath();
+  const dataDir = getPluginDataDir();
+  try {
+    mkdirSync(dataDir, { recursive: true });
+    const filesObj = {};
+    for (const [filePath, entry] of fileCache.entries()) {
+      filesObj[filePath] = {
+        m: entry.mtimeMs,
+        s: entry.size,
+        c: entry.convId,
+        p: entry.product,
+        u: entry.snippet,
+        r: entry.records.map((r) => [
+          r.tsMs,
+          r.date,
+          r.hour,
+          r.model,
+          r.inputTokens,
+          r.cacheReadTokens,
+          r.outputTokens,
+          r.createdAt,
+        ]),
+      };
+    }
+    const tmpPath = `${cachePath}.${process.pid}.tmp`;
+    writeFileSync(tmpPath, JSON.stringify({ v: 1, tz: tzKey, files: filesObj }), 'utf-8');
+    renameSync(tmpPath, cachePath);
+  } catch {
+    // Non-fatal if plugin data directory is read-only.
+  }
+}
 
 function parsePrimaryWorkspace(workspaceUrisRaw) {
   if (!workspaceUrisRaw || typeof workspaceUrisRaw !== 'string') return null;
@@ -172,13 +398,20 @@ function parsePrimaryWorkspace(workspaceUrisRaw) {
   }
   const first = uris.find((u) => typeof u === 'string' && u.trim());
   if (!first) return null;
-  let clean = first.trim().replace(/^file:\/\//, '');
-  try {
-    clean = decodeURIComponent(clean);
-  } catch {}
-  clean = clean.replace(/\/+$/, '');
+  let clean = first.trim();
+  if (clean.startsWith('file://')) {
+    try {
+      clean = fileURLToPath(clean);
+    } catch {
+      clean = clean.replace(/^file:\/\//, '');
+      try {
+        clean = decodeURIComponent(clean);
+      } catch {}
+    }
+  }
+  clean = clean.replace(/[/\\]+$/, '');
   if (!clean) return null;
-  const parts = clean.split('/').filter(Boolean);
+  const parts = clean.split(/[/\\]+/).filter(Boolean);
   const name = parts[parts.length - 1] || clean;
   return { path: clean, name };
 }
@@ -269,13 +502,18 @@ export function findAntigravityAppDirs() {
   return dirs;
 }
 
-function parseTranscriptFile(filePath, convId, product) {
-  let st;
-  try {
-    st = statSync(filePath);
-  } catch {
-    fileCache.delete(filePath);
-    return [];
+function parseTranscriptFile(filePath, convId, product, preStat = null) {
+  let st = preStat;
+  if (!st) {
+    try {
+      st = statSync(filePath);
+    } catch {
+      if (fileCache.delete(filePath)) {
+        diskCacheDirty = true;
+        cacheMutationSeq += 1;
+      }
+      return [];
+    }
   }
   const cached = fileCache.get(filePath);
   if (cached && cached.mtimeMs === st.mtimeMs && cached.size === st.size) {
@@ -344,14 +582,11 @@ function parseTranscriptFile(filePath, convId, product) {
     records.push({
       conversationId: convId,
       product,
-      stepIndex: Number(obj.step_index) || 0,
-      stepType: obj.type || 'PLANNER_RESPONSE',
       createdAt: obj.created_at,
       tsMs,
       date: dateKey,
       hour: toLocalHour(obj.created_at),
       model: modelId,
-      modelInferred: !obj.model,
       inputTokens,
       cacheReadTokens,
       outputTokens,
@@ -367,7 +602,16 @@ function parseTranscriptFile(filePath, convId, product) {
     }
   }
 
-  fileCache.set(filePath, { mtimeMs: st.mtimeMs, size: st.size, records });
+  fileCache.set(filePath, {
+    mtimeMs: st.mtimeMs,
+    size: st.size,
+    convId,
+    product,
+    snippet: firstUserSnippet,
+    records,
+  });
+  diskCacheDirty = true;
+  cacheMutationSeq += 1;
   return records;
 }
 
@@ -379,6 +623,7 @@ function emptyBucket() {
     freshTokens: 0,
     totalTokens: 0,
     estCostUsd: 0,
+    freshCostUsd: 0,
     savedByCacheUsd: 0,
     calls: 0,
     _convs: new Set(),
@@ -391,13 +636,14 @@ function addRecordToBucket(bucket, rec) {
   bucket.outputTokens += rec.outputTokens;
   bucket.freshTokens += rec.inputTokens + rec.outputTokens;
   bucket.totalTokens += rec.inputTokens + rec.cacheReadTokens + rec.outputTokens;
-  const { estCostUsd, savedByCacheUsd } = estimateCostUsd(
+  const { estCostUsd, freshCostUsd, savedByCacheUsd } = estimateCostUsd(
     rec.model,
     rec.inputTokens,
     rec.cacheReadTokens,
     rec.outputTokens
   );
   bucket.estCostUsd += estCostUsd;
+  bucket.freshCostUsd += freshCostUsd;
   bucket.savedByCacheUsd += savedByCacheUsd;
   bucket.calls += 1;
   bucket._convs.add(rec.conversationId);
@@ -410,6 +656,7 @@ function mergeBucketInto(target, src) {
   target.freshTokens += src.freshTokens;
   target.totalTokens += src.totalTokens;
   target.estCostUsd += src.estCostUsd;
+  target.freshCostUsd += src.freshCostUsd;
   target.savedByCacheUsd += src.savedByCacheUsd;
   target.calls += src.calls;
   for (const id of src._convs) target._convs.add(id);
@@ -424,6 +671,7 @@ function finalizeBucket(bucket) {
     freshTokens: bucket.freshTokens,
     totalTokens: bucket.totalTokens,
     estCostUsd: Number(bucket.estCostUsd.toFixed(4)),
+    freshCostUsd: Number(bucket.freshCostUsd.toFixed(4)),
     savedByCacheUsd: Number(bucket.savedByCacheUsd.toFixed(4)),
     calls: bucket.calls,
     conversations: bucket._convs.size,
@@ -469,6 +717,10 @@ export async function collectTokenStats(options = {}) {
     topConversationsLimit = 30,
   } = options;
 
+  reloadPricingOverridesIfNeeded();
+  const tzKey = getTimezoneKey();
+  hydrateDiskCacheOnce(tzKey);
+
   const appDirs = findAntigravityAppDirs();
   const convMeta = await loadConversationMetadata(appDirs);
   const lineageCache = new Map();
@@ -496,14 +748,12 @@ export async function collectTokenStats(options = {}) {
 
   const nowMs = Date.now();
   const fiveHoursAgoMs = nowMs - 5 * 3600 * 1000;
-  const rolling5hBucket = emptyBucket();
 
+  // Phase 1: Ultra-fast stat scan & incremental parse (1 statSync per file; 0 reads for unchanged files)
   const seenFiles = new Set();
-  const allRecords = [];
-  const calendarStartDate = shiftDateKey(today, -372);
-  const calendarByDayMap = new Map(); // date -> { total: bucket, models: Map<model, bucket> }
-  let calendarTotalTokens = 0;
+  const scannedEntries = [];
   let latestMtime = 0;
+  let totalBytes = 0;
   let totalTranscriptFiles = 0;
 
   for (const appDir of appDirs) {
@@ -519,56 +769,94 @@ export async function collectTokenStats(options = {}) {
       if (!entry.isDirectory()) continue;
       const convId = entry.name;
       const transcriptPath = join(brainDir, convId, '.system_generated', 'logs', 'transcript.jsonl');
-      if (!existsSync(transcriptPath)) continue;
+      let st;
+      try {
+        st = statSync(transcriptPath);
+      } catch {
+        continue;
+      }
       totalTranscriptFiles += 1;
+      totalBytes += st.size;
+      if (st.mtimeMs > latestMtime) latestMtime = st.mtimeMs;
       seenFiles.add(transcriptPath);
-      const recs = parseTranscriptFile(transcriptPath, convId, product);
-      const cached = fileCache.get(transcriptPath);
-      if (cached && cached.mtimeMs > latestMtime) {
-        latestMtime = cached.mtimeMs;
-      }
-      if (recs.length === 0) continue;
-
-      const lineage = getLineage(convId);
-      if (workspaceFilter) {
-        const wsKey = lineage.workspace?.path || '__unassigned__';
-        const wsName = lineage.workspace?.name || '';
-        if (wsKey !== workspaceFilter && wsName !== workspaceFilter) {
-          continue;
-        }
-      }
-
-      for (const r of recs) {
-        if (modelFilter) {
-          const disp = formatModelDisplayName(r.model).toLowerCase();
-          if (!r.model.toLowerCase().includes(modelFilter) && !disp.includes(modelFilter)) {
-            continue;
-          }
-        }
-        const recTs = r.tsMs || Date.parse(r.createdAt) || 0;
-        if (recTs >= fiveHoursAgoMs && recTs <= nowMs + 60_000) {
-          addRecordToBucket(rolling5hBucket, r);
-        }
-        if (r.date >= calendarStartDate && r.date <= today) {
-          if (!calendarByDayMap.has(r.date)) {
-            calendarByDayMap.set(r.date, { total: emptyBucket(), models: new Map() });
-          }
-          const calDay = calendarByDayMap.get(r.date);
-          addRecordToBucket(calDay.total, r);
-          if (!calDay.models.has(r.model)) calDay.models.set(r.model, emptyBucket());
-          addRecordToBucket(calDay.models.get(r.model), r);
-          calendarTotalTokens += r.inputTokens + r.cacheReadTokens + r.outputTokens;
-        }
-        if (startDate && r.date < startDate) continue;
-        if (endDate && r.date > endDate) continue;
-        allRecords.push(r);
+      const recs = parseTranscriptFile(transcriptPath, convId, product, st);
+      if (recs.length > 0) {
+        scannedEntries.push({ convId, recs });
       }
     }
   }
 
   // Evict deleted files from cache
   for (const k of fileCache.keys()) {
-    if (!seenFiles.has(k)) fileCache.delete(k);
+    if (!seenFiles.has(k)) {
+      fileCache.delete(k);
+      diskCacheDirty = true;
+      cacheMutationSeq += 1;
+    }
+  }
+
+  // Persist incremental transcript cache to disk if any file changed
+  flushDiskCacheIfDirty(tzKey);
+
+  // Phase 2: O(1) aggregation fast path when nothing changed since last query
+  const rolling5hMinute = Math.floor(nowMs / 60_000);
+  const snapshotSig = `${totalTranscriptFiles}|${Math.floor(latestMtime)}|${totalBytes}|${cacheMutationSeq}|${today}|${metaCache.loadedAt}|${pricingState.mtimeMs}|${rolling5hMinute}`;
+  const aggKey = JSON.stringify([
+    days ?? null,
+    date ?? null,
+    modelFilter ?? null,
+    workspaceFilter ?? null,
+    searchFilter ?? null,
+    topConversationsLimit,
+  ]);
+  const cachedAgg = aggCache.get(aggKey);
+  if (cachedAgg && cachedAgg.snapshotSig === snapshotSig) {
+    return cachedAgg.stats;
+  }
+
+  const rolling5hBucket = emptyBucket();
+  const allRecords = [];
+  const calendarStartDate = shiftDateKey(today, -372);
+  const calendarByDayMap = new Map(); // date -> { total: bucket, models: Map<model, bucket> }
+  let calendarTotalTokens = 0;
+  const allSeenModels = new Set();
+
+  for (const { convId, recs } of scannedEntries) {
+    const lineage = getLineage(convId);
+    if (workspaceFilter) {
+      const wsKey = lineage.workspace?.path || '__unassigned__';
+      const wsName = lineage.workspace?.name || '';
+      if (wsKey !== workspaceFilter && wsName !== workspaceFilter) {
+        continue;
+      }
+    }
+
+    for (const r of recs) {
+      allSeenModels.add(r.model);
+      if (modelFilter) {
+        const disp = formatModelDisplayName(r.model).toLowerCase();
+        if (!r.model.toLowerCase().includes(modelFilter) && !disp.includes(modelFilter)) {
+          continue;
+        }
+      }
+      const recTs = r.tsMs || Date.parse(r.createdAt) || 0;
+      if (recTs >= fiveHoursAgoMs && recTs <= nowMs + 60_000) {
+        addRecordToBucket(rolling5hBucket, r);
+      }
+      if (r.date >= calendarStartDate && r.date <= today) {
+        if (!calendarByDayMap.has(r.date)) {
+          calendarByDayMap.set(r.date, { total: emptyBucket(), models: new Map() });
+        }
+        const calDay = calendarByDayMap.get(r.date);
+        addRecordToBucket(calDay.total, r);
+        if (!calDay.models.has(r.model)) calDay.models.set(r.model, emptyBucket());
+        addRecordToBucket(calDay.models.get(r.model), r);
+        calendarTotalTokens += r.inputTokens + r.cacheReadTokens + r.outputTokens;
+      }
+      if (startDate && r.date < startDate) continue;
+      if (endDate && r.date > endDate) continue;
+      allRecords.push(r);
+    }
   }
 
   const totalsBucket = emptyBucket();
@@ -908,9 +1196,26 @@ export async function collectTokenStats(options = {}) {
     main: finalizeBucket(mainRoleBucket),
     subagent: finalizeBucket(subagentRoleBucket),
   };
-  const etag = `v3:${totalTranscriptFiles}:${Math.floor(latestMtime)}:${totals.totalTokens}:${rolling5h.totalTokens}:${calendarTotalTokens}:${totals.calls}:${startDate || ''}:${endDate || ''}:${modelFilter || ''}:${workspaceFilter || ''}:${searchFilter || ''}`;
 
-  return {
+  // Build active model pricing catalog (single source of truth for UI + pricing editor)
+  const pricingCatalog = {};
+  const catalogIds = new Set([...allSeenModels, ...Object.keys(pricingState.models)]);
+  for (const mId of catalogIds) {
+    const meta = lookupPricingWithMeta(mId);
+    pricingCatalog[mId] = {
+      displayName: formatModelDisplayName(mId),
+      input: meta.input,
+      cacheRead: meta.cacheRead,
+      output: meta.output,
+      isCustom: meta.isCustom,
+      matchedRule: meta.matchedRule,
+      defaultPricing: meta.defaultPricing,
+    };
+  }
+
+  const etag = `v4:${totalTranscriptFiles}:${Math.floor(latestMtime)}:${Math.floor(pricingState.mtimeMs)}:${totals.totalTokens}:${rolling5h.totalTokens}:${calendarTotalTokens}:${totals.calls}:${startDate || ''}:${endDate || ''}:${modelFilter || ''}:${workspaceFilter || ''}:${searchFilter || ''}`;
+
+  const result = {
     generatedAt: new Date().toISOString(),
     today,
     timezone: tz,
@@ -918,6 +1223,12 @@ export async function collectTokenStats(options = {}) {
     filter: { days, date, startDate, endDate, model, workspace, search },
     scannedFiles: totalTranscriptFiles,
     etag,
+    pricing: {
+      path: getPricingFilePath(),
+      overrideCount: Object.keys(pricingState.models).length,
+      overrides: { ...pricingState.models },
+      models: pricingCatalog,
+    },
     totals,
     rolling5h,
     roleSplit,
@@ -930,6 +1241,14 @@ export async function collectTokenStats(options = {}) {
     topConversations,
     topConversationTrees,
   };
+
+  if (aggCache.size >= MAX_AGG_CACHE) {
+    const oldestKey = aggCache.keys().next().value;
+    aggCache.delete(oldestKey);
+  }
+  aggCache.set(aggKey, { snapshotSig, stats: result });
+
+  return result;
 }
 
 // ---------------------------------------------------------------------------

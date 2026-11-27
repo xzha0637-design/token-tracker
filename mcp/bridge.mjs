@@ -206,11 +206,22 @@ async function exportCsv(opts = {}) {
   }
 }
 
+async function savePricing(models = {}) {
+  const connected = await connectPromise;
+  if (!connected) return false;
+  const result = await app.callServerTool({
+    name: 'save_pricing_config',
+    arguments: { models },
+  });
+  return !result?.isError;
+}
+
 window.__TOKEN_TRACKER_MCP__ = {
   isMcpApp: true,
   app,
   ready: connectPromise,
   exportCsv,
+  savePricing,
   copyText,
   onInitialArgs(fn) {
     applyInitialArgsFn = fn;

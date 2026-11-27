@@ -1,10 +1,10 @@
 {
   "name": "token-tracker",
   "displayName": "Token Tracker",
-  "version": "1.1.0",
-  "description": "Track daily Antigravity token usage broken down by model (uncached input, cache read, output, cache hit rate), with a full-page sidebar MCP App, live side-pane dashboard, and chat query skill.",
+  "version": "1.2.0",
+  "description": "Track daily Antigravity token usage by exact model (uncached input, cache read, output, cache hit rate, equivalent API value) with a zero-config MCP App across left sidebar, side panel, and inline chat cards.",
   "logo": "assets/logo.svg",
-  "repository": "https://github.com/xzha0637-design/antigravity_token_visable",
+  "repository": "https://github.com/xzha0637-design/token-tracker",
   "suggestedPrompts": [
     "今天 Antigravity 各模型一共花了多少 token？",
     "统计最近 7 天每天按模型拆分的 token 消耗",

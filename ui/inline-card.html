@@ -1,0 +1,366 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Token Tracker Summary</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --ic-bg: var(--color-background-primary, #ffffff);
+      --ic-subtle: var(--color-background-secondary, #f4f6f9);
+      --ic-fg: var(--color-text-primary, #111827);
+      --ic-fg-2: var(--color-text-secondary, #374151);
+      --ic-muted: var(--color-text-tertiary, var(--color-text-secondary, #6b7280));
+      --ic-border: var(--color-border-primary, rgba(15, 23, 42, 0.1));
+      --ic-divider: rgba(15, 23, 42, 0.07);
+      --ic-primary: #2563eb;
+      --ic-success: #10b981;
+      --ic-font: var(--font-sans, "Google Sans Flex", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif);
+    }
+    :root[data-theme="dark"] {
+      color-scheme: dark;
+      --ic-bg: var(--color-background-primary, #14161b);
+      --ic-subtle: var(--color-background-secondary, #1d2028);
+      --ic-fg: var(--color-text-primary, #f3f4f6);
+      --ic-fg-2: var(--color-text-secondary, #d1d5db);
+      --ic-muted: var(--color-text-tertiary, var(--color-text-secondary, #9ca3af));
+      --ic-border: var(--color-border-primary, rgba(255, 255, 255, 0.1));
+      --ic-divider: rgba(255, 255, 255, 0.08);
+      --ic-primary: #3b82f6;
+      --ic-success: #34d399;
+    }
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      background: transparent;
+      color: var(--ic-fg);
+      font-family: var(--ic-font);
+      font-size: 12.5px;
+      line-height: 1.45;
+      -webkit-font-smoothing: antialiased;
+    }
+    .hidden { display: none !important; }
+    .ic-card {
+      background: var(--ic-bg);
+      border: 1px solid var(--ic-border);
+      border-radius: 14px;
+      padding: 13px 15px 11px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .ic-head {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .ic-brand {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      min-width: 0;
+    }
+    .ic-live {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--ic-success);
+      flex: none;
+    }
+    .ic-title {
+      font-weight: 650;
+      font-size: 13.5px;
+      letter-spacing: -0.01em;
+    }
+    .ic-badge {
+      font-size: 11px;
+      color: var(--ic-muted);
+      background: var(--ic-subtle);
+      padding: 1px 8px;
+      border-radius: 999px;
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+    }
+    .ic-controls {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+    .ic-pills {
+      display: inline-flex;
+      padding: 2px;
+      background: var(--ic-subtle);
+      border-radius: 8px;
+      border: 1px solid var(--ic-divider);
+      gap: 1px;
+    }
+    .ic-pill {
+      border: none;
+      background: transparent;
+      color: var(--ic-muted);
+      font-family: inherit;
+      font-size: 11px;
+      font-weight: 500;
+      padding: 2px 7px;
+      border-radius: 6px;
+      cursor: pointer;
+    }
+    .ic-pill:hover { color: var(--ic-fg); }
+    .ic-pill.active {
+      background: var(--ic-bg);
+      color: var(--ic-fg);
+      font-weight: 650;
+      box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
+    }
+    .ic-hero {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 10px;
+      padding-bottom: 10px;
+      border-bottom: 1px solid var(--ic-divider);
+    }
+    .ic-hero-left {
+      display: flex;
+      align-items: baseline;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+    .ic-hero-val {
+      font-size: 24px;
+      font-weight: 700;
+      letter-spacing: -0.03em;
+      font-variant-numeric: tabular-nums;
+      line-height: 1.1;
+    }
+    .ic-hero-sub {
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--ic-muted);
+      font-variant-numeric: tabular-nums;
+    }
+    .ic-savings {
+      font-size: 10.5px;
+      font-weight: 600;
+      color: #059669;
+      background: rgba(16, 185, 129, 0.12);
+      padding: 2px 7px;
+      border-radius: 999px;
+      font-variant-numeric: tabular-nums;
+    }
+    :root[data-theme="dark"] .ic-savings {
+      color: #34d399;
+      background: rgba(52, 211, 153, 0.15);
+    }
+    .ic-mini-kpis {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 8px;
+    }
+    .ic-kpi {
+      background: var(--ic-subtle);
+      border-radius: 9px;
+      padding: 6px 9px;
+      min-width: 0;
+    }
+    .ic-kpi-l {
+      font-size: 10.5px;
+      color: var(--ic-muted);
+    }
+    .ic-kpi-v {
+      font-size: 12px;
+      font-weight: 650;
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .ic-chart-box {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .ic-chart-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 11px;
+      color: var(--ic-muted);
+    }
+    .ic-svg {
+      display: block;
+      width: 100%;
+      height: auto;
+      max-height: 108px;
+      overflow: visible;
+    }
+    .ic-bar-bg { fill: transparent; transition: fill 0.1s ease; }
+    .ic-bar-g:hover .ic-bar-bg { fill: var(--ic-subtle); }
+    .ic-base { stroke: var(--ic-divider); stroke-width: 1; }
+    .ic-axis {
+      font-family: var(--ic-font);
+      font-size: 9.5px;
+      fill: var(--ic-muted);
+      font-variant-numeric: tabular-nums;
+    }
+    .ic-spectrum {
+      display: flex;
+      width: 100%;
+      height: 6px;
+      border-radius: 999px;
+      overflow: hidden;
+      background: var(--ic-subtle);
+      gap: 1.5px;
+    }
+    .ic-seg { height: 100%; min-width: 3px; }
+    .ic-models {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .ic-mrow {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: 12px;
+      padding: 2px 0;
+    }
+    .ic-mleft {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      min-width: 0;
+    }
+    .ic-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      flex: none;
+    }
+    .ic-mname {
+      font-weight: 560;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .ic-mright {
+      display: flex;
+      align-items: baseline;
+      gap: 8px;
+      flex: none;
+      font-variant-numeric: tabular-nums;
+    }
+    .ic-mmeta {
+      font-size: 10.5px;
+      color: var(--ic-muted);
+    }
+    @media (max-width: 460px) {
+      .ic-mmeta { display: none; }
+    }
+    .ic-mval { font-size: 12px; font-weight: 650; }
+    .ic-mshare {
+      font-size: 11px;
+      color: var(--ic-muted);
+      min-width: 38px;
+      text-align: right;
+    }
+    .ic-more, .ic-empty {
+      text-align: center;
+      font-size: 11px;
+      color: var(--ic-muted);
+      padding: 4px 0;
+    }
+    .ic-foot {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding-top: 6px;
+      border-top: 1px solid var(--ic-divider);
+      font-size: 10.5px;
+      color: var(--ic-muted);
+    }
+    .ic-tooltip {
+      position: fixed;
+      z-index: 50;
+      pointer-events: none;
+      background: var(--ic-bg);
+      color: var(--ic-fg);
+      border: 1px solid var(--ic-border);
+      border-radius: 8px;
+      padding: 6px 9px;
+      font-size: 11px;
+      box-shadow: 0 8px 22px rgba(0, 0, 0, 0.18);
+      font-variant-numeric: tabular-nums;
+    }
+    .ic-tip-t { font-weight: 650; margin-bottom: 2px; }
+    .ic-tip-s { color: var(--ic-muted); font-size: 10.5px; margin-top: 1px; }
+  </style>
+</head>
+<body>
+  <div class="ic-card">
+    <div class="ic-head">
+      <div class="ic-brand">
+        <span class="ic-live"></span>
+        <span class="ic-title">Token Tracker</span>
+        <span class="ic-badge" id="ic-scope-badge">加载中…</span>
+      </div>
+      <div class="ic-controls">
+        <div class="ic-pills" id="ic-ranges" role="group" aria-label="时间范围">
+          <button type="button" class="ic-pill active" data-range="today">今日</button>
+          <button type="button" class="ic-pill" data-range="7d">7天</button>
+          <button type="button" class="ic-pill" data-range="30d">30天</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="ic-hero">
+      <div class="ic-hero-left">
+        <span class="ic-hero-val" id="ic-hero-val">—</span>
+        <span class="ic-hero-sub" id="ic-hero-sub"></span>
+        <span class="ic-savings hidden" id="ic-savings"></span>
+      </div>
+    </div>
+
+    <div class="ic-mini-kpis">
+      <div class="ic-kpi">
+        <div class="ic-kpi-l">未缓存输入</div>
+        <div class="ic-kpi-v" id="ic-m-input">—</div>
+      </div>
+      <div class="ic-kpi">
+        <div class="ic-kpi-l">缓存读取 (命中率)</div>
+        <div class="ic-kpi-v" id="ic-m-cache">—</div>
+      </div>
+      <div class="ic-kpi">
+        <div class="ic-kpi-l">模型输出 · 调用</div>
+        <div class="ic-kpi-v" id="ic-m-output">—</div>
+      </div>
+    </div>
+
+    <div class="ic-chart-box">
+      <div class="ic-chart-head">
+        <span id="ic-chart-title">趋势</span>
+        <span>悬停查看明细</span>
+      </div>
+      <div id="ic-chart"></div>
+    </div>
+
+    <div id="ic-spectrum" class="ic-spectrum hidden"></div>
+    <div id="ic-models" class="ic-models"></div>
+
+    <div class="ic-foot">
+      <span id="ic-foot-left">读取本地日志…</span>
+      <span>左侧栏 Plugins → Token Tracker 看完整看板</span>
+    </div>
+  </div>
+  <div id="ic-tooltip" class="ic-tooltip hidden"></div>
+  <!-- INLINE_BRIDGE_SLOT -->
+</body>
+</html>

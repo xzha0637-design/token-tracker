@@ -1249,3 +1249,236 @@ html, body {
   gap: 12px;
   font-variant-numeric: tabular-nums;
 }
+
+/* -------------------------------------------------------------------------
+   Responsive Wide-Screen 2-Column Layout & Narrow Topbar Polish
+   ------------------------------------------------------------------------- */
+.top-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+@media (max-width: 480px) {
+  .topbar {
+    padding: 8px 12px;
+    gap: 6px;
+  }
+  .live-label {
+    display: none;
+  }
+  .pill-btn {
+    padding: 3px 7px;
+    font-size: 11px;
+  }
+  .icon-btn {
+    padding: 0 6px;
+  }
+}
+
+@media (min-width: 1100px) {
+  .topbar {
+    padding: 11px 28px;
+  }
+  .container {
+    max-width: 1240px;
+    padding: 20px 28px 40px;
+    gap: 16px;
+  }
+  .top-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr);
+    gap: 16px;
+    align-items: stretch;
+  }
+  .top-grid > .surface {
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+  }
+  #tab-overview.active {
+    display: grid;
+    grid-template-columns: minmax(0, 1.12fr) minmax(0, 1fr);
+    gap: 16px;
+    align-items: start;
+  }
+  #tab-daily .daily-stack {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 14px;
+    align-items: start;
+  }
+  .ws-path {
+    max-width: 420px;
+  }
+}
+
+/* -------------------------------------------------------------------------
+   Pricing Configuration Modal
+   ------------------------------------------------------------------------- */
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  background: rgba(15, 23, 42, 0.45);
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+}
+
+.modal-card {
+  width: 100%;
+  max-width: 640px;
+  max-height: 84vh;
+  background: var(--tt-card);
+  border: 1px solid var(--tt-border);
+  border-radius: 16px;
+  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.25);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.modal-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 18px;
+  border-bottom: 1px solid var(--tt-divider);
+}
+
+.modal-title {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 650;
+}
+
+.modal-sub {
+  font-size: 11px;
+  color: var(--tt-fg-muted);
+  margin-top: 2px;
+  word-break: break-all;
+}
+
+.modal-body {
+  padding: 12px 18px;
+  overflow-y: auto;
+  flex: 1 1 auto;
+}
+
+.pricing-grid-head,
+.pricing-row {
+  display: grid;
+  grid-template-columns: minmax(140px, 1.8fr) repeat(3, minmax(66px, 0.75fr)) 28px;
+  gap: 8px;
+  align-items: center;
+}
+
+.pricing-grid-head {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--tt-fg-muted);
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--tt-divider);
+}
+
+.pricing-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding-top: 8px;
+}
+
+.pricing-input {
+  width: 100%;
+  border: 1px solid var(--tt-divider);
+  background: var(--tt-subtle);
+  color: var(--tt-fg);
+  font-family: var(--tt-mono);
+  font-size: 11.5px;
+  padding: 5px 8px;
+  border-radius: 7px;
+  outline: none;
+}
+
+.pricing-input:focus {
+  border-color: var(--tt-primary);
+  background: var(--tt-card);
+}
+
+.pricing-input.is-custom {
+  border-color: color-mix(in srgb, var(--tt-primary) 45%, transparent);
+}
+
+.pricing-model-label {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.pricing-model-name {
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.pricing-model-id {
+  font-family: var(--tt-mono);
+  font-size: 10.5px;
+  color: var(--tt-fg-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.pricing-add-btn {
+  margin-top: 10px;
+}
+
+.modal-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 12px 18px;
+  border-top: 1px solid var(--tt-divider);
+}
+
+.modal-foot-right {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.modal-status {
+  font-size: 11.5px;
+  color: var(--tt-fg-muted);
+}
+
+.primary-btn {
+  border: none;
+  background: var(--tt-primary);
+  color: #ffffff;
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  padding: 6px 14px;
+  border-radius: 8px;
+  cursor: pointer;
+  transition: opacity 0.14s ease;
+}
+
+.primary-btn:hover {
+  opacity: 0.9;
+}
+
+.icon-btn.has-override {
+  border-color: color-mix(in srgb, var(--tt-primary) 45%, transparent);
+  color: var(--tt-primary);
+}

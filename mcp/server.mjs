@@ -2,12 +2,12 @@
 /**
  * Token Tracker MCP App Server.
  *
- * Exposes the Token Tracker interactive dashboard as an Antigravity MCP App
- * with a `global` entrypoint (launchable directly from Plugins in the left
- * sidebar, full-page, without needing a conversation).
+ * Unified zero-config UI backend exposing Token Tracker across ALL 3 Antigravity surfaces:
+ *   1. Left sidebar → Plugins → Token Tracker (`global` full-page view)
+ *   2. Conversation Overview → Plugins & Side Panel `+` (`aux_pane` side-panel view)
+ *   3. Inline interactive card directly inside chat turns (`show_token_summary`)
  *
- * Reuses ../scripts/token_stats.mjs and ../sidecars/token_dashboard/* as the
- * single source of truth for both data computation and UI rendering.
+ * Reuses ../scripts/token_stats.mjs and ../ui/* as the single source of truth.
  */
 import { readFileSync, statSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
@@ -25,10 +25,20 @@ const __dirname = dirname(fileURLToPath(import.meta.url));
 const MCP_DIR = basename(__dirname) === 'dist' ? join(__dirname, '..') : __dirname;
 const PLUGIN_ROOT = join(MCP_DIR, '..');
 const STATS_SCRIPT_PATH = join(PLUGIN_ROOT, 'scripts', 'token_stats.mjs');
-const DASHBOARD_DIR = join(PLUGIN_ROOT, 'sidecars', 'token_dashboard');
+const UI_DIR = join(PLUGIN_ROOT, 'ui');
 const BRIDGE_BUNDLE_PATH = join(MCP_DIR, 'dist', 'bridge.bundle.js');
+const INLINE_BRIDGE_BUNDLE_PATH = join(MCP_DIR, 'dist', 'inline-bridge.bundle.js');
 
-const APP_URI = 'ui://token-tracker/dashboard.html';
+const DASHBOARD_URI = 'ui://token-tracker/dashboard.html';
+const INLINE_CARD_URI = 'ui://token-tracker/inline-card.html';
+
+// Parse optional --data-dir=<path> argument (passed via ${PLUGIN_DATA})
+for (const arg of process.argv.slice(2)) {
+  if (arg.startsWith('--data-dir=')) {
+    const dir = arg.slice('--data-dir='.length).trim();
+    if (dir) process.env.TOKEN_TRACKER_DATA_DIR = dir;
+  }
+}
 
 let cachedStatsModule = null;
 let cachedStatsMtime = 0;
@@ -85,10 +95,10 @@ function escapeInlineStyle(css) {
   return css.replace(/<\/style/gi, '<\\/style');
 }
 
-function buildSelfContainedHtml() {
-  const rawHtml = readFileSync(join(DASHBOARD_DIR, 'index.html'), 'utf-8');
-  const rawCss = readFileSync(join(DASHBOARD_DIR, 'styles.css'), 'utf-8');
-  const rawAppJs = readFileSync(join(DASHBOARD_DIR, 'app.js'), 'utf-8');
+function buildDashboardHtml() {
+  const rawHtml = readFileSync(join(UI_DIR, 'index.html'), 'utf-8');
+  const rawCss = readFileSync(join(UI_DIR, 'styles.css'), 'utf-8');
+  const rawAppJs = readFileSync(join(UI_DIR, 'app.js'), 'utf-8');
   const bridgeJs = readFileSync(BRIDGE_BUNDLE_PATH, 'utf-8');
 
   const bodyMatch = /<body[^>]*>([\s\S]*?)<\/body>/i.exec(rawHtml);
@@ -97,8 +107,7 @@ function buildSelfContainedHtml() {
     ''
   );
 
-  // Map MCP Apps host CSS tokens (--color-*, --font-sans) onto Token Tracker's
-  // theme variables, plus give the full-page global view comfortable breathing room.
+  // Map MCP Apps host CSS tokens (--color-*, --font-sans) onto Token Tracker's theme variables.
   const mcpThemeCss = `
 :root {
   --background: var(--color-background-secondary, var(--color-background-primary, #f6f7f9));
@@ -117,15 +126,6 @@ function buildSelfContainedHtml() {
   --secondary-foreground: var(--color-text-secondary, #d1d5db);
   --muted-foreground: var(--color-text-tertiary, var(--color-text-secondary, #8b949e));
   --border: var(--color-border-primary, rgba(255, 255, 255, 0.085));
-}
-
-html.mcp-global .container {
-  max-width: 960px;
-  padding: 20px 24px 40px;
-}
-
-html.mcp-global .topbar {
-  padding: 12px 24px;
 }
 `;
 
@@ -152,54 +152,78 @@ ${escapeInlineScript(rawAppJs)}
 </html>`;
 }
 
+function buildInlineCardHtml() {
+  const template = readFileSync(join(UI_DIR, 'inline-card.html'), 'utf-8');
+  const inlineJs = readFileSync(INLINE_BRIDGE_BUNDLE_PATH, 'utf-8');
+  const slot = '<!-- INLINE_BRIDGE_SLOT -->';
+  const idx = template.indexOf(slot);
+  if (idx === -1) {
+    throw new Error('Missing INLINE_BRIDGE_SLOT in ui/inline-card.html');
+  }
+  return (
+    template.slice(0, idx) +
+    `<script>\n${escapeInlineScript(inlineJs)}\n</script>` +
+    template.slice(idx + slot.length)
+  );
+}
+
 const server = new McpServer({
   name: 'token-tracker-dashboard',
-  version: '1.0.0',
+  version: '1.2.0',
 });
 
-// 1. Self-contained UI resource (fetched fresh on each open, <= 10 MiB).
+// 1A. Full Dashboard UI Resource (`global` + `aux_pane`)
 registerAppResource(
   server,
   'Token Tracker Dashboard',
-  APP_URI,
+  DASHBOARD_URI,
   {
     description:
-      'Interactive Antigravity token usage dashboard with 30-day heatmap, model breakdown, project attribution, and session trees.',
-    _meta: {
-      ui: {
-        prefersBorder: false,
-      },
-    },
+      'Interactive Antigravity token usage dashboard with 30-day heatmap, model breakdown, project attribution, session trees, and custom pricing.',
+    _meta: { ui: { prefersBorder: false } },
   },
-  async () => {
-    const html = buildSelfContainedHtml();
-    return {
-      contents: [
-        {
-          uri: APP_URI,
-          mimeType: RESOURCE_MIME_TYPE,
-          text: html,
-          _meta: {
-            ui: {
-              prefersBorder: false,
-            },
-          },
-        },
-      ],
-    };
-  }
+  async () => ({
+    contents: [
+      {
+        uri: DASHBOARD_URI,
+        mimeType: RESOURCE_MIME_TYPE,
+        text: buildDashboardHtml(),
+        _meta: { ui: { prefersBorder: false } },
+      },
+    ],
+  })
 );
 
-// 2. Entrypoint tool: registers Token Tracker as a `global` full-page button in
-//    Antigravity's left sidebar under Plugins. All inputs are optional because
-//    manual sidebar launches invoke the tool with `{}`.
+// 1B. Inline Chat Summary Card UI Resource
+registerAppResource(
+  server,
+  'Token Tracker Inline Card',
+  INLINE_CARD_URI,
+  {
+    description:
+      'Compact interactive token usage summary card rendered inline inside Antigravity chat.',
+    _meta: { ui: { prefersBorder: false } },
+  },
+  async () => ({
+    contents: [
+      {
+        uri: INLINE_CARD_URI,
+        mimeType: RESOURCE_MIME_TYPE,
+        text: buildInlineCardHtml(),
+        _meta: { ui: { prefersBorder: false } },
+      },
+    ],
+  })
+);
+
+// 2. Full Dashboard Entrypoint Tool (`global` left sidebar + `aux_pane` side panel)
 registerAppTool(
   server,
   'open_token_tracker',
   {
     title: 'Token Tracker',
     description:
-      'Open the interactive Token Tracker dashboard showing Antigravity token consumption by model, day, project, and conversation.',
+      'Open the full interactive Token Tracker dashboard in the side panel or full-page sidebar view.',
     inputSchema: {
       range: z
         .enum(['today', '7d', '30d', 'all'])
@@ -212,15 +236,11 @@ registerAppTool(
       model: z.string().optional().describe('Optional model filter substring.'),
     },
     _meta: {
-      ui: {
-        resourceUri: APP_URI,
-      },
+      ui: { resourceUri: DASHBOARD_URI },
       'com.google.antigravity/ui': {
         entrypoints: [
-          {
-            type: 'global',
-            title: 'Token Tracker',
-          },
+          { type: 'global', title: 'Token Tracker' },
+          { type: 'aux_pane', title: 'Token Tracker' },
         ],
       },
     },
@@ -234,7 +254,7 @@ registerAppTool(
     const summaryText = [
       `Token Tracker (${opts.date || args.range || 'today'}, ${stats.timezone})`,
       `Total Tokens: ${t.totalTokens.toLocaleString('en-US')} | Fresh: ${t.freshTokens.toLocaleString('en-US')} | Output: ${t.outputTokens.toLocaleString('en-US')}`,
-      `Cache Hit Rate: ${hitPct}% | Calls: ${t.calls.toLocaleString('en-US')} across ${t.conversations} conversations`,
+      `Cache Hit Rate: ${hitPct}% | Est. API Value: $${t.estCostUsd.toFixed(2)} | Calls: ${t.calls.toLocaleString('en-US')} across ${t.conversations} conversations`,
     ].join('\n');
 
     return {
@@ -256,7 +276,60 @@ registerAppTool(
   }
 );
 
-// 3. App-only live data tool (hidden from model, never stored in trajectory).
+// 3. Inline Chat Summary Card Tool (NO global/aux_pane entrypoints → renders inline in chat!)
+registerAppTool(
+  server,
+  'show_token_summary',
+  {
+    title: 'Show Token Usage Summary Card',
+    description:
+      'Query Antigravity token usage (today, 7d, 30d, specific date, or by model) and render an interactive mini summary card with bar chart and model shares inline in chat.',
+    inputSchema: {
+      range: z
+        .enum(['today', '7d', '30d', 'all'])
+        .optional()
+        .describe('Time range: today (default), 7d, 30d, or all.'),
+      date: z
+        .string()
+        .optional()
+        .describe('Optional specific local date in YYYY-MM-DD format.'),
+      model: z
+        .string()
+        .optional()
+        .describe('Optional model ID or name substring filter.'),
+    },
+    _meta: {
+      ui: { resourceUri: INLINE_CARD_URI },
+    },
+  },
+  async (args = {}) => {
+    const { collectTokenStats, renderMarkdownReport } = await getStatsModule();
+    const opts = parseQueryOptions(args);
+    const stats = await collectTokenStats({ ...opts, topConversationsLimit: 5 });
+
+    // Keep persisted inline structuredContent lean (<50 KB, well below 1 MiB trajectory cap).
+    const compactPayload = {
+      generatedAt: stats.generatedAt,
+      today: stats.today,
+      timezone: stats.timezone,
+      tzOffset: stats.tzOffset,
+      filter: stats.filter,
+      scannedFiles: stats.scannedFiles,
+      totals: stats.totals,
+      rolling5h: stats.rolling5h,
+      byModel: stats.byModel,
+      byDay: (stats.byDay || []).slice(0, 30),
+      hourly: stats.hourly,
+    };
+
+    return {
+      content: [{ type: 'text', text: renderMarkdownReport(stats) }],
+      structuredContent: compactPayload,
+    };
+  }
+);
+
+// 4. App-only live data tool (hidden from model, never stored in trajectory).
 registerAppTool(
   server,
   'get_token_stats',
@@ -271,11 +344,7 @@ registerAppTool(
       search: z.string().optional(),
       etag: z.string().optional(),
     },
-    _meta: {
-      ui: {
-        visibility: ['app'],
-      },
-    },
+    _meta: { ui: { visibility: ['app'] } },
   },
   async (args = {}) => {
     const { collectTokenStats } = await getStatsModule();
@@ -294,7 +363,7 @@ registerAppTool(
   }
 );
 
-// 4. App-only CSV export tool.
+// 5. App-only CSV export tool.
 registerAppTool(
   server,
   'export_token_csv',
@@ -308,11 +377,7 @@ registerAppTool(
       workspace: z.string().optional(),
       search: z.string().optional(),
     },
-    _meta: {
-      ui: {
-        visibility: ['app'],
-      },
-    },
+    _meta: { ui: { visibility: ['app'] } },
   },
   async (args = {}) => {
     const { collectTokenStats, renderCsv } = await getStatsModule();
@@ -323,6 +388,36 @@ registerAppTool(
     return {
       content: [{ type: 'text', text: filename }],
       structuredContent: { csv, filename },
+    };
+  }
+);
+
+// 6. App-only custom pricing save tool (writes ${PLUGIN_DATA}/pricing.json atomically).
+registerAppTool(
+  server,
+  'save_pricing_config',
+  {
+    title: 'Save Custom Model Pricing',
+    description: 'Internal app-only tool to save custom model pricing overrides to pricing.json.',
+    inputSchema: {
+      models: z
+        .record(
+          z.object({
+            input: z.number().min(0),
+            cacheRead: z.number().min(0),
+            output: z.number().min(0),
+          })
+        )
+        .default({}),
+    },
+    _meta: { ui: { visibility: ['app'] } },
+  },
+  async (args = {}) => {
+    const { savePricingOverrides } = await getStatsModule();
+    const saved = savePricingOverrides(args.models || {});
+    return {
+      content: [{ type: 'text', text: `Saved ${Object.keys(saved.models).length} pricing overrides to ${saved.path}` }],
+      structuredContent: { ok: true, ...saved },
     };
   }
 );

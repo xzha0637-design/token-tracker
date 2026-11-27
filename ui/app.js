@@ -22,7 +22,6 @@
 
   const state = {
     range: 'today',
-    metric: 'total',
     activityMode: 'daily', // 'daily' | 'weekly' | 'cumulative'
     sessionMode: 'tree', // 'tree' | 'flat'
     searchQuery: '',
@@ -82,44 +81,46 @@
     return state.workspaceColors.get(wsKey);
   }
 
-  // Client-side pricing fallback (mirrors token_stats.mjs so UI works even before sidecar restart)
+  // Read pricing from backend single source of truth (stats.pricing.models)
   function getModelPricing(modelId) {
-    const id = String(modelId || '').toLowerCase();
-    if (id.includes('opus')) return { input: 5.0, cacheRead: 0.5, output: 25.0 };
-    if (id.includes('sonnet')) return { input: 3.0, cacheRead: 0.3, output: 15.0 };
-    if (id.includes('flash-lite')) return { input: 0.1, cacheRead: 0.01, output: 0.4 };
-    if (id.includes('flash')) return { input: 0.15, cacheRead: 0.015, output: 0.6 };
-    if (id.includes('neon-xhigh') || id.includes('neon-high') || id.includes('orchestrator')) {
-      return { input: 2.5, cacheRead: 0.25, output: 15.0 };
-    }
-    if (
-      id.includes('carbon-medium') ||
-      id.includes('hydrogen-medium') ||
-      id.includes('hydrogen-tiered-high') ||
-      id.includes('argon')
-    ) {
-      return { input: 0.5, cacheRead: 0.05, output: 3.0 };
+    const catalog = state.stats?.pricing?.models;
+    if (catalog && modelId && catalog[modelId]) {
+      return catalog[modelId];
     }
     return { input: 1.25, cacheRead: 0.125, output: 10.0 };
   }
 
   function computeObjCost(obj, modelsFallback) {
     if (!obj) return { cost: 0, totalCost: 0, freshCost: 0, saved: 0 };
+    if (typeof obj.estCostUsd === 'number' && typeof obj.freshCostUsd === 'number') {
+      return {
+        cost: obj.estCostUsd,
+        totalCost: obj.estCostUsd,
+        freshCost: obj.freshCostUsd,
+        saved: typeof obj.savedByCacheUsd === 'number' ? obj.savedByCacheUsd : 0,
+      };
+    }
     const list = Array.isArray(obj.models) && obj.models.length > 0 ? obj.models : modelsFallback;
     if (Array.isArray(list) && list.length > 0) {
       let totalCost = 0;
       let freshCost = 0;
       let saved = 0;
       for (const m of list) {
-        const p = getModelPricing(m.model || '');
-        const inp = m.inputTokens || 0;
-        const cache = m.cacheReadTokens || 0;
-        const out = m.outputTokens || 0;
-        const fc = (inp * p.input + out * p.output) / 1_000_000;
-        const cc = (cache * p.cacheRead) / 1_000_000;
-        freshCost += fc;
-        totalCost += fc + cc;
-        saved += (cache * Math.max(0, p.input - p.cacheRead)) / 1_000_000;
+        if (typeof m.estCostUsd === 'number' && typeof m.freshCostUsd === 'number') {
+          totalCost += m.estCostUsd;
+          freshCost += m.freshCostUsd;
+          saved += typeof m.savedByCacheUsd === 'number' ? m.savedByCacheUsd : 0;
+        } else {
+          const p = getModelPricing(m.model || '');
+          const inp = m.inputTokens || 0;
+          const cache = m.cacheReadTokens || 0;
+          const out = m.outputTokens || 0;
+          const fc = (inp * p.input + out * p.output) / 1_000_000;
+          const cc = (cache * p.cacheRead) / 1_000_000;
+          freshCost += fc;
+          totalCost += fc + cc;
+          saved += (cache * Math.max(0, p.input - p.cacheRead)) / 1_000_000;
+        }
       }
       const resolvedTotal = typeof obj.estCostUsd === 'number' ? obj.estCostUsd : totalCost;
       const resolvedSaved = typeof obj.savedByCacheUsd === 'number' ? obj.savedByCacheUsd : saved;
@@ -145,8 +146,7 @@
   }
 
   function activeCostOf(obj, modelsFallback) {
-    const c = computeObjCost(obj, modelsFallback);
-    return state.metric === 'fresh' ? c.freshCost : c.totalCost;
+    return computeObjCost(obj, modelsFallback).totalCost;
   }
 
   function hydrateStatsFallback(data) {
@@ -253,9 +253,6 @@
   }
 
   function fmtMetric(obj) {
-    if (state.metric === 'cost') {
-      return fmtUsd(computeObjCost(obj).cost);
-    }
     return fmtShortTok(metricVal(obj));
   }
 
@@ -265,8 +262,6 @@
 
   function metricVal(obj) {
     if (!obj) return 0;
-    if (state.metric === 'cost') return computeObjCost(obj).cost;
-    if (state.metric === 'fresh') return obj.freshTokens || 0;
     return obj.totalTokens || 0;
   }
 
@@ -400,7 +395,7 @@
   }
 
   function fmtScalarVal(val) {
-    return state.metric === 'cost' ? fmtUsd(val) : fmtShortTok(val);
+    return fmtShortTok(val);
   }
 
   // -------------------------------------------------------------------------
@@ -619,12 +614,6 @@
       runningTotal += c.stat?.totalTokens || 0;
       runningFresh += c.stat?.freshTokens || 0;
       runningCost += computeObjCost(c.stat).cost;
-      const val =
-        state.metric === 'cost'
-          ? runningCost
-          : state.metric === 'fresh'
-            ? runningFresh
-            : runningTotal;
       return {
         idx: i,
         date: c.date,
@@ -632,7 +621,7 @@
         cumTotal: runningTotal,
         cumFresh: runningFresh,
         cumCost: runningCost,
-        val,
+        val: runningTotal,
       };
     });
 
@@ -730,8 +719,7 @@
 
     const { cost, saved } = computeObjCost(dayStat);
     const primaryStr = fmtMetric(dayStat);
-    const primaryLabel =
-      state.metric === 'cost' ? '等效价值' : state.metric === 'fresh' ? '新增 Token' : '总 Token';
+    const primaryLabel = '总 Token';
 
     const topModelsHtml = (dayStat.models || [])
       .slice(0, 4)
@@ -770,7 +758,7 @@
       <div class="tooltip-title">${escapeHtml(wb.start)} ~ ${escapeHtml(wb.end)}</div>
       <div class="tooltip-hero">
         <span class="tooltip-hero-num">${fmtScalarVal(metricVal(wb))}</span>
-        <span class="tooltip-hero-sub">${state.metric === 'cost' ? '周等效价值' : state.metric === 'fresh' ? '周新增 Token' : '周总 Token'}</span>
+        <span class="tooltip-hero-sub">周总 Token</span>
       </div>
       <div class="tooltip-kv">
         <div class="tooltip-row"><span>总 Token / 新增</span><span>${fmtShortTok(wb.totalTokens)} / ${fmtShortTok(wb.freshTokens)}</span></div>
@@ -788,7 +776,7 @@
       <div class="tooltip-title">截至 ${escapeHtml(pt.date)}（${weekdayLabel(pt.date)}）</div>
       <div class="tooltip-hero">
         <span class="tooltip-hero-num">${fmtScalarVal(pt.val)}</span>
-        <span class="tooltip-hero-sub">累计${state.metric === 'cost' ? '等效价值' : state.metric === 'fresh' ? '新增 Token' : '总 Token'}</span>
+        <span class="tooltip-hero-sub">累计总 Token</span>
       </div>
       <div class="tooltip-kv">
         <div class="tooltip-row"><span>当日增量</span><strong>${fmtScalarVal(metricVal(pt.dayStat))}</strong></div>
@@ -882,7 +870,7 @@
       : RANGE_LABELS[state.range] || '当前范围';
 
     const savingsEl = $('kpi-savings-pill');
-    if (saved >= 1 && state.metric !== 'fresh') {
+    if (saved >= 1) {
       savingsEl.textContent = `缓存省 ~${fmtUsd(saved)}`;
       savingsEl.classList.remove('hidden');
     } else {
@@ -930,17 +918,10 @@
     }
 
     const inlineCostEl = $('kpi-cost-inline');
-    if (state.metric === 'fresh') {
-      $('kpi-primary-label').textContent = `${scopeName} · 新增 Token（不含缓存）`;
-      $('kpi-primary-value').textContent = fmtShortTok(t.freshTokens);
-      if (inlineCostEl) inlineCostEl.textContent = `≈ ${fmtUsd(freshCost)}`;
-      $('kpi-primary-sub').textContent = `总计含缓存 ${fmtShortTok(t.totalTokens)}（≈ ${fmtUsd(totalCost)}）· ${fmtNum(t.conversations)} 个会话`;
-    } else {
-      $('kpi-primary-label').textContent = `${scopeName} · 总 Token（含缓存）`;
-      $('kpi-primary-value').textContent = fmtShortTok(t.totalTokens);
-      if (inlineCostEl) inlineCostEl.textContent = `≈ ${fmtUsd(totalCost)}`;
-      $('kpi-primary-sub').textContent = `不含缓存新增 ${fmtShortTok(t.freshTokens)} · ${fmtNum(t.conversations)} 个会话`;
-    }
+    $('kpi-primary-label').textContent = `${scopeName} · 总 Token（含缓存）`;
+    $('kpi-primary-value').textContent = fmtShortTok(t.totalTokens);
+    if (inlineCostEl) inlineCostEl.textContent = `≈ ${fmtUsd(totalCost)}`;
+    $('kpi-primary-sub').textContent = `不含缓存新增 ${fmtShortTok(t.freshTokens)} · ${fmtNum(t.conversations)} 个会话`;
 
     $('kpi-input-value').textContent = fmtShortTok(t.inputTokens);
     $('kpi-input-sub').textContent = `${fmtNum(t.inputTokens)}`;
@@ -1071,7 +1052,7 @@
             <div class="tooltip-title">${escapeHtml(targetDay)} · ${hrStr}</div>
             <div class="tooltip-hero">
               <span class="tooltip-hero-num">${fmtShortTok(metricVal(hObj))}</span>
-              <span class="tooltip-hero-sub">${state.metric === 'fresh' ? '新增 Token' : '总 Token'}</span>
+              <span class="tooltip-hero-sub">总 Token</span>
             </div>
             <div class="tooltip-kv">
               <div class="tooltip-row"><span>总 Token / 新增</span><span>${fmtShortTok(hObj.totalTokens)} / ${fmtShortTok(hObj.freshTokens)}</span></div>
@@ -1258,7 +1239,7 @@
             </div>
             <div class="model-row-sub">
               <div class="model-meta-items">
-                <span>${state.metric === 'cost' ? `总计 ${fmtShortTok(m.totalTokens)}` : `等效 ${fmtUsd(cost)}`}</span>
+                <span>等效 ${fmtUsd(cost)}</span>
                 <span>·</span>
                 <span>缓存 ${fmtPct(m.cacheHitRate)}</span>
                 <span>·</span>
@@ -1331,7 +1312,7 @@
             </div>
             <div class="model-row-sub">
               <div class="model-meta-items">
-                <span>${state.metric === 'cost' ? `总计 ${fmtShortTok(w.totalTokens)}` : `等效 ${fmtUsd(cost)}`}</span>
+                <span>等效 ${fmtUsd(cost)}</span>
                 <span>·</span>
                 <span>${fmtNum(w.conversations)} 个会话</span>
                 ${topModel ? `<span>·</span><span>主力 ${escapeHtml(topModel)}</span>` : ''}
@@ -1563,7 +1544,7 @@
                       <span class="tree-child-name" title="${escapeHtml(labelText)}">${escapeHtml(labelText)}</span>
                     </div>
                     <div class="tree-child-right">
-                      <strong>${fmtShortTok(g.totalTokens)}</strong>
+                      <strong>${fmtScalarVal(metricVal(g))}</strong>
                       <button type="button" class="jump-btn" style="width:22px;height:22px;font-size:11px" data-open-conv="${escapeHtml(g.topConversationId)}" title="${isMulti ? '打开该角色消耗最高的一个会话' : '打开该 Subagent 会话'}">↗</button>
                     </div>
                   </div>`;
@@ -1671,7 +1652,7 @@
             <div class="session-right">
               <div class="session-amount">
                 <div class="session-val">${fmtScalarVal(v)}</div>
-                <div class="session-out">${state.metric === 'cost' ? `输出 ${fmtShortTok(s.outputTokens)}` : `~${fmtUsd(cost)}`}</div>
+                <div class="session-out">~${fmtUsd(cost)}</div>
               </div>
               <button type="button" class="jump-btn" data-open-conv="${escapeHtml(s.conversationId)}" title="打开会话">↗</button>
             </div>
@@ -1696,9 +1677,204 @@
     renderSessions(stats);
 
     const updated = new Date(stats.generatedAt).toLocaleTimeString();
+    const overrideCnt = stats.pricing?.overrideCount || 0;
+    const pricingBtn = $('btn-pricing');
+    if (pricingBtn) {
+      pricingBtn.classList.toggle('has-override', overrideCnt > 0);
+      pricingBtn.title = overrideCnt > 0
+        ? `已启用 ${overrideCnt} 条自定义模型单价 (${stats.pricing?.path || 'pricing.json'})`
+        : `查看或自定义模型单价 (${stats.pricing?.path || 'pricing.json'})`;
+    }
+    const pricingSuffix = overrideCnt > 0 ? ` · 自定义定价 ${overrideCnt} 项` : '';
     $('footer-meta').textContent =
-      `${stats.timezone} · 已扫描 ${stats.scannedFiles} 个会话 · 更新于 ${updated}`;
+      `${stats.timezone} · 已扫描 ${stats.scannedFiles} 个会话${pricingSuffix} · 更新于 ${updated}`;
   }
+
+  // Pricing Configuration Modal
+  let pricingDraftRows = [];
+
+  function renderPricingModalRows() {
+    const container = $('pricing-rows');
+    if (!container) return;
+    container.innerHTML = pricingDraftRows
+      .map((row, idx) => {
+        const customCls = row.isCustom ? ' is-custom' : '';
+        const idCol = row.editableKey
+          ? `<input type="text" class="pricing-input" data-pr-idx="${idx}" data-pr-field="modelId" value="${escapeHtml(row.modelId)}" placeholder="如 gemini-4.5-pro" />`
+          : `<div class="pricing-model-label"><span class="pricing-model-name">${escapeHtml(row.displayName)}</span><span class="pricing-model-id">${escapeHtml(row.modelId)}</span></div>`;
+        return `
+          <div class="pricing-row" data-row-idx="${idx}">
+            ${idCol}
+            <input type="number" step="0.001" min="0" class="pricing-input${customCls}" data-pr-idx="${idx}" data-pr-field="input" value="${row.input}" />
+            <input type="number" step="0.001" min="0" class="pricing-input${customCls}" data-pr-idx="${idx}" data-pr-field="cacheRead" value="${row.cacheRead}" />
+            <input type="number" step="0.001" min="0" class="pricing-input${customCls}" data-pr-idx="${idx}" data-pr-field="output" value="${row.output}" />
+            <button type="button" class="icon-btn" data-pr-del="${idx}" title="${row.editableKey ? '删除该规则' : '恢复为默认单价'}">↺</button>
+          </div>
+        `;
+      })
+      .join('');
+
+    container.querySelectorAll('input[data-pr-idx]').forEach((inp) => {
+      inp.addEventListener('input', () => {
+        const idx = Number(inp.dataset.prIdx);
+        const field = inp.dataset.prField;
+        if (!pricingDraftRows[idx]) return;
+        if (field === 'modelId') {
+          pricingDraftRows[idx].modelId = inp.value;
+        } else {
+          pricingDraftRows[idx][field] = inp.value;
+          pricingDraftRows[idx].dirty = true;
+          pricingDraftRows[idx].isCustom = true;
+          inp.classList.add('is-custom');
+        }
+      });
+    });
+
+    container.querySelectorAll('button[data-pr-del]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const idx = Number(btn.dataset.prDel);
+        const row = pricingDraftRows[idx];
+        if (!row) return;
+        if (row.editableKey) {
+          pricingDraftRows.splice(idx, 1);
+        } else if (row.defaultPricing) {
+          row.input = row.defaultPricing.input;
+          row.cacheRead = row.defaultPricing.cacheRead;
+          row.output = row.defaultPricing.output;
+          row.isCustom = false;
+          row.dirty = false;
+        }
+        renderPricingModalRows();
+      });
+    });
+  }
+
+  function openPricingModal() {
+    const modal = $('pricing-modal');
+    if (!modal || !state.stats?.pricing) return;
+    const pricing = state.stats.pricing;
+    const pathEl = $('pricing-path-hint');
+    if (pathEl) pathEl.textContent = `配置文件：${pricing.path}`;
+    const statusEl = $('pricing-status');
+    if (statusEl) statusEl.textContent = '';
+
+    const catalog = pricing.models || {};
+    const overrides = pricing.overrides || {};
+    const rows = [];
+    const added = new Set();
+
+    // Active models in current view first, then remaining seen models
+    for (const m of state.stats.byModel || []) {
+      const info = catalog[m.model];
+      if (!info || added.has(m.model)) continue;
+      added.add(m.model);
+      rows.push({
+        modelId: m.model,
+        displayName: info.displayName || m.displayName,
+        input: info.input,
+        cacheRead: info.cacheRead,
+        output: info.output,
+        isCustom: Boolean(overrides[m.model.toLowerCase()]),
+        dirty: Boolean(overrides[m.model.toLowerCase()]),
+        defaultPricing: info.defaultPricing,
+        editableKey: false,
+      });
+    }
+    for (const [mId, info] of Object.entries(catalog)) {
+      if (added.has(mId)) continue;
+      added.add(mId);
+      const isDirectOverride = Boolean(overrides[mId.toLowerCase()]);
+      rows.push({
+        modelId: mId,
+        displayName: info.displayName || mId,
+        input: info.input,
+        cacheRead: info.cacheRead,
+        output: info.output,
+        isCustom: isDirectOverride,
+        dirty: isDirectOverride,
+        defaultPricing: info.defaultPricing,
+        editableKey: isDirectOverride && !info.defaultPricing,
+      });
+    }
+    pricingDraftRows = rows;
+    renderPricingModalRows();
+    modal.classList.remove('hidden');
+  }
+
+  function closePricingModal() {
+    $('pricing-modal')?.classList.add('hidden');
+  }
+
+  $('btn-pricing')?.addEventListener('click', openPricingModal);
+  $('btn-pricing-close')?.addEventListener('click', closePricingModal);
+  $('pricing-modal')?.addEventListener('click', (ev) => {
+    if (ev.target === $('pricing-modal')) closePricingModal();
+  });
+
+  $('btn-pricing-add')?.addEventListener('click', () => {
+    pricingDraftRows.push({
+      modelId: '',
+      displayName: '',
+      input: 1.0,
+      cacheRead: 0.1,
+      output: 4.0,
+      isCustom: true,
+      dirty: true,
+      defaultPricing: null,
+      editableKey: true,
+    });
+    renderPricingModalRows();
+  });
+
+  $('btn-pricing-reset')?.addEventListener('click', async () => {
+    if (!window.__TOKEN_TRACKER_MCP__?.savePricing) return;
+    const statusEl = $('pricing-status');
+    if (statusEl) statusEl.textContent = '正在恢复默认…';
+    const ok = await window.__TOKEN_TRACKER_MCP__.savePricing({});
+    if (ok) {
+      await fetchStats({ force: true });
+      openPricingModal();
+      if (statusEl) statusEl.textContent = '已恢复默认单价';
+    } else if (statusEl) {
+      statusEl.textContent = '保存失败';
+    }
+  });
+
+  $('btn-pricing-save')?.addEventListener('click', async () => {
+    if (!window.__TOKEN_TRACKER_MCP__?.savePricing) return;
+    const statusEl = $('pricing-status');
+    const overrides = {};
+    for (const row of pricingDraftRows) {
+      const key = String(row.modelId || '').trim().toLowerCase();
+      if (!key) continue;
+      const input = Number(row.input);
+      const cacheRead = Number(row.cacheRead);
+      const output = Number(row.output);
+      if (!Number.isFinite(input) || !Number.isFinite(cacheRead) || !Number.isFinite(output)) {
+        if (statusEl) statusEl.textContent = `无效数值：${key}`;
+        return;
+      }
+      const def = row.defaultPricing;
+      const differsFromDefault =
+        !def ||
+        Math.abs(input - def.input) > 1e-9 ||
+        Math.abs(cacheRead - def.cacheRead) > 1e-9 ||
+        Math.abs(output - def.output) > 1e-9;
+      if (row.editableKey || row.dirty || differsFromDefault) {
+        if (differsFromDefault || row.editableKey) {
+          overrides[key] = { input, cacheRead, output };
+        }
+      }
+    }
+    if (statusEl) statusEl.textContent = '保存中…';
+    const ok = await window.__TOKEN_TRACKER_MCP__.savePricing(overrides);
+    if (ok) {
+      await fetchStats({ force: true });
+      closePricingModal();
+    } else if (statusEl) {
+      statusEl.textContent = '保存失败';
+    }
+  });
 
   // Event bindings
   $('range-group').querySelectorAll('.range-pill').forEach((btn) => {
@@ -1709,16 +1885,6 @@
         .querySelectorAll('.range-pill')
         .forEach((b) => b.classList.toggle('active', b === btn));
       fetchStats({ force: true });
-    });
-  });
-
-  $('metric-group')?.querySelectorAll('.pill-btn').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      state.metric = btn.dataset.metric;
-      $('metric-group')
-        .querySelectorAll('.pill-btn')
-        .forEach((b) => b.classList.toggle('active', b === btn));
-      render();
     });
   });
 

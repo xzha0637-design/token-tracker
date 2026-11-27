@@ -1,13 +1,14 @@
 {
   "name": "token-tracker-mcp-app",
-  "version": "1.0.0",
+  "version": "1.2.0",
   "private": true,
   "type": "module",
-  "description": "MCP App server exposing Token Tracker as a global full-page dashboard in Antigravity",
+  "description": "MCP App server exposing Token Tracker across global sidebar, side panel, and inline chat card in Antigravity",
   "scripts": {
     "build:bridge": "esbuild bridge.mjs --bundle --format=iife --platform=browser --target=es2022 --minify --outfile=dist/bridge.bundle.js",
+    "build:inline": "esbuild inline-bridge.mjs --bundle --format=iife --platform=browser --target=es2022 --minify --outfile=dist/inline-bridge.bundle.js",
     "build:server": "esbuild server.mjs --bundle --format=esm --platform=node --target=node20 --minify --banner:js=\"import { createRequire as __createRequire } from 'node:module'; const require = __createRequire(import.meta.url);\" --outfile=dist/server.bundle.mjs",
-    "build": "npm run build:bridge && npm run build:server"
+    "build": "npm run build:bridge && npm run build:inline && npm run build:server"
   },
   "dependencies": {
     "@modelcontextprotocol/ext-apps": "^1.0.0",
