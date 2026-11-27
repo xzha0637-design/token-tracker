@@ -19,7 +19,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { homedir } from 'node:os';
-import { basename, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const SETTINGS_MODEL_RE = /Model Selection` from .*? to ([^.\n]+)\./;
@@ -80,6 +80,7 @@ const CANONICAL_DISPLAY_NAMES = {
 export function getPluginDataDir() {
   return (
     process.env.TOKEN_TRACKER_DATA_DIR ||
+    process.env.PLUGIN_DATA ||
     process.env.ANTIGRAVITY_PLUGIN_DATA_DIR ||
     join(homedir(), '.gemini', 'antigravity', 'plugin_data', 'token-tracker')
   );
@@ -1744,7 +1745,7 @@ export async function analyzeConversationContext(targetConvId = null, options = 
     if (options.transcriptPath && typeof options.transcriptPath === 'string') {
       const tp = options.transcriptPath.trim();
       if (existsSync(tp)) {
-        logsDir = join(tp, '..');
+        logsDir = dirname(tp);
         if (!convId) {
           const m = /[/\\]brain[/\\]([^/\\]+)[/\\]/.exec(tp);
           if (m) convId = m[1];
@@ -1873,6 +1874,13 @@ export async function analyzeConversationContext(targetConvId = null, options = 
       target =
         candidates.find((c) => c.convId === reqId) ||
         candidates.find((c) => c.convId.startsWith(reqId));
+      if (!target && options.strictMatch) {
+        return {
+          found: false,
+          error: '当前对话尚无模型调用记录（发送第一条消息后即可查看上下文占比）',
+          recentConversations,
+        };
+      }
     }
     if (!target) {
       const latestMain = candidates.find((c) => !c.isSubagent);

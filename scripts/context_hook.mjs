@@ -56,6 +56,7 @@ const targetConvId = explicitConvId || payload.conversationId || null;
 const { analyzeConversationContext, renderInstantContextCard } = await import('./token_stats.mjs');
 const ctx = await analyzeConversationContext(targetConvId, {
   skipRecentList: true,
+  strictMatch: Boolean(targetConvId),
   transcriptPath: explicitConvId ? null : payload.transcriptPath || null,
   workspacePaths: payload.workspacePaths || null,
 });
