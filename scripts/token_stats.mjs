@@ -214,15 +214,59 @@ export function getDefaultPricingPerMillion(modelId) {
   return { input: 2.0, cacheRead: 0.1, output: 10.0 };
 }
 
+export function getPricingFamily(modelId) {
+  const id = String(modelId || '').trim().toLowerCase();
+  if (!id || id === 'unknown') return { key: 'unknown', displayName: 'Unknown Model' };
+  if (id.includes('claude-opus-5-5') || id.includes('opus-5-5')) {
+    return { key: 'claude-opus-5-5', displayName: 'Claude Opus 5.5' };
+  }
+  if (id.includes('claude-sonnet-5-5') || id.includes('sonnet-5-5')) {
+    return { key: 'claude-sonnet-5-5', displayName: 'Claude Sonnet 5.5' };
+  }
+  if (id.includes('claude-opus-4-6')) {
+    return { key: 'claude-opus-4-6', displayName: 'Claude Opus 4.6' };
+  }
+  if (id.includes('claude-sonnet-4-6')) {
+    return { key: 'claude-sonnet-4-6', displayName: 'Claude Sonnet 4.6' };
+  }
+  if (id.includes('gemini-4-carbon')) {
+    return { key: 'gemini-4-carbon', displayName: 'Gemini 4 Carbon' };
+  }
+  if (id.includes('gemini-4-argon')) {
+    return { key: 'gemini-4-argon', displayName: 'Gemini 4 Argon' };
+  }
+  if (id.includes('gemini-4-neon') || id.includes('orchestrator-neon')) {
+    return { key: 'gemini-4-neon', displayName: 'Gemini 4 Neon' };
+  }
+  if (id.includes('gemini-4-hydrogen')) {
+    return { key: 'gemini-4-hydrogen', displayName: 'Gemini 4 Hydrogen' };
+  }
+  if (id.includes('gemini-3.8-flash')) {
+    return { key: 'gemini-3.8-flash', displayName: 'Gemini 3.8 Flash' };
+  }
+  if (id.includes('gemini-3.5-flash-lite')) {
+    return { key: 'gemini-3.5-flash-lite', displayName: 'Gemini 3.5 Flash-Lite' };
+  }
+  if (id === 'gemini-3' || id.includes('gemini-3.1-pro')) {
+    return { key: 'gemini-3.1-pro', displayName: 'Gemini 3.1 Pro' };
+  }
+  const baseKey = id.replace(/(?:-tiered)?-(?:xhigh|high|medium|low)$/i, '');
+  return { key: baseKey, displayName: formatModelDisplayName(baseKey) };
+}
+
 function lookupPricingWithMeta(modelId) {
   if (pricingState.mtimeMs === -1) reloadPricingOverridesIfNeeded();
   const id = String(modelId || '').toLowerCase();
-  const def = getDefaultPricingPerMillion(id);
+  const family = getPricingFamily(id);
+  const def = getDefaultPricingPerMillion(family.key);
   if (pricingState.models[id]) {
     return { ...pricingState.models[id], isCustom: true, matchedRule: id, defaultPricing: def };
   }
+  if (pricingState.models[family.key]) {
+    return { ...pricingState.models[family.key], isCustom: true, matchedRule: family.key, defaultPricing: def };
+  }
   for (const key of pricingState.sortedKeys) {
-    if (id.includes(key)) {
+    if (id.includes(key) || family.key.includes(key)) {
       return { ...pricingState.models[key], isCustom: true, matchedRule: key, defaultPricing: def };
     }
   }
@@ -1214,13 +1258,23 @@ export async function collectTokenStats(options = {}) {
     subagent: finalizeBucket(subagentRoleBucket),
   };
 
-  // Build active model pricing catalog (single source of truth for UI + pricing editor)
+  // Build active model pricing catalog grouped by model family (effort levels share the same rate)
   const pricingCatalog = {};
-  const catalogIds = new Set([...allSeenModels, ...Object.keys(pricingState.models)]);
-  for (const mId of catalogIds) {
-    const meta = lookupPricingWithMeta(mId);
-    pricingCatalog[mId] = {
-      displayName: formatModelDisplayName(mId),
+  const familyMap = new Map();
+  for (const mId of allSeenModels) {
+    const fam = getPricingFamily(mId);
+    if (!familyMap.has(fam.key)) familyMap.set(fam.key, fam.displayName);
+  }
+  for (const customKey of Object.keys(pricingState.models)) {
+    if (!familyMap.has(customKey)) {
+      const fam = getPricingFamily(customKey);
+      familyMap.set(customKey, fam.key === customKey ? fam.displayName : customKey);
+    }
+  }
+  for (const [famKey, displayName] of familyMap.entries()) {
+    const meta = lookupPricingWithMeta(famKey);
+    pricingCatalog[famKey] = {
+      displayName,
       input: meta.input,
       cacheRead: meta.cacheRead,
       output: meta.output,

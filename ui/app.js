@@ -81,13 +81,17 @@
     return state.workspaceColors.get(wsKey);
   }
 
-  // Read pricing from backend single source of truth (stats.pricing.models)
+  // Read pricing from backend single source of truth (stats.pricing.models, keyed by model family)
   function getModelPricing(modelId) {
     const catalog = state.stats?.pricing?.models;
-    if (catalog && modelId && catalog[modelId]) {
-      return catalog[modelId];
+    if (catalog && modelId) {
+      const id = String(modelId).toLowerCase();
+      if (catalog[id]) return catalog[id];
+      for (const [k, v] of Object.entries(catalog)) {
+        if (id.includes(k)) return v;
+      }
     }
-    return { input: 1.25, cacheRead: 0.125, output: 10.0 };
+    return { input: 2.0, cacheRead: 0.1, output: 10.0 };
   }
 
   function computeObjCost(obj, modelsFallback) {
