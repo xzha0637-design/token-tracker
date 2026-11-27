@@ -1760,31 +1760,9 @@
 
     const catalog = pricing.models || {};
     const overrides = pricing.overrides || {};
-    const rows = [];
-    const added = new Set();
-
-    // Active models in current view first, then remaining seen models
-    for (const m of state.stats.byModel || []) {
-      const info = catalog[m.model];
-      if (!info || added.has(m.model)) continue;
-      added.add(m.model);
-      rows.push({
-        modelId: m.model,
-        displayName: info.displayName || m.displayName,
-        input: info.input,
-        cacheRead: info.cacheRead,
-        output: info.output,
-        isCustom: Boolean(overrides[m.model.toLowerCase()]),
-        dirty: Boolean(overrides[m.model.toLowerCase()]),
-        defaultPricing: info.defaultPricing,
-        editableKey: false,
-      });
-    }
-    for (const [mId, info] of Object.entries(catalog)) {
-      if (added.has(mId)) continue;
-      added.add(mId);
+    const rows = Object.entries(catalog).map(([mId, info]) => {
       const isDirectOverride = Boolean(overrides[mId.toLowerCase()]);
-      rows.push({
+      return {
         modelId: mId,
         displayName: info.displayName || mId,
         input: info.input,
@@ -1794,8 +1772,17 @@
         dirty: isDirectOverride,
         defaultPricing: info.defaultPricing,
         editableKey: isDirectOverride && !info.defaultPricing,
-      });
-    }
+      };
+    });
+    rows.sort((a, b) => {
+      const dIn = (Number(b.input) || 0) - (Number(a.input) || 0);
+      if (Math.abs(dIn) > 1e-9) return dIn;
+      const dOut = (Number(b.output) || 0) - (Number(a.output) || 0);
+      if (Math.abs(dOut) > 1e-9) return dOut;
+      const dCache = (Number(b.cacheRead) || 0) - (Number(a.cacheRead) || 0);
+      if (Math.abs(dCache) > 1e-9) return dCache;
+      return String(a.displayName || a.modelId).localeCompare(String(b.displayName || b.modelId));
+    });
     pricingDraftRows = rows;
     renderPricingModalRows();
     modal.classList.remove('hidden');
