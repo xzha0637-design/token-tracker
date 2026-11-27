@@ -28,9 +28,11 @@ const STATS_SCRIPT_PATH = join(PLUGIN_ROOT, 'scripts', 'token_stats.mjs');
 const UI_DIR = join(PLUGIN_ROOT, 'ui');
 const BRIDGE_BUNDLE_PATH = join(MCP_DIR, 'dist', 'bridge.bundle.js');
 const INLINE_BRIDGE_BUNDLE_PATH = join(MCP_DIR, 'dist', 'inline-bridge.bundle.js');
+const CONTEXT_BRIDGE_BUNDLE_PATH = join(MCP_DIR, 'dist', 'context-card-bridge.bundle.js');
 
 const DASHBOARD_URI = 'ui://token-tracker/dashboard.html';
 const INLINE_CARD_URI = 'ui://token-tracker/inline-card.html';
+const CONTEXT_CARD_URI = 'ui://token-tracker/context-card.html';
 
 // Parse optional --data-dir=<path> argument (passed via ${PLUGIN_DATA})
 for (const arg of process.argv.slice(2)) {
@@ -170,9 +172,24 @@ function buildInlineCardHtml() {
   );
 }
 
+function buildContextCardHtml() {
+  const template = readFileSync(join(UI_DIR, 'context-card.html'), 'utf-8');
+  const ctxJs = readFileSync(CONTEXT_BRIDGE_BUNDLE_PATH, 'utf-8');
+  const slot = '<!-- CONTEXT_BRIDGE_SLOT -->';
+  const idx = template.indexOf(slot);
+  if (idx === -1) {
+    throw new Error('Missing CONTEXT_BRIDGE_SLOT in ui/context-card.html');
+  }
+  return (
+    template.slice(0, idx) +
+    `<script>\n${escapeInlineScript(ctxJs)}\n</script>` +
+    template.slice(idx + slot.length)
+  );
+}
+
 const server = new McpServer({
   name: 'token-tracker-dashboard',
-  version: '1.2.0',
+  version: '1.3.0',
 });
 
 // 1A. Full Dashboard UI Resource (`global` + `aux_pane`)
@@ -219,6 +236,28 @@ registerAppResource(
   })
 );
 
+// 1C. Context Window Monitor & Forensics Card UI Resource (`aux_pane` + inline `/context`)
+registerAppResource(
+  server,
+  'Context Window Monitor',
+  CONTEXT_CARD_URI,
+  {
+    description:
+      'Interactive conversation context window gauge, 10-category breakdown, active tool-result bloat, and step-by-step cache-drop forensics.',
+    _meta: { ui: { prefersBorder: false } },
+  },
+  async () => ({
+    contents: [
+      {
+        uri: CONTEXT_CARD_URI,
+        mimeType: RESOURCE_MIME_TYPE,
+        text: buildContextCardHtml(),
+        _meta: { ui: { prefersBorder: false } },
+      },
+    ],
+  })
+);
+
 // 2. Full Dashboard Entrypoint Tool (`global` left sidebar + `aux_pane` side panel)
 registerAppTool(
   server,
@@ -237,6 +276,14 @@ registerAppTool(
         .optional()
         .describe('Optional specific date YYYY-MM-DD in local timezone.'),
       model: z.string().optional().describe('Optional model filter substring.'),
+      tab: z
+        .enum(['overview', 'context', 'tools', 'workspaces', 'daily', 'sessions'])
+        .optional()
+        .describe('Optional initial dashboard tab.'),
+      conversationId: z
+        .string()
+        .optional()
+        .describe('Optional conversation UUID to inspect directly in the Context tab.'),
     },
     _meta: {
       ui: { resourceUri: DASHBOARD_URI },
@@ -268,6 +315,8 @@ registerAppTool(
           range: args.range === 'yesterday' ? null : args.range || null,
           date: opts.date || args.date || null,
           model: args.model || null,
+          tab: args.tab || null,
+          conversationId: args.conversationId || null,
         },
         summary: {
           today: stats.today,
@@ -328,6 +377,100 @@ registerAppTool(
     return {
       content: [{ type: 'text', text: statsMod.renderMarkdownReport(stats) }],
       structuredContent: compactPayload,
+    };
+  }
+);
+
+// 3B. Dedicated Side-Panel Context Monitor Entrypoint (`aux_pane` beside Chat!)
+registerAppTool(
+  server,
+  'open_context_monitor',
+  {
+    title: 'Context Monitor',
+    description:
+      'Open the live Context Window Monitor in the Chat right-hand side panel (aux_pane) to watch remaining context, 10-category proportions, tool bloat, and cache-drop diagnostics side-by-side with the conversation.',
+    inputSchema: {
+      conversationId: z
+        .string()
+        .optional()
+        .describe('Optional conversation UUID or prefix (defaults to latest active conversation).'),
+    },
+    _meta: {
+      ui: { resourceUri: CONTEXT_CARD_URI },
+      'com.google.antigravity/ui': {
+        entrypoints: [{ type: 'aux_pane', title: 'Context Monitor' }],
+      },
+    },
+  },
+  async (args = {}) => {
+    const statsMod = await getStatsModule();
+    const ctx = await statsMod.analyzeConversationContext(args.conversationId || null);
+    const compactSteps = Array.isArray(ctx.steps) ? ctx.steps.slice(-140) : [];
+    return {
+      content: [{ type: 'text', text: statsMod.renderContextMarkdown(ctx) }],
+      structuredContent: { ...ctx, steps: compactSteps, mode: 'aux_pane' },
+    };
+  }
+);
+
+// 3C. Inline Chat Context Window Card Tool (`/context`, NO global/aux_pane entrypoints → renders inline in chat!)
+registerAppTool(
+  server,
+  'show_context_window',
+  {
+    title: 'Show Context Window Breakdown Card',
+    description:
+      'Inspect the current or specified conversation context window (used vs remaining before compaction, 10-category breakdown across system prompt/tools/skills/MCP/tool results/checkpoint, and cache-drop diagnostics) and render an interactive card inline in chat.',
+    inputSchema: {
+      conversationId: z
+        .string()
+        .optional()
+        .describe('Optional conversation UUID or prefix (defaults to latest active conversation).'),
+    },
+    _meta: {
+      ui: { resourceUri: CONTEXT_CARD_URI },
+    },
+  },
+  async (args = {}) => {
+    const statsMod = await getStatsModule();
+    const ctx = await statsMod.analyzeConversationContext(args.conversationId || null);
+    // Keep persisted trajectory payload compact (<60 KB)
+    const compactSteps = Array.isArray(ctx.steps) ? ctx.steps.slice(-120) : [];
+    return {
+      content: [{ type: 'text', text: statsMod.renderContextMarkdown(ctx) }],
+      structuredContent: { ...ctx, steps: compactSteps, mode: 'inline' },
+    };
+  }
+);
+
+// 4B. App-only live conversation context & forensics tool (hidden from model).
+registerAppTool(
+  server,
+  'get_conversation_context',
+  {
+    title: 'Get Conversation Context Forensics',
+    description:
+      'Internal app-only tool to fetch live context window breakdown and step-by-step cache-drop forensics.',
+    inputSchema: {
+      conversationId: z.string().optional(),
+      etag: z.string().optional(),
+    },
+    _meta: { ui: { visibility: ['app'] } },
+  },
+  async (args = {}) => {
+    const statsMod = await getStatsModule();
+    const ctx = await statsMod.analyzeConversationContext(args.conversationId || null, {
+      etag: args.etag || null,
+    });
+    if (ctx.unchanged) {
+      return {
+        content: [{ type: 'text', text: 'unchanged' }],
+        structuredContent: ctx,
+      };
+    }
+    return {
+      content: [{ type: 'text', text: ctx.found ? `ok (${ctx.totalSteps} steps)` : 'not_found' }],
+      structuredContent: ctx,
     };
   }
 );

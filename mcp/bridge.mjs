@@ -28,7 +28,7 @@ function applyHostCtx(ctx) {
 
 function handleInitialArgs(args) {
   if (!args || typeof args !== 'object') return;
-  const hasFilter = Boolean(args.range || args.date || args.model);
+  const hasFilter = Boolean(args.range || args.date || args.model || args.tab || args.conversationId);
   if (!hasFilter) return;
   if (typeof applyInitialArgsFn === 'function') {
     applyInitialArgsFn(args);
@@ -115,6 +115,32 @@ async function mcpFetch(urlStr) {
       ok: true,
       status: 200,
       json: async () => payload || {},
+    };
+  }
+
+  if (u.pathname === '/api/context') {
+    const args = {};
+    const convId = u.searchParams.get('conversationId');
+    const etag = u.searchParams.get('etag');
+    if (convId) args.conversationId = convId;
+    if (etag) args.etag = etag;
+    const result = await app.callServerTool({
+      name: 'get_conversation_context',
+      arguments: args,
+    });
+    if (result?.isError) {
+      const msg = result.content?.[0]?.text || 'Failed to load conversation context';
+      return {
+        ok: false,
+        status: 500,
+        json: async () => ({ error: msg }),
+      };
+    }
+    const payload = result?.structuredContent || {};
+    return {
+      ok: true,
+      status: 200,
+      json: async () => payload,
     };
   }
 

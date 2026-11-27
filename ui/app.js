@@ -24,6 +24,7 @@
     range: 'today',
     activityMode: 'daily', // 'daily' | 'weekly' | 'cumulative'
     sessionMode: 'tree', // 'tree' | 'flat'
+    toolCategory: 'all', // 'all' | 'builtin' | 'mcp' | 'subagent'
     searchQuery: '',
     searchDebounce: null,
     expandedTrees: new Set(),
@@ -32,6 +33,10 @@
     selectedModel: null,
     selectedWorkspace: null,
     selectedWorkspaceLabel: null,
+    contextConvId: null, // null = latest active conversation
+    contextEtag: null,
+    contextData: null,
+    contextAnomalyFilter: null,
     etag: null,
     stats: null,
     fallbackCalendar: null,
@@ -934,7 +939,11 @@
     $('kpi-cache-sub').textContent = `命中率 ${fmtPct(t.cacheHitRate)}`;
 
     $('kpi-output-value').textContent = fmtShortTok(t.outputTokens);
-    $('kpi-output-sub').textContent = `${fmtNum(t.calls)} 次调用`;
+    const thinkSuffix =
+      typeof t.thinkingShare === 'number' && t.outputTokens > 0
+        ? ` · 思考 ${fmtPct(t.thinkingShare)}`
+        : '';
+    $('kpi-output-sub').textContent = `${fmtNum(t.calls)} 次${thinkSuffix}`;
   }
 
   // -------------------------------------------------------------------------
@@ -1266,6 +1275,579 @@
   }
 
   // -------------------------------------------------------------------------
+  // 3A2. Context Window Inspector & Step-by-Step Forensics
+  // -------------------------------------------------------------------------
+  const ANOMALY_META = {
+    cache_drop: { label: '缓存骤降', sev: 'sev-red' },
+    idle_ttl_miss: { label: '静默超时', sev: 'sev-amber' },
+    model_switch: { label: '中途切模型', sev: '' },
+    compaction: { label: '上下文压缩', sev: 'sev-amber' },
+    error: { label: '报错', sev: 'sev-red' },
+  };
+
+  let contextFetchInFlight = false;
+
+  async function fetchConversationContext({ force = false } = {}) {
+    if (!force && contextFetchInFlight) return;
+    contextFetchInFlight = true;
+    try {
+      const fetcher = window.sidecar?.fetch || fetch;
+      const params = new URLSearchParams();
+      if (state.contextConvId) params.set('conversationId', state.contextConvId);
+      if (!force && state.contextEtag) params.set('etag', state.contextEtag);
+      const res = await fetcher(`/api/context?${params.toString()}`, { method: 'GET' });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data = await res.json();
+      if (data.unchanged) return;
+      state.contextData = data;
+      state.contextEtag = data.etag || null;
+      renderContextInspector(data);
+    } catch (err) {
+      console.error('Failed to fetch conversation context:', err);
+    } finally {
+      contextFetchInFlight = false;
+    }
+  }
+
+  function switchTab(tabName) {
+    state.tab = tabName;
+    document.querySelectorAll('.view-tab').forEach((b) => {
+      const active = b.dataset.tab === tabName;
+      b.classList.toggle('active', active);
+      b.setAttribute('aria-selected', String(active));
+    });
+    document.querySelectorAll('.tab-panel').forEach((p) => {
+      p.classList.toggle('active', p.id === `tab-${tabName}`);
+    });
+    if (tabName === 'context') {
+      fetchConversationContext({ force: !state.contextData });
+    }
+  }
+
+  function inspectConversation(convId) {
+    state.contextConvId = convId || null;
+    state.contextEtag = null;
+    state.contextAnomalyFilter = null;
+    switchTab('context');
+    fetchConversationContext({ force: true });
+  }
+
+  function renderContextCurve(data) {
+    const wrap = $('ctx-curve-wrap');
+    if (!wrap) return;
+    const steps = Array.isArray(data.steps) ? data.steps : [];
+    const planners = steps.filter((s) => s.type === 'PLANNER_RESPONSE');
+    if (planners.length === 0) {
+      wrap.innerHTML = '<div class="empty-state">该会话暂无模型调用记录</div>';
+      return;
+    }
+
+    const W = 480;
+    const H = 136;
+    const PAD_L = 38;
+    const PAD_R = 32;
+    const PLOT_T = 10;
+    const PLOT_B = 110;
+    const PLOT_W = W - PAD_L - PAD_R;
+    const PLOT_H = PLOT_B - PLOT_T;
+
+    const maxObserved = Math.max(...planners.map((s) => s.contextTokens || 0), 10_000);
+    const yMax = niceCeilVal(Math.max(maxObserved * 1.08, 50_000));
+    const n = Math.max(steps.length - 1, 1);
+    const xOf = (idx) => PAD_L + (steps.length === 1 ? PLOT_W / 2 : (idx / n) * PLOT_W);
+    const yCtx = (v) => PLOT_B - Math.min(1, (v || 0) / yMax) * PLOT_H;
+    const yHit = (r) => PLOT_B - Math.max(0, Math.min(1, r || 0)) * PLOT_H;
+
+    const ctxPts = [];
+    const hitPts = [];
+    const markers = [];
+
+    steps.forEach((s, idx) => {
+      const x = xOf(idx);
+      if (s.type === 'CHECKPOINT') {
+        markers.push(
+          `<line x1="${x.toFixed(1)}" y1="${PLOT_T}" x2="${x.toFixed(1)}" y2="${PLOT_B}" stroke="#f59e0b" stroke-width="1.5" stroke-dasharray="3 2" />`
+        );
+        markers.push(
+          `<circle class="ctx-pt" data-sidx="${idx}" cx="${x.toFixed(1)}" cy="${PLOT_T + 5}" r="4" fill="#f59e0b" />`
+        );
+        return;
+      }
+      if (s.type === 'ERROR_MESSAGE') {
+        markers.push(
+          `<circle class="ctx-pt" data-sidx="${idx}" cx="${x.toFixed(1)}" cy="${PLOT_B - 4}" r="3.5" fill="#ef4444" />`
+        );
+        return;
+      }
+      const yc = yCtx(s.contextTokens);
+      const yh = yHit(s.cacheHitRate);
+      ctxPts.push({ x, y: yc });
+      hitPts.push({ x, y: yh });
+      if (s.anomalies && s.anomalies.length > 0) {
+        const col = s.anomalies.includes('cache_drop')
+          ? '#ef4444'
+          : s.anomalies.includes('idle_ttl_miss')
+            ? '#f59e0b'
+            : '#8b5cf6';
+        markers.push(
+          `<circle class="ctx-pt" data-sidx="${idx}" cx="${x.toFixed(1)}" cy="${yh.toFixed(1)}" r="4.2" fill="${col}" stroke="var(--tt-card)" stroke-width="1.4" />`
+        );
+      }
+    });
+
+    const ctxLine = ctxPts
+      .map((p, i) => `${i === 0 ? 'M' : 'L'}${p.x.toFixed(1)},${p.y.toFixed(1)}`)
+      .join(' ');
+    const ctxArea =
+      ctxPts.length > 1
+        ? `${ctxLine} L${ctxPts[ctxPts.length - 1].x.toFixed(1)},${PLOT_B} L${ctxPts[0].x.toFixed(1)},${PLOT_B} Z`
+        : '';
+    const hitLine = hitPts
+      .map((p, i) => `${i === 0 ? 'M' : 'L'}${p.x.toFixed(1)},${p.y.toFixed(1)}`)
+      .join(' ');
+
+    const compactY =
+      data.context?.compactAt && data.context.compactAt <= yMax
+        ? yCtx(data.context.compactAt)
+        : null;
+
+    const hitRects = steps
+      .map((s, idx) => {
+        const x = xOf(idx);
+        const w = Math.max(4, PLOT_W / Math.max(steps.length, 1));
+        return `<rect class="ctx-hit" data-sidx="${idx}" x="${(x - w / 2).toFixed(1)}" y="${PLOT_T}" width="${w.toFixed(1)}" height="${PLOT_H}" fill="transparent" style="cursor:crosshair" />`;
+      })
+      .join('');
+
+    wrap.innerHTML = `
+      <svg class="trend-svg" viewBox="0 0 ${W} ${H}" aria-label="逐轮上下文与缓存命中曲线">
+        <defs>
+          <linearGradient id="dash-ctx-grad" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stop-color="#2563eb" stop-opacity="0.24" />
+            <stop offset="100%" stop-color="#2563eb" stop-opacity="0.02" />
+          </linearGradient>
+        </defs>
+        <line x1="${PAD_L}" y1="${PLOT_T}" x2="${W - PAD_R}" y2="${PLOT_T}" class="trend-gridline" />
+        <line x1="${PAD_L}" y1="${(PLOT_T + PLOT_H / 2).toFixed(1)}" x2="${W - PAD_R}" y2="${(PLOT_T + PLOT_H / 2).toFixed(1)}" class="trend-gridline" />
+        <line x1="${PAD_L}" y1="${PLOT_B}" x2="${W - PAD_R}" y2="${PLOT_B}" class="trend-baseline" />
+        ${compactY !== null ? `<line x1="${PAD_L}" y1="${compactY.toFixed(1)}" x2="${W - PAD_R}" y2="${compactY.toFixed(1)}" stroke="#f59e0b" stroke-opacity="0.5" stroke-dasharray="4 3" />` : ''}
+        ${ctxArea ? `<path d="${ctxArea}" fill="url(#dash-ctx-grad)" />` : ''}
+        ${ctxLine ? `<path d="${ctxLine}" fill="none" stroke="#2563eb" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />` : ''}
+        ${hitLine ? `<path d="${hitLine}" fill="none" stroke="#10b981" stroke-width="1.5" stroke-opacity="0.85" stroke-linecap="round" stroke-linejoin="round" />` : ''}
+        ${markers.join('')}
+        <text x="${PAD_L - 5}" y="${PLOT_T + 3.5}" text-anchor="end" class="trend-axis-text">${fmtShortTok(yMax)}</text>
+        <text x="${PAD_L - 5}" y="${(PLOT_T + PLOT_H / 2 + 3.5).toFixed(1)}" text-anchor="end" class="trend-axis-text">${fmtShortTok(yMax / 2)}</text>
+        <text x="${PAD_L - 5}" y="${PLOT_B + 3.5}" text-anchor="end" class="trend-axis-text">0</text>
+        <text x="${W - PAD_R + 5}" y="${PLOT_T + 3.5}" text-anchor="start" class="trend-axis-text" style="fill:#10b981">100%</text>
+        <text x="${W - PAD_R + 5}" y="${PLOT_B + 3.5}" text-anchor="start" class="trend-axis-text" style="fill:#10b981">0%</text>
+        <text x="${PAD_L}" y="128" text-anchor="start" class="trend-axis-text">Step #${steps[0]?.stepIndex ?? 0}</text>
+        <text x="${W - PAD_R}" y="128" text-anchor="end" class="trend-axis-text">Step #${steps[steps.length - 1]?.stepIndex ?? steps.length}</text>
+        ${hitRects}
+      </svg>
+    `;
+
+    wrap.querySelectorAll('.ctx-hit, .ctx-pt').forEach((el) => {
+      const s = steps[Number(el.getAttribute('data-sidx'))];
+      if (!s) return;
+      el.addEventListener('mouseenter', (ev) => {
+        const tip = $('tooltip');
+        if (s.type === 'CHECKPOINT' || s.type === 'ERROR_MESSAGE') {
+          tip.innerHTML = `
+            <div class="tooltip-title">Step #${s.stepIndex} · ${escapeHtml(s.timeLabel || '')}</div>
+            <div class="tooltip-empty"><strong>${escapeHtml(s.note || s.type)}</strong></div>
+          `;
+        } else {
+          const anoms = (s.anomalies || []).map((a) => ANOMALY_META[a]?.label || a).join(' / ');
+          tip.innerHTML = `
+            <div class="tooltip-title">Step #${s.stepIndex} · ${escapeHtml(s.timeLabel || '')}</div>
+            <div class="tooltip-hero">
+              <span class="tooltip-hero-num">${fmtShortTok(s.contextTokens)}</span>
+              <span class="tooltip-hero-sub">上下文 · 命中 ${fmtPct(s.cacheHitRate)}</span>
+            </div>
+            <div class="tooltip-kv">
+              <div class="tooltip-row"><span>模型</span><span>${escapeHtml(s.modelDisplayName)}</span></div>
+              <div class="tooltip-row"><span>未缓存 / 缓存</span><span>${fmtShortTok(s.inputTokens)} / ${fmtShortTok(s.cacheReadTokens)}</span></div>
+              <div class="tooltip-row"><span>输出 (思考)</span><span>${fmtShortTok(s.outputTokens)} (${fmtShortTok(s.thinkingTokens)})</span></div>
+              ${s.tools?.length ? `<div class="tooltip-row"><span>工具</span><span>${escapeHtml(s.tools.slice(0, 3).join(', '))}</span></div>` : ''}
+              ${anoms ? `<div class="tooltip-row" style="color:#ef4444"><span>异常</span><strong>${escapeHtml(anoms)}</strong></div>` : ''}
+            </div>
+          `;
+        }
+        tip.classList.remove('hidden');
+        positionTooltip(ev);
+      });
+      el.addEventListener('mousemove', positionTooltip);
+      el.addEventListener('mouseleave', hideTooltip);
+    });
+  }
+
+  function renderContextStepLedger(data) {
+    const barEl = $('ctx-anomaly-bar');
+    const tableEl = $('ctx-steps-table');
+    if (!barEl || !tableEl) return;
+
+    const steps = Array.isArray(data.steps) ? data.steps : [];
+    const ac = data.anomalyCounts || {};
+    const keys = ['cache_drop', 'idle_ttl_miss', 'model_switch', 'compaction', 'error'];
+
+    const chips = [
+      `<button type="button" class="anom-chip${!state.contextAnomalyFilter ? ' active' : ''}" data-anom="">全部 ${steps.length}</button>`,
+    ];
+    for (const k of keys) {
+      if ((ac[k] || 0) > 0) {
+        const m = ANOMALY_META[k];
+        const act = state.contextAnomalyFilter === k ? ' active' : '';
+        chips.push(
+          `<button type="button" class="anom-chip ${m.sev}${act}" data-anom="${k}">${m.label} ${ac[k]}</button>`
+        );
+      }
+    }
+    barEl.innerHTML = chips.join('');
+    barEl.querySelectorAll('button[data-anom]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        state.contextAnomalyFilter = btn.dataset.anom || null;
+        renderContextStepLedger(data);
+      });
+    });
+
+    const filtered = state.contextAnomalyFilter
+      ? steps.filter(
+          (s) => Array.isArray(s.anomalies) && s.anomalies.includes(state.contextAnomalyFilter)
+        )
+      : steps;
+
+    if (filtered.length === 0) {
+      tableEl.innerHTML = '<div class="empty-state">无匹配的轮次记录</div>';
+      return;
+    }
+
+    const recentSlice = [...filtered].reverse().slice(0, 80);
+    tableEl.innerHTML = recentSlice
+      .map((s) => {
+        const isCkpt = s.type === 'CHECKPOINT';
+        const hasAnom = Array.isArray(s.anomalies) && s.anomalies.length > 0;
+        const rowCls = isCkpt ? ' is-ckpt' : hasAnom ? ' has-anom' : '';
+        const anomBadges = (s.anomalies || [])
+          .map((a) => `<span class="anom-tag ${a}">${escapeHtml(ANOMALY_META[a]?.label || a)}</span>`)
+          .join('');
+        if (s.type === 'CHECKPOINT' || s.type === 'ERROR_MESSAGE') {
+          return `
+            <div class="ctx-step-row${rowCls}">
+              <div class="ctx-step-l">
+                <span class="ctx-step-num">#${s.stepIndex}</span>
+                ${anomBadges}
+                <span class="ctx-step-desc" title="${escapeHtml(s.note || '')}">${escapeHtml(s.note || s.type)}</span>
+              </div>
+              <div class="ctx-step-r"><span class="section-hint">${escapeHtml(s.timeLabel || '')}</span></div>
+            </div>
+          `;
+        }
+        const toolsStr = s.tools?.length ? ` · ${s.tools.slice(0, 2).join(', ')}` : '';
+        const gapStr = s.gapSec >= 300 ? ` · 间隔${Math.round(s.gapSec / 60)}m` : '';
+        const desc = `${s.timeLabel || ''} · ${s.modelDisplayName}${toolsStr}${gapStr}`;
+        return `
+          <div class="ctx-step-row${rowCls}">
+            <div class="ctx-step-l">
+              <span class="ctx-step-num">#${s.stepIndex}</span>
+              ${anomBadges}
+              <span class="ctx-step-desc" title="${escapeHtml(desc)}">${escapeHtml(desc)}</span>
+            </div>
+            <div class="ctx-step-r">
+              <strong>${fmtShortTok(s.contextTokens)}</strong>
+              <span class="section-hint">命中 ${fmtPct(s.cacheHitRate)}</span>
+            </div>
+          </div>
+        `;
+      })
+      .join('');
+  }
+
+  function renderContextInspector(data) {
+    if (!data || !data.found) {
+      const gb = $('ctx-gauge-block');
+      if (gb) gb.innerHTML = `<div class="empty-state">${escapeHtml(data?.error || '暂无可分析的对话日志')}</div>`;
+      return;
+    }
+
+    const c = data.context || {};
+    const badgeEl = $('ctx-model-badge');
+    if (badgeEl) badgeEl.textContent = data.modelDisplayName || data.model || 'Unknown';
+    const stepsBadge = $('ctx-steps-badge');
+    if (stepsBadge) stepsBadge.textContent = `${data.totalSteps || 0} 步 · ${data.usedFullTranscript ? '完整日志' : '精简日志'}`;
+
+    // Populate conversation selector
+    const sel = $('ctx-conv-select');
+    if (sel) {
+      const list = Array.isArray(data.recentConversations) ? data.recentConversations : [];
+      const opts = [
+        `<option value="__latest__"${!state.contextConvId ? ' selected' : ''}>自动跟踪最新对话 — ${escapeHtml(data.title || data.conversationId.slice(0, 8))}</option>`,
+      ];
+      let hasPinned = !state.contextConvId;
+      for (const item of list) {
+        const isSel = state.contextConvId === item.conversationId;
+        if (isSel) hasPinned = true;
+        const prefix = item.isSubagent ? '[子] ' : '';
+        const ws = item.workspaceName ? ` · ${item.workspaceName}` : '';
+        opts.push(
+          `<option value="${escapeHtml(item.conversationId)}"${isSel ? ' selected' : ''}>${escapeHtml(prefix + (item.title || item.conversationId.slice(0, 8)) + ws)}</option>`
+        );
+      }
+      if (!hasPinned && state.contextConvId) {
+        opts.push(
+          `<option value="${escapeHtml(data.conversationId)}" selected>${escapeHtml(data.title || data.conversationId.slice(0, 12))}</option>`
+        );
+      }
+      sel.innerHTML = opts.join('');
+    }
+
+    // Render Gauge Block
+    const usedPct = (c.usedRatio || 0) * 100;
+    const sevCls = usedPct >= 85 ? ' danger' : usedPct >= 70 ? ' warn' : '';
+    const limit = Math.max(c.effectiveLimit || 1, c.currentTokens || 1);
+    const segsHtml = (data.breakdown || [])
+      .filter((b) => b.tokens > 0)
+      .map((b) => {
+        const wPct = Math.max(0.4, (b.tokens / limit) * 100).toFixed(2);
+        return `<div class="ctx-stacked-seg" style="width:${wPct}%;background:${b.color}" data-bkey="${b.key}"></div>`;
+      })
+      .join('');
+
+    const gaugeBlock = $('ctx-gauge-block');
+    if (gaugeBlock) {
+      gaugeBlock.innerHTML = `
+        <div class="ctx-gauge-top">
+          <div class="ctx-gauge-nums">
+            <span class="ctx-gauge-val">${fmtShortTok(c.currentTokens)}</span>
+            <span class="ctx-gauge-limit">/ ${fmtShortTok(c.effectiveLimit)} (${usedPct.toFixed(1)}%)</span>
+          </div>
+          <span class="ctx-rem-pill${sevCls}">距自动压缩还剩 ${fmtShortTok(c.remainingToCompact)}</span>
+        </div>
+        <div class="ctx-stacked-track" id="ctx-stacked-track">${segsHtml}</div>
+        <div class="ctx-meta-strip">
+          <span>原生窗口 <strong>${fmtShortTok(c.apiWindow)}</strong></span>
+          <span>·</span>
+          <span>最新命中 <strong>${fmtPct(c.latestCacheHitRate)}</strong></span>
+          <span>·</span>
+          <span>已压缩 <strong>${c.compactionCount || 0}</strong> 次</span>
+          <span>·</span>
+          <span>历史峰值 <strong>${fmtShortTok(c.peakContextTokens)}</strong></span>
+          ${data.workspaceName ? `<span>·</span><span>📁 ${escapeHtml(data.workspaceName)}</span>` : ''}
+        </div>
+      `;
+
+      gaugeBlock.querySelectorAll('.ctx-stacked-seg[data-bkey]').forEach((seg) => {
+        const item = (data.breakdown || []).find((b) => b.key === seg.dataset.bkey);
+        if (!item) return;
+        seg.addEventListener('mouseenter', (ev) => {
+          const tip = $('tooltip');
+          tip.innerHTML = `
+            <div class="tooltip-title">${escapeHtml(item.label)}${item.estimated ? '（估算）' : ''}</div>
+            <div class="tooltip-hero">
+              <span class="tooltip-hero-num">${fmtShortTok(item.tokens)}</span>
+              <span class="tooltip-hero-sub">占当前 ${fmtPct(item.shareOfContext)}</span>
+            </div>
+            <div class="tooltip-kv">
+              <div class="tooltip-row"><span>精确估算值</span><strong>${fmtNum(item.tokens)} tok</strong></div>
+              <div class="tooltip-row"><span>占压缩线比例</span><span>${fmtPct(item.shareOfLimit)}</span></div>
+              ${item.detail ? `<div class="tooltip-row"><span>说明</span><span>${escapeHtml(item.detail)}</span></div>` : ''}
+            </div>
+          `;
+          tip.classList.remove('hidden');
+          positionTooltip(ev);
+        });
+        seg.addEventListener('mousemove', positionTooltip);
+        seg.addEventListener('mouseleave', hideTooltip);
+      });
+    }
+
+    // Breakdown list + expandable active tool-result pills
+    const bdEl = $('ctx-breakdown-list');
+    if (bdEl) {
+      const items = (data.breakdown || []).filter((b) => b.tokens > 0 || b.key === 'user_rules');
+      const topTools = Array.isArray(data.activeToolBreakdown) ? data.activeToolBreakdown : [];
+      bdEl.innerHTML = items
+        .map((b) => {
+          let bloatHtml = '';
+          if (b.key === 'tool_results' && topTools.length > 0) {
+            bloatHtml = `<div class="ctx-tool-bloat">${topTools
+              .slice(0, 8)
+              .map(
+                (t) =>
+                  `<span class="ctx-tool-pill" title="${t.count} 次返回 · 占上下文 ${fmtPct(t.shareOfContext)}">${escapeHtml(t.name)} ${fmtShortTok(t.tokens)}</span>`
+              )
+              .join('')}</div>`;
+          }
+          return `
+            <div class="ctx-bd-row" title="${escapeHtml(b.detail || '')}">
+              <div class="ctx-bd-left">
+                <span class="swatch" style="background:${b.color}"></span>
+                <span class="ctx-bd-name">${escapeHtml(b.label)}</span>
+                ${b.estimated ? '<span class="ctx-est-badge">估算</span>' : ''}
+              </div>
+              <div class="ctx-bd-right">
+                <strong>${fmtShortTok(b.tokens)}</strong>
+                <span class="model-share">${fmtPct(b.shareOfContext)}</span>
+              </div>
+            </div>
+            ${bloatHtml}
+          `;
+        })
+        .join('');
+    }
+
+    renderContextCurve(data);
+    renderContextStepLedger(data);
+  }
+
+  // -------------------------------------------------------------------------
+  // 3A3. Tools & Thinking Share Panel
+  // -------------------------------------------------------------------------
+  const TOOL_CAT_LABELS = { builtin: '内置', mcp: 'MCP', subagent: '子代理' };
+
+  function renderToolsAndThinking(stats) {
+    const t = stats.totals || {};
+    const outTotal = Math.max(t.outputTokens || 0, 0);
+    const thinkTok = t.thinkingTokens || 0;
+    const tcTok = t.toolCallTokens || 0;
+    const replyTok = t.replyTokens || 0;
+
+    const countEl = $('count-tools');
+    if (countEl) {
+      const cnt = stats.toolSummary?.totalToolCalls || 0;
+      countEl.textContent = cnt > 0 ? fmtShortTok(cnt) : '';
+    }
+
+    const badgeEl = $('thinking-badge');
+    if (badgeEl) badgeEl.textContent = outTotal > 0 ? `思考占比 ${fmtPct(t.thinkingShare)}` : '无输出';
+
+    const specEl = $('thinking-spectrum');
+    const kpisEl = $('thinking-kpis');
+    const modelsEl = $('thinking-models');
+
+    if (outTotal <= 0) {
+      if (specEl) specEl.classList.add('hidden');
+      if (kpisEl) kpisEl.innerHTML = '';
+      if (modelsEl) modelsEl.innerHTML = '<div class="empty-state">当前时间范围内暂无模型输出数据</div>';
+    } else {
+      const pThink = (thinkTok / outTotal) * 100;
+      const pTc = (tcTok / outTotal) * 100;
+      const pReply = (replyTok / outTotal) * 100;
+      if (specEl) {
+        specEl.classList.remove('hidden');
+        specEl.innerHTML = [
+          thinkTok > 0 ? `<div class="spectrum-seg" style="width:${pThink.toFixed(2)}%;background:#8b5cf6" title="思考: ${pThink.toFixed(1)}%"></div>` : '',
+          tcTok > 0 ? `<div class="spectrum-seg" style="width:${pTc.toFixed(2)}%;background:#2563eb" title="工具调用: ${pTc.toFixed(1)}%"></div>` : '',
+          replyTok > 0 ? `<div class="spectrum-seg" style="width:${pReply.toFixed(2)}%;background:#10b981" title="正文回复: ${pReply.toFixed(1)}%"></div>` : '',
+        ].join('');
+      }
+      if (kpisEl) {
+        kpisEl.innerHTML = `
+          <div class="think-kpi">
+            <div class="think-kpi-head"><span class="swatch" style="background:#8b5cf6"></span>思考 Thinking</div>
+            <div class="think-kpi-val">${fmtShortTok(thinkTok)}</div>
+            <div class="think-kpi-sub">占输出 ${pThink.toFixed(1)}%</div>
+          </div>
+          <div class="think-kpi">
+            <div class="think-kpi-head"><span class="swatch" style="background:#2563eb"></span>工具调用参数</div>
+            <div class="think-kpi-val">${fmtShortTok(tcTok)}</div>
+            <div class="think-kpi-sub">占输出 ${pTc.toFixed(1)}%</div>
+          </div>
+          <div class="think-kpi">
+            <div class="think-kpi-head"><span class="swatch" style="background:#10b981"></span>正文回复</div>
+            <div class="think-kpi-val">${fmtShortTok(replyTok)}</div>
+            <div class="think-kpi-sub">占输出 ${pReply.toFixed(1)}%</div>
+          </div>
+        `;
+      }
+      if (modelsEl) {
+        const models = [...(stats.byModel || [])]
+          .filter((m) => (m.outputTokens || 0) > 0)
+          .sort((a, b) => (b.outputTokens || 0) - (a.outputTokens || 0))
+          .slice(0, 10);
+        modelsEl.innerHTML = models
+          .map((m) => {
+            const mo = m.outputTokens || 1;
+            const mt = ((m.thinkingTokens || 0) / mo) * 100;
+            const mtc = ((m.toolCallTokens || 0) / mo) * 100;
+            const mr = ((m.replyTokens || 0) / mo) * 100;
+            return `
+              <div class="think-model-row">
+                <div class="think-model-top">
+                  <span class="model-identity"><span class="swatch" style="background:${colorForModel(m.model)}"></span><span class="model-title">${escapeHtml(m.displayName)}</span></span>
+                  <span><strong>思考 ${mt.toFixed(1)}%</strong> · 输出 ${fmtShortTok(m.outputTokens)}</span>
+                </div>
+                <div class="think-micro-bar">
+                  ${mt > 0 ? `<div style="width:${mt.toFixed(1)}%;background:#8b5cf6"></div>` : ''}
+                  ${mtc > 0 ? `<div style="width:${mtc.toFixed(1)}%;background:#2563eb"></div>` : ''}
+                  ${mr > 0 ? `<div style="width:${mr.toFixed(1)}%;background:#10b981"></div>` : ''}
+                </div>
+              </div>
+            `;
+          })
+          .join('');
+      }
+    }
+
+    // Tool calls ranking
+    const totalBadge = $('tools-total-badge');
+    const listEl = $('tools-list');
+    const summary = stats.toolSummary || { totalToolCalls: 0, uniqueTools: 0 };
+    if (totalBadge) {
+      totalBadge.textContent = `${fmtNum(summary.totalToolCalls)} 次 · ${summary.uniqueTools} 种`;
+    }
+    if (!listEl) return;
+
+    const allTools = Array.isArray(stats.byTool) ? stats.byTool : [];
+    const filtered =
+      state.toolCategory === 'all'
+        ? allTools
+        : allTools.filter((item) => item.category === state.toolCategory);
+
+    if (filtered.length === 0) {
+      listEl.innerHTML = '<div class="empty-state">该分类下暂无工具调用记录</div>';
+      return;
+    }
+
+    const maxCalls = Math.max(filtered[0]?.calls || 1, 1);
+    listEl.innerHTML = filtered
+      .slice(0, 25)
+      .map((item) => {
+        const barPct = Math.max(2, (item.calls / maxCalls) * 100).toFixed(1);
+        const catColor =
+          item.category === 'mcp' ? '#ec4899' : item.category === 'subagent' ? '#8b5cf6' : '#2563eb';
+        return `
+          <div class="model-row" style="cursor:default">
+            <div class="model-row-top">
+              <div class="model-identity">
+                <span class="swatch" style="background:${catColor}"></span>
+                <span class="tool-name-mono" title="${escapeHtml(item.name)}">${escapeHtml(item.name)}</span>
+                <span class="tool-cat-badge ${item.category}">${TOOL_CAT_LABELS[item.category] || item.category}</span>
+              </div>
+              <div class="model-nums">
+                <span class="model-primary-val">${fmtNum(item.calls)} 次</span>
+                <span class="model-share">${fmtPct(item.shareOfCalls)}</span>
+              </div>
+            </div>
+            <div class="model-row-sub">
+              <div class="model-meta-items">
+                <span>${fmtNum(item.conversations)} 个会话</span>
+                <span>·</span>
+                <span>关联消耗 ${fmtShortTok(item.totalTokens)}</span>
+                <span>·</span>
+                <span>~${fmtUsd(item.estCostUsd)}</span>
+              </div>
+              <span>${fmtNum(item.turns)} 轮</span>
+            </div>
+            <div class="session-bar-track" style="margin-left:17px;width:calc(100% - 17px)">
+              <div class="session-bar-fill" style="width:${barPct}%;background:${catColor}"></div>
+            </div>
+          </div>
+        `;
+      })
+      .join('');
+  }
+
+  // -------------------------------------------------------------------------
   // 3B. Workspaces / Projects Breakdown (P0-3)
   // -------------------------------------------------------------------------
   function renderWorkspaces(stats) {
@@ -1317,6 +1899,8 @@
             <div class="model-row-sub">
               <div class="model-meta-items">
                 <span>等效 ${fmtUsd(cost)}</span>
+                <span>·</span>
+                <span>缓存 ${fmtPct(w.cacheHitRate)}</span>
                 <span>·</span>
                 <span>${fmtNum(w.conversations)} 个会话</span>
                 ${topModel ? `<span>·</span><span>主力 ${escapeHtml(topModel)}</span>` : ''}
@@ -1394,6 +1978,18 @@
   // -------------------------------------------------------------------------
   function bindOpenConvButtons(container) {
     const canJump = Boolean(window.sidecar?.ui?.toggleConversation);
+    container.querySelectorAll('button[data-inspect-conv]').forEach((btn) => {
+      btn.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        inspectConversation(btn.dataset.inspectConv);
+      });
+    });
+    container.querySelectorAll('.session-item[data-inspect-conv]').forEach((row) => {
+      row.addEventListener('click', (ev) => {
+        if (ev.target.closest('button')) return;
+        inspectConversation(row.dataset.inspectConv);
+      });
+    });
     container.querySelectorAll('button[data-open-conv]').forEach((btn) => {
       if (!canJump && window.__TOKEN_TRACKER_MCP__?.isMcpApp) {
         btn.title = '复制会话 ID（侧边栏视图支持一键跳转）';
@@ -1560,7 +2156,7 @@
 
           return `
             <div class="session-tree-group">
-              <div class="session-item">
+              <div class="session-item inspectable" data-inspect-conv="${escapeHtml(tNode.conversationId)}" title="点击查看该会话的上下文占比与逐轮掉缓存诊断">
                 <span class="session-rank">${idx + 1}</span>
                 <div class="session-body">
                   <div class="session-top">
@@ -1584,6 +2180,7 @@
                     <div class="session-val">${fmtScalarVal(v)}</div>
                     <div class="session-out">~${fmtUsd(cost)}</div>
                   </div>
+                  <button type="button" class="inspect-btn" data-inspect-conv="${escapeHtml(tNode.conversationId)}" title="查看上下文窗口占比与掉缓存诊断">诊断</button>
                   <button type="button" class="jump-btn" data-open-conv="${escapeHtml(tNode.conversationId)}" title="打开主会话">↗</button>
                 </div>
               </div>
@@ -1634,7 +2231,7 @@
         const { cost } = computeObjCost(s);
 
         return `
-          <div class="session-item">
+          <div class="session-item inspectable" data-inspect-conv="${escapeHtml(s.conversationId)}" title="点击查看该会话的上下文占比与逐轮掉缓存诊断">
             <span class="session-rank">${idx + 1}</span>
             <div class="session-body">
               <div class="session-top">
@@ -1644,6 +2241,7 @@
               <div class="session-sub">
                 <span>${escapeHtml(s.lastDate.slice(5))}</span>
                 ${s.workspaceName ? `<span>·</span><span>📁 ${escapeHtml(s.workspaceName)}</span>` : ''}
+                ${s.lastContextTokens > 0 ? `<span>·</span><span>上下文 ${fmtShortTok(s.lastContextTokens)}</span>` : ''}
                 <span>·</span>
                 <span>${fmtNum(s.calls)} 次</span>
                 <span>·</span>
@@ -1658,6 +2256,7 @@
                 <div class="session-val">${fmtScalarVal(v)}</div>
                 <div class="session-out">~${fmtUsd(cost)}</div>
               </div>
+              <button type="button" class="inspect-btn" data-inspect-conv="${escapeHtml(s.conversationId)}" title="查看上下文窗口占比与掉缓存诊断">诊断</button>
               <button type="button" class="jump-btn" data-open-conv="${escapeHtml(s.conversationId)}" title="打开会话">↗</button>
             </div>
           </div>
@@ -1676,6 +2275,7 @@
     renderHero(stats);
     renderChart(stats);
     renderModelList(stats);
+    renderToolsAndThinking(stats);
     renderWorkspaces(stats);
     renderDailyList(stats);
     renderSessions(stats);
@@ -1919,22 +2519,42 @@
 
   document.querySelectorAll('.view-tab').forEach((tabBtn) => {
     tabBtn.addEventListener('click', () => {
-      state.tab = tabBtn.dataset.tab;
-      document.querySelectorAll('.view-tab').forEach((b) => {
-        const active = b === tabBtn;
-        b.classList.toggle('active', active);
-        b.setAttribute('aria-selected', String(active));
-      });
-      document.querySelectorAll('.tab-panel').forEach((p) => {
-        p.classList.toggle('active', p.id === `tab-${state.tab}`);
-      });
+      switchTab(tabBtn.dataset.tab);
     });
+  });
+
+  $('tool-cat-group')?.querySelectorAll('.text-tab').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      state.toolCategory = btn.dataset.toolCat || 'all';
+      $('tool-cat-group')
+        .querySelectorAll('.text-tab')
+        .forEach((b) => {
+          const active = b === btn;
+          b.classList.toggle('active', active);
+          b.setAttribute('aria-selected', String(active));
+        });
+      if (state.stats) renderToolsAndThinking(state.stats);
+    });
+  });
+
+  $('ctx-conv-select')?.addEventListener('change', (ev) => {
+    const val = ev.target.value;
+    state.contextConvId = val === '__latest__' ? null : val;
+    state.contextEtag = null;
+    state.contextAnomalyFilter = null;
+    fetchConversationContext({ force: true });
+  });
+
+  $('btn-ctx-refresh')?.addEventListener('click', () => {
+    state.contextEtag = null;
+    fetchConversationContext({ force: true });
   });
 
   $('btn-refresh').addEventListener('click', () => {
     if (window.__TOKEN_TRACKER_MCP__?.isMcpApp) {
       $('live-text').textContent = '刷新中…';
       fetchStats({ force: true });
+      if (state.tab === 'context') fetchConversationContext({ force: true });
     } else {
       window.location.reload();
     }
@@ -1976,14 +2596,25 @@
     }
     if (args.date) state.selectedDate = args.date;
     if (args.model) state.selectedModel = args.model;
+    if (args.conversationId) {
+      inspectConversation(args.conversationId);
+    } else if (args.tab && ['overview', 'context', 'tools', 'workspaces', 'daily', 'sessions'].includes(args.tab)) {
+      switchTab(args.tab);
+    }
     fetchStats({ force: true });
   });
 
   fetchStats({ force: true });
   state.pollTimer = setInterval(() => {
-    if (!document.hidden) fetchStats();
+    if (!document.hidden) {
+      fetchStats();
+      if (state.tab === 'context') fetchConversationContext();
+    }
   }, 5000);
   document.addEventListener('visibilitychange', () => {
-    if (!document.hidden) fetchStats();
+    if (!document.hidden) {
+      fetchStats();
+      if (state.tab === 'context') fetchConversationContext();
+    }
   });
 })();

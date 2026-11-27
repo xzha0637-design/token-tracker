@@ -52,6 +52,8 @@
             </div>
             <nav class="view-tabs" role="tablist" aria-label="分析视图">
               <button type="button" role="tab" class="view-tab active" data-tab="overview" aria-selected="true">概览</button>
+              <button type="button" role="tab" class="view-tab" data-tab="context" aria-selected="false">上下文</button>
+              <button type="button" role="tab" class="view-tab" data-tab="tools" aria-selected="false">工具 <span class="count-pill" id="count-tools"></span></button>
               <button type="button" role="tab" class="view-tab" data-tab="workspaces" aria-selected="false">项目 <span class="count-pill" id="count-workspaces"></span></button>
               <button type="button" role="tab" class="view-tab" data-tab="daily" aria-selected="false">按日 <span class="count-pill" id="count-daily"></span></button>
               <button type="button" role="tab" class="view-tab" data-tab="sessions" aria-selected="false">会话 <span class="count-pill" id="count-sessions"></span></button>
@@ -115,6 +117,75 @@
           </div>
           <div id="model-spectrum" class="spectrum-bar"></div>
           <div id="model-list" class="model-list"></div>
+        </section>
+      </div>
+
+      <!-- 3A2. Context Window & Step-by-Step Forensics Panel -->
+      <div id="tab-context" class="tab-panel">
+        <section class="surface ctx-panel-card">
+          <div class="section-bar">
+            <div class="section-title-group">
+              <h2 class="section-title">对话上下文窗口</h2>
+              <span class="section-badge" id="ctx-model-badge">—</span>
+            </div>
+            <button type="button" id="btn-ctx-refresh" class="icon-btn text-btn" title="刷新当前会话上下文">↻ 刷新</button>
+          </div>
+          <div class="ctx-picker-row">
+            <select id="ctx-conv-select" class="ctx-select" aria-label="选择要分析的对话"></select>
+          </div>
+          <div class="ctx-gauge-block" id="ctx-gauge-block">
+            <div class="empty-state">加载当前对话上下文…</div>
+          </div>
+          <div class="ctx-bd-head">
+            <span class="section-title" style="font-size:12.5px">10 类上下文构成占比</span>
+            <span class="section-hint">静态基线(估算细分) + 活跃窗口(校准)</span>
+          </div>
+          <div id="ctx-breakdown-list" class="ctx-bd-list"></div>
+        </section>
+
+        <section class="surface ctx-panel-card">
+          <div class="section-bar">
+            <div class="section-title-group">
+              <h2 class="section-title">逐轮拆解 & 掉缓存诊断</h2>
+              <span class="section-badge" id="ctx-steps-badge">—</span>
+            </div>
+            <span class="section-hint">蓝=上下文 · 绿=缓存命中%</span>
+          </div>
+          <div id="ctx-curve-wrap" class="ctx-curve-wrap"></div>
+          <div id="ctx-anomaly-bar" class="ctx-anomaly-bar"></div>
+          <div id="ctx-steps-table" class="ctx-steps-table"></div>
+        </section>
+      </div>
+
+      <!-- 3A3. Tools & Thinking Share Panel -->
+      <div id="tab-tools" class="tab-panel">
+        <section class="surface">
+          <div class="section-bar">
+            <div class="section-title-group">
+              <h2 class="section-title">思考 vs. 输出占比</h2>
+              <span class="section-badge" id="thinking-badge">—</span>
+            </div>
+            <span class="section-hint">按模型输出拆解（思考 / 工具调用 / 正文）</span>
+          </div>
+          <div id="thinking-spectrum" class="spectrum-bar"></div>
+          <div id="thinking-kpis" class="thinking-kpis"></div>
+          <div id="thinking-models" class="thinking-models"></div>
+        </section>
+
+        <section class="surface">
+          <div class="section-bar">
+            <div class="section-title-group">
+              <h2 class="section-title">工具 & MCP 调用排行</h2>
+              <span class="section-badge" id="tools-total-badge">—</span>
+            </div>
+            <div class="text-tabs" role="tablist" aria-label="工具分类筛选" id="tool-cat-group">
+              <button type="button" role="tab" class="text-tab active" data-tool-cat="all" aria-selected="true">全部</button>
+              <button type="button" role="tab" class="text-tab" data-tool-cat="builtin" aria-selected="false">内置</button>
+              <button type="button" role="tab" class="text-tab" data-tool-cat="mcp" aria-selected="false">MCP</button>
+              <button type="button" role="tab" class="text-tab" data-tool-cat="subagent" aria-selected="false">子代理</button>
+            </div>
+          </div>
+          <div id="tools-list" class="model-list"></div>
         </section>
       </div>
 

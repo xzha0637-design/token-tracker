@@ -90,7 +90,114 @@ export function getPricingFilePath() {
 }
 
 function getDiskCachePath() {
-  return join(getPluginDataDir(), 'transcript-cache-v1.json');
+  return join(getPluginDataDir(), 'transcript-cache-v2.json');
+}
+
+export function estimateTextTokens(text) {
+  if (!text || typeof text !== 'string') return 0;
+  const len = text.length;
+  if (len === 0) return 0;
+  let cjk = 0;
+  for (let i = 0; i < len; i++) {
+    if (text.charCodeAt(i) > 0x2e80) cjk += 1;
+  }
+  return Math.ceil(cjk * 0.85 + (len - cjk) / 3.8);
+}
+
+export function getModelContextLimits(modelId) {
+  const id = String(modelId || '').toLowerCase();
+  if (id.includes('claude-opus-4') || id.includes('claude-sonnet-4') || id.includes('claude-3')) {
+    return { apiWindow: 200_000, compactAt: 180_000, label: '200K 窗口 / 180K 压缩线' };
+  }
+  if (id.includes('opus-5-5') || id.includes('sonnet-5-5')) {
+    return { apiWindow: 1_000_000, compactAt: 512_000, label: '1M 窗口 / ~512K 自动压缩线' };
+  }
+  if (id.includes('gemini-4') || id.includes('orchestrator')) {
+    return { apiWindow: 1_000_000, compactAt: 512_000, label: '1M 窗口 / ~512K 自动压缩线' };
+  }
+  if (id.includes('gemini-3')) {
+    return { apiWindow: 1_000_000, compactAt: 512_000, label: '1M 窗口 / ~512K 自动压缩线' };
+  }
+  return { apiWindow: 1_000_000, compactAt: 512_000, label: '1M 窗口 / ~512K 自动压缩线' };
+}
+
+function normalizeToolCallName(tc) {
+  if (!tc || typeof tc !== 'object') return 'unknown_tool';
+  const raw = String(tc.name || '').trim() || 'unknown_tool';
+  if (raw === 'call_mcp_tool' && tc.args && typeof tc.args === 'object') {
+    const srv = String(tc.args.ServerName || tc.args.server_name || '').trim();
+    const tn = String(tc.args.ToolName || tc.args.tool_name || '').trim();
+    if (srv && tn) return `mcp:${srv}/${tn}`;
+    if (tn) return `mcp:${tn}`;
+  }
+  return raw;
+}
+
+export function classifyToolCategory(toolName) {
+  const n = String(toolName || '').toLowerCase();
+  if (n.startsWith('mcp:') || n.startsWith('mcp_')) return 'mcp';
+  if (
+    n === 'invoke_subagent' ||
+    n === 'define_subagent' ||
+    n === 'manage_subagents' ||
+    n === 'send_message' ||
+    n === 'swarm' ||
+    n === 'read_board' ||
+    n === 'post'
+  ) {
+    return 'subagent';
+  }
+  return 'builtin';
+}
+
+function estimateOutputSplit(obj, outputTokens) {
+  const out = Number(outputTokens) || 0;
+  if (out <= 0) return { thinkingTokens: 0, toolCallTokens: 0, replyTokens: 0 };
+  const truncated = new Set(Array.isArray(obj.truncated_fields) ? obj.truncated_fields : []);
+  const contentStr = typeof obj.content === 'string' ? obj.content : '';
+  const thinkingStr = typeof obj.thinking === 'string' ? obj.thinking : '';
+  const tcStr =
+    Array.isArray(obj.tool_calls) && obj.tool_calls.length > 0
+      ? JSON.stringify(obj.tool_calls)
+      : '';
+
+  const cTok = estimateTextTokens(contentStr);
+  const tcTok = estimateTextTokens(tcStr);
+  const tSumTok = estimateTextTokens(thinkingStr);
+
+  if (truncated.has('content') || truncated.has('tool_calls')) {
+    const estThink =
+      tSumTok > 0 ? Math.min(Math.round(out * 0.45), tSumTok * 3) : 0;
+    const rem = Math.max(0, out - estThink);
+    if (truncated.has('tool_calls') && !truncated.has('content')) {
+      const replyTokens = Math.min(rem, cTok);
+      return {
+        thinkingTokens: estThink,
+        replyTokens,
+        toolCallTokens: Math.max(0, rem - replyTokens),
+      };
+    }
+    if (truncated.has('content') && !truncated.has('tool_calls')) {
+      const toolCallTokens = Math.min(rem, tcTok);
+      return {
+        thinkingTokens: estThink,
+        toolCallTokens,
+        replyTokens: Math.max(0, rem - toolCallTokens),
+      };
+    }
+    const visSum = Math.max(1, cTok + tcTok);
+    const replyTokens = Math.round((rem * cTok) / visSum);
+    return {
+      thinkingTokens: estThink,
+      replyTokens,
+      toolCallTokens: Math.max(0, rem - replyTokens),
+    };
+  }
+
+  const replyTokens = Math.min(out, cTok);
+  const toolCallTokens = Math.min(Math.max(0, out - replyTokens), tcTok);
+  const thinkingTokens = Math.max(0, out - replyTokens - toolCallTokens);
+  return { thinkingTokens, toolCallTokens, replyTokens };
 }
 
 function sanitizePricingEntry(entry) {
@@ -378,7 +485,7 @@ function hydrateDiskCacheOnce(tzKey) {
   try {
     if (!existsSync(cachePath)) return;
     const raw = JSON.parse(readFileSync(cachePath, 'utf-8'));
-    if (!raw || raw.v !== 1 || raw.tz !== tzKey || !raw.files || typeof raw.files !== 'object') {
+    if (!raw || raw.v !== 2 || raw.tz !== tzKey || !raw.files || typeof raw.files !== 'object') {
       return;
     }
     for (const [filePath, entry] of Object.entries(raw.files)) {
@@ -397,6 +504,10 @@ function hydrateDiskCacheOnce(tzKey) {
         inputTokens: row[4] || 0,
         cacheReadTokens: row[5] || 0,
         outputTokens: row[6] || 0,
+        thinkingTokens: row[8] || 0,
+        toolCallTokens: row[9] || 0,
+        replyTokens: row[10] || 0,
+        tools: Array.isArray(row[11]) ? row[11] : [],
         firstUserSnippet: snippet,
       }));
       fileCache.set(filePath, {
@@ -437,11 +548,15 @@ function flushDiskCacheIfDirty(tzKey) {
           r.cacheReadTokens,
           r.outputTokens,
           r.createdAt,
+          r.thinkingTokens || 0,
+          r.toolCallTokens || 0,
+          r.replyTokens || 0,
+          r.tools && r.tools.length > 0 ? r.tools : null,
         ]),
       };
     }
     const tmpPath = `${cachePath}.${process.pid}.tmp`;
-    writeFileSync(tmpPath, JSON.stringify({ v: 1, tz: tzKey, files: filesObj }), 'utf-8');
+    writeFileSync(tmpPath, JSON.stringify({ v: 2, tz: tzKey, files: filesObj }), 'utf-8');
     renameSync(tmpPath, cachePath);
   } catch {
     // Non-fatal if plugin data directory is read-only.
@@ -640,6 +755,11 @@ function parseTranscriptFile(filePath, convId, product, preStat = null) {
 
     const modelId = normalizeModelId(obj.model || lastExplicitModel, lastSettingsModel);
     const tsMs = Date.parse(obj.created_at) || 0;
+    const { thinkingTokens, toolCallTokens, replyTokens } = estimateOutputSplit(obj, outputTokens);
+    const tools =
+      Array.isArray(obj.tool_calls) && obj.tool_calls.length > 0
+        ? obj.tool_calls.map((tc) => normalizeToolCallName(tc))
+        : [];
     records.push({
       conversationId: convId,
       product,
@@ -651,6 +771,10 @@ function parseTranscriptFile(filePath, convId, product, preStat = null) {
       inputTokens,
       cacheReadTokens,
       outputTokens,
+      thinkingTokens,
+      toolCallTokens,
+      replyTokens,
+      tools,
       firstUserSnippet,
     });
   }
@@ -681,6 +805,9 @@ function emptyBucket() {
     inputTokens: 0,
     cacheReadTokens: 0,
     outputTokens: 0,
+    thinkingTokens: 0,
+    toolCallTokens: 0,
+    replyTokens: 0,
     freshTokens: 0,
     totalTokens: 0,
     estCostUsd: 0,
@@ -695,6 +822,9 @@ function addRecordToBucket(bucket, rec) {
   bucket.inputTokens += rec.inputTokens;
   bucket.cacheReadTokens += rec.cacheReadTokens;
   bucket.outputTokens += rec.outputTokens;
+  bucket.thinkingTokens += rec.thinkingTokens || 0;
+  bucket.toolCallTokens += rec.toolCallTokens || 0;
+  bucket.replyTokens += rec.replyTokens || 0;
   bucket.freshTokens += rec.inputTokens + rec.outputTokens;
   bucket.totalTokens += rec.inputTokens + rec.cacheReadTokens + rec.outputTokens;
   const { estCostUsd, freshCostUsd, savedByCacheUsd } = estimateCostUsd(
@@ -714,6 +844,9 @@ function mergeBucketInto(target, src) {
   target.inputTokens += src.inputTokens;
   target.cacheReadTokens += src.cacheReadTokens;
   target.outputTokens += src.outputTokens;
+  target.thinkingTokens += src.thinkingTokens || 0;
+  target.toolCallTokens += src.toolCallTokens || 0;
+  target.replyTokens += src.replyTokens || 0;
   target.freshTokens += src.freshTokens;
   target.totalTokens += src.totalTokens;
   target.estCostUsd += src.estCostUsd;
@@ -725,10 +858,15 @@ function mergeBucketInto(target, src) {
 
 function finalizeBucket(bucket) {
   const promptTotal = bucket.inputTokens + bucket.cacheReadTokens;
+  const outTotal = bucket.outputTokens;
   return {
     inputTokens: bucket.inputTokens,
     cacheReadTokens: bucket.cacheReadTokens,
-    outputTokens: bucket.outputTokens,
+    outputTokens: outTotal,
+    thinkingTokens: bucket.thinkingTokens,
+    toolCallTokens: bucket.toolCallTokens,
+    replyTokens: bucket.replyTokens,
+    thinkingShare: outTotal > 0 ? bucket.thinkingTokens / outTotal : 0,
     freshTokens: bucket.freshTokens,
     totalTokens: bucket.totalTokens,
     estCostUsd: Number(bucket.estCostUsd.toFixed(4)),
@@ -881,6 +1019,7 @@ export async function collectTokenStats(options = {}) {
   const calendarByDayMap = new Map(); // date -> { total: bucket, models: Map<model, bucket> }
   let calendarTotalTokens = 0;
   const allSeenModels = new Set();
+  const recentConvCandidates = [];
 
   for (const { convId, recs } of scannedEntries) {
     const lineage = getLineage(convId);
@@ -892,6 +1031,7 @@ export async function collectTokenStats(options = {}) {
       }
     }
 
+    let latestConvRec = null;
     for (const r of recs) {
       allSeenModels.add(r.model);
       if (modelFilter) {
@@ -899,6 +1039,9 @@ export async function collectTokenStats(options = {}) {
         if (!r.model.toLowerCase().includes(modelFilter) && !disp.includes(modelFilter)) {
           continue;
         }
+      }
+      if (!latestConvRec || (r.tsMs || 0) >= (latestConvRec.tsMs || 0)) {
+        latestConvRec = r;
       }
       const recTs = r.tsMs || Date.parse(r.createdAt) || 0;
       if (recTs >= fiveHoursAgoMs && recTs <= nowMs + 60_000) {
@@ -918,7 +1061,41 @@ export async function collectTokenStats(options = {}) {
       if (endDate && r.date > endDate) continue;
       allRecords.push(r);
     }
+
+    if (latestConvRec) {
+      const meta = convMeta.get(convId);
+      const isSubagent = lineage.isSubagent;
+      const title = isSubagent
+        ? meta?.title ||
+          (meta?.agentName ? `Subagent (${meta.agentName})` : '') ||
+          meta?.preview ||
+          latestConvRec.firstUserSnippet ||
+          `Subagent (${convId.slice(0, 8)})`
+        : meta?.title || meta?.preview || latestConvRec.firstUserSnippet || convId.slice(0, 12);
+      const limits = getModelContextLimits(latestConvRec.model);
+      recentConvCandidates.push({
+        conversationId: convId,
+        title,
+        workspaceName: lineage.workspace?.name || '',
+        workspacePath: lineage.workspace?.path || '',
+        lastAt: latestConvRec.createdAt,
+        lastTsMs: latestConvRec.tsMs || 0,
+        lastDate: latestConvRec.date,
+        lastModel: latestConvRec.model,
+        lastModelDisplayName: formatModelDisplayName(latestConvRec.model),
+        lastContextTokens: latestConvRec.inputTokens + latestConvRec.cacheReadTokens,
+        compactAt: limits.compactAt,
+        apiWindow: limits.apiWindow,
+        calls: recs.length,
+        isSubagent,
+      });
+    }
   }
+
+  const recentConversations = recentConvCandidates
+    .sort((a, b) => b.lastTsMs - a.lastTsMs)
+    .slice(0, 35)
+    .map(({ lastTsMs: _ts, ...rest }) => rest);
 
   const totalsBucket = emptyBucket();
   const mainRoleBucket = emptyBucket();
@@ -928,9 +1105,56 @@ export async function collectTokenStats(options = {}) {
   const byDayMap = new Map(); // date -> { total: bucket, models: Map<model, bucket> }
   const byHour = Array.from({ length: 24 }, (_, h) => ({ hour: h, ...emptyBucket() }));
   const byConvMap = new Map();
+  const byToolMap = new Map(); // toolName -> { name, category, calls, turns, totalTokens, outputTokens, estCostUsd, _convs }
+  let totalToolCalls = 0;
+  let mcpCalls = 0;
+  let subagentCalls = 0;
+  let builtinCalls = 0;
 
   for (const rec of allRecords) {
     addRecordToBucket(totalsBucket, rec);
+
+    if (Array.isArray(rec.tools) && rec.tools.length > 0) {
+      const nTools = rec.tools.length;
+      const { estCostUsd } = estimateCostUsd(
+        rec.model,
+        rec.inputTokens,
+        rec.cacheReadTokens,
+        rec.outputTokens
+      );
+      const turnTotalTok = rec.inputTokens + rec.cacheReadTokens + rec.outputTokens;
+      const seenInTurn = new Set();
+      for (const toolName of rec.tools) {
+        const cat = classifyToolCategory(toolName);
+        totalToolCalls += 1;
+        if (cat === 'mcp') mcpCalls += 1;
+        else if (cat === 'subagent') subagentCalls += 1;
+        else builtinCalls += 1;
+
+        if (!byToolMap.has(toolName)) {
+          byToolMap.set(toolName, {
+            name: toolName,
+            category: cat,
+            calls: 0,
+            turns: 0,
+            totalTokens: 0,
+            outputTokens: 0,
+            estCostUsd: 0,
+            _convs: new Set(),
+          });
+        }
+        const te = byToolMap.get(toolName);
+        te.calls += 1;
+        if (!seenInTurn.has(toolName)) {
+          te.turns += 1;
+          seenInTurn.add(toolName);
+        }
+        te.totalTokens += turnTotalTok / nTools;
+        te.outputTokens += rec.outputTokens / nTools;
+        te.estCostUsd += estCostUsd / nTools;
+        te._convs.add(rec.conversationId);
+      }
+    }
 
     const lineage = getLineage(rec.conversationId);
     if (lineage.isSubagent) {
@@ -975,6 +1199,8 @@ export async function collectTokenStats(options = {}) {
         firstAt: rec.createdAt,
         lastAt: rec.createdAt,
         lastDate: rec.date,
+        lastContextTokens: rec.inputTokens + rec.cacheReadTokens,
+        lastModel: rec.model,
         product: rec.product,
         snippet: rec.firstUserSnippet || '',
       });
@@ -984,12 +1210,37 @@ export async function collectTokenStats(options = {}) {
     if (!cEntry.models.has(rec.model)) cEntry.models.set(rec.model, emptyBucket());
     addRecordToBucket(cEntry.models.get(rec.model), rec);
     if (rec.createdAt < cEntry.firstAt) cEntry.firstAt = rec.createdAt;
-    if (rec.createdAt > cEntry.lastAt) {
+    if (rec.createdAt >= cEntry.lastAt) {
       cEntry.lastAt = rec.createdAt;
       cEntry.lastDate = rec.date;
+      cEntry.lastContextTokens = rec.inputTokens + rec.cacheReadTokens;
+      cEntry.lastModel = rec.model;
     }
     if (!cEntry.snippet && rec.firstUserSnippet) cEntry.snippet = rec.firstUserSnippet;
   }
+
+  const byTool = [...byToolMap.values()]
+    .map((te) => ({
+      name: te.name,
+      category: te.category,
+      calls: te.calls,
+      turns: te.turns,
+      shareOfCalls: totalToolCalls > 0 ? te.calls / totalToolCalls : 0,
+      totalTokens: Math.round(te.totalTokens),
+      outputTokens: Math.round(te.outputTokens),
+      estCostUsd: Number(te.estCostUsd.toFixed(4)),
+      conversations: te._convs.size,
+    }))
+    .sort((a, b) => b.calls - a.calls)
+    .slice(0, 40);
+
+  const toolSummary = {
+    totalToolCalls,
+    uniqueTools: byToolMap.size,
+    builtinCalls,
+    mcpCalls,
+    subagentCalls,
+  };
 
   const byModel = [...byModelMap.entries()]
     .map(([modelId, b]) => ({
@@ -1058,6 +1309,8 @@ export async function collectTokenStats(options = {}) {
       product: c.product,
       lastDate: c.lastDate,
       lastAt: c.lastAt,
+      lastContextTokens: c.lastContextTokens || 0,
+      lastModel: c.lastModel || '',
       ...finalizeBucket(c.bucket),
       models: [...c.models.entries()]
         .map(([modelId, b]) => ({
@@ -1284,7 +1537,7 @@ export async function collectTokenStats(options = {}) {
     };
   }
 
-  const etag = `v4:${totalTranscriptFiles}:${Math.floor(latestMtime)}:${Math.floor(pricingState.mtimeMs)}:${totals.totalTokens}:${rolling5h.totalTokens}:${calendarTotalTokens}:${totals.calls}:${startDate || ''}:${endDate || ''}:${modelFilter || ''}:${workspaceFilter || ''}:${searchFilter || ''}`;
+  const etag = `v5:${totalTranscriptFiles}:${Math.floor(latestMtime)}:${Math.floor(pricingState.mtimeMs)}:${totals.totalTokens}:${rolling5h.totalTokens}:${calendarTotalTokens}:${totals.calls}:${totalToolCalls}:${startDate || ''}:${endDate || ''}:${modelFilter || ''}:${workspaceFilter || ''}:${searchFilter || ''}`;
 
   const result = {
     generatedAt: new Date().toISOString(),
@@ -1303,12 +1556,15 @@ export async function collectTokenStats(options = {}) {
     totals,
     rolling5h,
     roleSplit,
+    toolSummary,
+    byTool,
     activityCalendar,
     byModel,
     byWorkspace,
     byDay,
     hourly,
     sessionSearchSummary,
+    recentConversations,
     topConversations,
     topConversationTrees,
   };
@@ -1320,6 +1576,914 @@ export async function collectTokenStats(options = {}) {
   aggCache.set(aggKey, { snapshotSig, stats: result });
 
   return result;
+}
+
+// ---------------------------------------------------------------------------
+// Deep Conversation Context Window & Session Forensics Analyzer
+// ---------------------------------------------------------------------------
+const staticContextCache = new Map(); // wsKey -> { loadedAt, data }
+const contextAnalysisCache = new Map(); // convId -> { etag, result }
+
+function readFileSafe(p) {
+  try {
+    return readFileSync(p, 'utf-8');
+  } catch {
+    return '';
+  }
+}
+
+function scanLocalStaticContext(workspacePath = '') {
+  const key = workspacePath || '__global__';
+  const now = Date.now();
+  const cached = staticContextCache.get(key);
+  if (cached && now - cached.loadedAt < 30_000) {
+    return cached.data;
+  }
+
+  const home = homedir();
+  const agyDir = join(home, '.gemini', 'antigravity');
+  const cfgDir = join(home, '.gemini', 'config');
+
+  // 1. Skills metadata injected into <skills> prompt section (progressive disclosure: name + description + path)
+  let skillsChars = 0;
+  let skillsCount = 0;
+  const seenSkillNames = new Set();
+
+  const scanSkillsRoot = (dir) => {
+    if (!dir || !existsSync(dir)) return;
+    let entries = [];
+    try {
+      entries = readdirSync(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const e of entries) {
+      if (!e.isDirectory()) continue;
+      const skillFile = join(dir, e.name, 'SKILL.md');
+      if (!existsSync(skillFile)) continue;
+      const raw = readFileSafe(skillFile);
+      if (!raw) continue;
+      const fmMatch = /^---\r?\n([\s\S]*?)\r?\n---/.exec(raw);
+      const fm = fmMatch ? fmMatch[1] : raw.slice(0, 400);
+      const nameMatch = /^name:\s*(.+)$/m.exec(fm);
+      const sName = (nameMatch ? nameMatch[1].trim() : e.name).replace(/^["']|["']$/g, '');
+      if (seenSkillNames.has(sName)) continue;
+      seenSkillNames.add(sName);
+      skillsChars += fm.length + skillFile.length + 14;
+      skillsCount += 1;
+    }
+  };
+
+  if (workspacePath) {
+    for (const sub of ['.agents', '.agent', '_agents', '_agent']) {
+      scanSkillsRoot(join(workspacePath, sub, 'skills'));
+    }
+  }
+  scanSkillsRoot(join(cfgDir, 'skills'));
+  const pluginsDir = join(cfgDir, 'plugins');
+  if (existsSync(pluginsDir)) {
+    try {
+      for (const p of readdirSync(pluginsDir, { withFileTypes: true })) {
+        if (p.isDirectory()) scanSkillsRoot(join(pluginsDir, p.name, 'skills'));
+      }
+    } catch {}
+  }
+  scanSkillsRoot(join(agyDir, 'builtin', 'skills'));
+
+  // 2. MCP server tool catalog injected into <mcp_servers>
+  let mcpChars = 0;
+  let mcpServersCount = 0;
+  let mcpToolsCount = 0;
+  const mcpDir = join(agyDir, 'mcp');
+  if (existsSync(mcpDir)) {
+    try {
+      for (const s of readdirSync(mcpDir, { withFileTypes: true })) {
+        if (!s.isDirectory()) continue;
+        mcpServersCount += 1;
+        mcpChars += s.name.length + 24;
+        for (const f of readdirSync(join(mcpDir, s.name))) {
+          if (f.endsWith('.json')) {
+            mcpToolsCount += 1;
+            mcpChars += f.length + 2;
+          }
+        }
+      }
+    } catch {}
+  }
+
+  // 3. Always-on User Rules (GEMINI.md, AGENTS.md, rules/*.md)
+  let rulesChars = 0;
+  let rulesCount = 0;
+  const addRuleFile = (p) => {
+    if (!p || !existsSync(p)) return;
+    const txt = readFileSafe(p);
+    if (txt.trim()) {
+      rulesChars += txt.length;
+      rulesCount += 1;
+    }
+  };
+  const scanRulesDir = (dir) => {
+    if (!dir || !existsSync(dir)) return;
+    try {
+      for (const e of readdirSync(dir, { withFileTypes: true })) {
+        if (e.isFile() && e.name.endsWith('.md')) {
+          addRuleFile(join(dir, e.name));
+        }
+      }
+    } catch {}
+  };
+  addRuleFile(join(home, '.gemini', 'GEMINI.md'));
+  addRuleFile(join(home, '.gemini', 'AGENTS.md'));
+  scanRulesDir(join(cfgDir, 'rules'));
+  if (workspacePath) {
+    addRuleFile(join(workspacePath, 'GEMINI.md'));
+    addRuleFile(join(workspacePath, 'AGENTS.md'));
+    for (const sub of ['.agents', '.agent', '_agents', '_agent']) {
+      scanRulesDir(join(workspacePath, sub, 'rules'));
+    }
+  }
+
+  const data = {
+    skillsTokens: Math.ceil(skillsChars / 3.8),
+    skillsCount,
+    mcpTokens: Math.ceil(mcpChars / 3.8),
+    mcpServersCount,
+    mcpToolsCount,
+    rulesTokens: estimateTextTokens('a'.repeat(0)) + Math.ceil(rulesChars / 3.4),
+    rulesCount,
+  };
+  staticContextCache.set(key, { loadedAt: now, data });
+  return data;
+}
+
+function formatTimeShort(iso) {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}:${String(d.getSeconds()).padStart(2, '0')}`;
+}
+
+/**
+ * Analyze a single conversation's exact Context Window usage, 10-category breakdown,
+ * remaining capacity before auto-compaction, active tool-result bloat, and step-by-step
+ * cache-drop / compaction / error forensics.
+ */
+export async function analyzeConversationContext(targetConvId = null, options = {}) {
+  reloadPricingOverridesIfNeeded();
+  const appDirs = findAntigravityAppDirs();
+  const convMeta = await loadConversationMetadata(appDirs);
+  const lineageCache = new Map();
+  const getLineage = (id) => {
+    if (!lineageCache.has(id)) {
+      lineageCache.set(id, resolveRootAndWorkspace(id, convMeta));
+    }
+    return lineageCache.get(id);
+  };
+
+  // Discover all transcript files (fast 1-statSync scan)
+  const candidates = [];
+  for (const appDir of appDirs) {
+    const product = basename(appDir);
+    const brainDir = join(appDir, 'brain');
+    let entries = [];
+    try {
+      entries = readdirSync(brainDir, { withFileTypes: true });
+    } catch {
+      continue;
+    }
+    for (const entry of entries) {
+      if (!entry.isDirectory()) continue;
+      const convId = entry.name;
+      const logsDir = join(brainDir, convId, '.system_generated', 'logs');
+      const compactPath = join(logsDir, 'transcript.jsonl');
+      let st;
+      try {
+        st = statSync(compactPath);
+      } catch {
+        continue;
+      }
+      const fullPath = join(logsDir, 'transcript_full.jsonl');
+      let fullStat = null;
+      try {
+        fullStat = statSync(fullPath);
+      } catch {}
+      const lineage = getLineage(convId);
+      const meta = convMeta.get(convId);
+      const isSubagent = lineage.isSubagent;
+      const title = isSubagent
+        ? meta?.title ||
+          (meta?.agentName ? `Subagent (${meta.agentName})` : '') ||
+          meta?.preview ||
+          `Subagent (${convId.slice(0, 8)})`
+        : meta?.title || meta?.preview || convId.slice(0, 12);
+      candidates.push({
+        convId,
+        product,
+        compactPath,
+        fullPath: fullStat ? fullPath : null,
+        mtimeMs: Math.max(st.mtimeMs, fullStat ? fullStat.mtimeMs : 0),
+        size: fullStat ? fullStat.size : st.size,
+        title,
+        isSubagent,
+        agentName: meta?.agentName || '',
+        parentId: meta?.parentId || '',
+        workspaceName: lineage.workspace?.name || '',
+        workspacePath: lineage.workspace?.path || '',
+      });
+    }
+  }
+
+  candidates.sort((a, b) => b.mtimeMs - a.mtimeMs);
+  const recentConversations = candidates.slice(0, 35).map((c) => ({
+    conversationId: c.convId,
+    title: c.title,
+    workspaceName: c.workspaceName,
+    isSubagent: c.isSubagent,
+    lastAt: new Date(c.mtimeMs).toISOString(),
+  }));
+
+  if (candidates.length === 0) {
+    return {
+      found: false,
+      error: '未找到本地 Antigravity 对话日志',
+      recentConversations: [],
+    };
+  }
+
+  const reqId = typeof targetConvId === 'string' ? targetConvId.trim() : '';
+  let target = null;
+  if (reqId && reqId !== 'latest' && reqId !== 'current') {
+    target =
+      candidates.find((c) => c.convId === reqId) ||
+      candidates.find((c) => c.convId.startsWith(reqId));
+  }
+  if (!target) {
+    // Default to the most recently updated main (non-subagent) conversation, falling back to latest overall
+    const latestMain = candidates.find((c) => !c.isSubagent);
+    const latestOverall = candidates[0];
+    // Prefer latestMain if it was updated within 6 hours of latestOverall (or always if no reqId)
+    target =
+      latestMain && latestOverall.mtimeMs - latestMain.mtimeMs < 6 * 3600 * 1000
+        ? latestMain
+        : latestOverall;
+  }
+
+  const etag = `ctx1:${target.convId}:${Math.floor(target.mtimeMs)}:${target.size}:${Math.floor(pricingState.mtimeMs)}`;
+  if (options.etag && options.etag === etag) {
+    return { unchanged: true, etag, conversationId: target.convId };
+  }
+  const memCached = contextAnalysisCache.get(target.convId);
+  if (memCached && memCached.etag === etag) {
+    return { ...memCached.result, recentConversations };
+  }
+
+  const readPath = target.fullPath || target.compactPath;
+  const usedFullTranscript = Boolean(target.fullPath);
+  const rawText = readFileSafe(readPath);
+  const rawLines = rawText.split('\n');
+  const parsed = [];
+  for (let i = 0; i < rawLines.length; i++) {
+    const line = rawLines[i];
+    if (!line || line.length < 2) continue;
+    try {
+      parsed.push(JSON.parse(line));
+    } catch {}
+  }
+
+  let firstUserSnippet = '';
+  let lastSettingsModel = null;
+  let lastExplicitModel = null;
+  let firstExplicitModel = null;
+
+  // First pass: resolve models, snippet, locate first planner, last planner, last checkpoint
+  let firstPlannerIdx = -1;
+  let lastPlannerIdx = -1;
+  let lastCheckpointIdx = -1;
+  let compactionCount = 0;
+
+  for (let i = 0; i < parsed.length; i++) {
+    const obj = parsed[i];
+    if (obj.type === 'USER_INPUT' && typeof obj.content === 'string') {
+      const m = SETTINGS_MODEL_RE.exec(obj.content);
+      if (m) lastSettingsModel = m[1].trim();
+      if (!firstUserSnippet) {
+        const reqMatch = /<USER_REQUEST>\s*([\s\S]*?)\s*<\/USER_REQUEST>/.exec(obj.content);
+        const raw = reqMatch ? reqMatch[1] : obj.content;
+        firstUserSnippet = raw.replace(/\s+/g, ' ').trim().slice(0, 80);
+      }
+    }
+    if (obj.type === 'CHECKPOINT') {
+      compactionCount += 1;
+      lastCheckpointIdx = i;
+    }
+    const promptTok = (Number(obj.input_tokens) || 0) + (Number(obj.cache_read_tokens) || 0);
+    if (obj.type === 'PLANNER_RESPONSE' && promptTok > 0) {
+      if (obj.model && typeof obj.model === 'string' && obj.model.trim()) {
+        lastExplicitModel = obj.model.trim();
+        if (!firstExplicitModel) firstExplicitModel = lastExplicitModel;
+      }
+      if (firstPlannerIdx === -1) firstPlannerIdx = i;
+      lastPlannerIdx = i;
+    }
+  }
+
+  const resolvedTitle =
+    target.title && !target.title.startsWith(target.convId.slice(0, 8))
+      ? target.title
+      : firstUserSnippet || target.title || target.convId.slice(0, 12);
+
+  // Build step-by-step forensics timeline & session-wide totals
+  const steps = [];
+  const anomalyCounts = {
+    cache_drop: 0,
+    idle_ttl_miss: 0,
+    model_switch: 0,
+    compaction: 0,
+    error: 0,
+  };
+  const sessionTotals = emptyBucket();
+  const sessionToolsMap = new Map(); // toolName -> { name, category, calls, totalResultChars, activeTokens }
+  const modelSet = new Set();
+
+  let prevPlanner = null;
+  let prevStepTsMs = 0;
+  let justCompacted = false;
+  let pendingCompactionStep = null;
+  let peakContextTokens = 0;
+  let curSettingsModel = null;
+  let curExplicitModel = firstExplicitModel;
+  let pendingToolQueueAll = [];
+
+  for (let i = 0; i < parsed.length; i++) {
+    const obj = parsed[i];
+    const tsMs = Date.parse(obj.created_at) || 0;
+
+    if (obj.type === 'USER_INPUT' && typeof obj.content === 'string') {
+      const m = SETTINGS_MODEL_RE.exec(obj.content);
+      if (m) curSettingsModel = m[1].trim();
+      pendingToolQueueAll = [];
+      continue;
+    }
+
+    if (obj.type === 'GENERIC') {
+      const toolName = pendingToolQueueAll.shift() || 'tool_result';
+      const cLen = typeof obj.content === 'string' ? obj.content.length : 0;
+      if (!sessionToolsMap.has(toolName)) {
+        sessionToolsMap.set(toolName, {
+          name: toolName,
+          category: classifyToolCategory(toolName),
+          calls: 0,
+          totalResultChars: 0,
+          activeTokens: 0,
+        });
+      }
+      sessionToolsMap.get(toolName).totalResultChars += cLen;
+      continue;
+    }
+
+    if (obj.type === 'CHECKPOINT') {
+      anomalyCounts.compaction += 1;
+      justCompacted = true;
+      pendingToolQueueAll = [];
+      const ckptStep = {
+        stepIndex: obj.step_index ?? i,
+        type: 'CHECKPOINT',
+        createdAt: obj.created_at || '',
+        timeLabel: formatTimeShort(obj.created_at),
+        model: prevPlanner?.model || curExplicitModel || 'unknown',
+        modelDisplayName: formatModelDisplayName(prevPlanner?.model || curExplicitModel || 'unknown'),
+        contextTokens: prevPlanner?.contextTokens || 0,
+        beforeContextTokens: prevPlanner?.contextTokens || 0,
+        afterContextTokens: 0,
+        inputTokens: 0,
+        cacheReadTokens: 0,
+        outputTokens: 0,
+        cacheHitRate: 0,
+        gapSec: prevStepTsMs && tsMs ? Math.max(0, Math.round((tsMs - prevStepTsMs) / 1000)) : 0,
+        tools: [],
+        anomalies: ['compaction'],
+        note: `上下文压缩（摘要 ${fmtShort(estimateTextTokens(obj.content || ''))} tok）`,
+      };
+      steps.push(ckptStep);
+      pendingCompactionStep = ckptStep;
+      if (tsMs) prevStepTsMs = tsMs;
+      continue;
+    }
+
+    if (obj.type === 'ERROR_MESSAGE') {
+      anomalyCounts.error += 1;
+      const errRaw =
+        (typeof obj.error === 'string' ? obj.error : obj.error?.message || '') ||
+        (typeof obj.content === 'string' ? obj.content : '');
+      const snippet = errRaw.replace(/\s+/g, ' ').trim().slice(0, 90) || '请求报错';
+      steps.push({
+        stepIndex: obj.step_index ?? i,
+        type: 'ERROR_MESSAGE',
+        createdAt: obj.created_at || '',
+        timeLabel: formatTimeShort(obj.created_at),
+        model: prevPlanner?.model || curExplicitModel || 'unknown',
+        modelDisplayName: formatModelDisplayName(prevPlanner?.model || curExplicitModel || 'unknown'),
+        contextTokens: prevPlanner?.contextTokens || 0,
+        inputTokens: 0,
+        cacheReadTokens: 0,
+        outputTokens: 0,
+        cacheHitRate: 0,
+        gapSec: prevStepTsMs && tsMs ? Math.max(0, Math.round((tsMs - prevStepTsMs) / 1000)) : 0,
+        tools: [],
+        anomalies: ['error'],
+        note: snippet,
+      });
+      if (tsMs) prevStepTsMs = tsMs;
+      continue;
+    }
+
+    if (obj.type !== 'PLANNER_RESPONSE') continue;
+
+    const inputTokens = Number(obj.input_tokens) || 0;
+    const cacheReadTokens = Number(obj.cache_read_tokens) || 0;
+    const outputTokens = Number(obj.output_tokens) || 0;
+    const contextTokens = inputTokens + cacheReadTokens;
+    if (contextTokens === 0 && outputTokens === 0) continue;
+
+    if (obj.model && typeof obj.model === 'string' && obj.model.trim()) {
+      curExplicitModel = obj.model.trim();
+    }
+    const modelId = normalizeModelId(obj.model || curExplicitModel, curSettingsModel);
+    modelSet.add(modelId);
+
+    const { thinkingTokens, toolCallTokens, replyTokens } = estimateOutputSplit(obj, outputTokens);
+    const tools =
+      Array.isArray(obj.tool_calls) && obj.tool_calls.length > 0
+        ? obj.tool_calls.map((tc) => normalizeToolCallName(tc))
+        : [];
+    pendingToolQueueAll = [...tools];
+    for (const tn of tools) {
+      if (!sessionToolsMap.has(tn)) {
+        sessionToolsMap.set(tn, {
+          name: tn,
+          category: classifyToolCategory(tn),
+          calls: 0,
+          totalResultChars: 0,
+          activeTokens: 0,
+        });
+      }
+      sessionToolsMap.get(tn).calls += 1;
+    }
+
+    const cacheHitRate = contextTokens > 0 ? cacheReadTokens / contextTokens : 0;
+    const gapSec =
+      prevStepTsMs && tsMs ? Math.max(0, Math.round((tsMs - prevStepTsMs) / 1000)) : 0;
+
+    if (contextTokens > peakContextTokens) peakContextTokens = contextTokens;
+    if (pendingCompactionStep) {
+      pendingCompactionStep.afterContextTokens = contextTokens;
+      pendingCompactionStep.note = `上下文压缩 ${fmtShort(pendingCompactionStep.beforeContextTokens)} → ${fmtShort(contextTokens)}`;
+      pendingCompactionStep = null;
+    }
+
+    const anomalies = [];
+    if (prevPlanner && prevPlanner.model !== modelId) {
+      anomalies.push('model_switch');
+      anomalyCounts.model_switch += 1;
+    }
+    if (!justCompacted && prevPlanner && !anomalies.includes('model_switch')) {
+      if (gapSec >= 300 && cacheHitRate < 0.3 && contextTokens >= 15_000) {
+        anomalies.push('idle_ttl_miss');
+        anomalyCounts.idle_ttl_miss += 1;
+      } else if (
+        prevPlanner.cacheHitRate >= 0.65 &&
+        prevPlanner.cacheHitRate - cacheHitRate >= 0.3 &&
+        contextTokens >= 15_000
+      ) {
+        anomalies.push('cache_drop');
+        anomalyCounts.cache_drop += 1;
+      }
+    }
+
+    const { estCostUsd } = estimateCostUsd(modelId, inputTokens, cacheReadTokens, outputTokens);
+    addRecordToBucket(sessionTotals, {
+      conversationId: target.convId,
+      model: modelId,
+      inputTokens,
+      cacheReadTokens,
+      outputTokens,
+      thinkingTokens,
+      toolCallTokens,
+      replyTokens,
+    });
+
+    const stepRec = {
+      stepIndex: obj.step_index ?? i,
+      type: 'PLANNER_RESPONSE',
+      createdAt: obj.created_at || '',
+      timeLabel: formatTimeShort(obj.created_at),
+      model: modelId,
+      modelDisplayName: formatModelDisplayName(modelId),
+      contextTokens,
+      inputTokens,
+      cacheReadTokens,
+      outputTokens,
+      thinkingTokens,
+      toolCallTokens,
+      replyTokens,
+      cacheHitRate,
+      costUsd: Number(estCostUsd.toFixed(4)),
+      gapSec,
+      tools,
+      anomalies,
+      note: '',
+    };
+    steps.push(stepRec);
+    prevPlanner = stepRec;
+    justCompacted = false;
+    if (tsMs) prevStepTsMs = tsMs;
+  }
+
+  // Compute exact current context & 10-category breakdown for active window
+  const latestPlannerObj = lastPlannerIdx >= 0 ? parsed[lastPlannerIdx] : null;
+  const currentContextTokens = latestPlannerObj
+    ? (Number(latestPlannerObj.input_tokens) || 0) + (Number(latestPlannerObj.cache_read_tokens) || 0)
+    : 0;
+  const currentModel = prevPlanner?.model || lastExplicitModel || 'unknown';
+  const limits = getModelContextLimits(currentModel);
+
+  // Determine exact Turn 1 baseline overhead (system prompt + built-in tools + skills + mcp + rules)
+  let exactBaselineTokens = 0;
+  if (firstPlannerIdx >= 0) {
+    const fp = parsed[firstPlannerIdx];
+    const fpTotal = (Number(fp.input_tokens) || 0) + (Number(fp.cache_read_tokens) || 0);
+    let preFirstRaw = 0;
+    for (let i = 0; i < firstPlannerIdx; i++) {
+      preFirstRaw += estimateTextTokens(typeof parsed[i].content === 'string' ? parsed[i].content : '');
+    }
+    exactBaselineTokens = Math.max(0, fpTotal - preFirstRaw);
+  }
+  const effectiveBaseline = Math.min(currentContextTokens, exactBaselineTokens);
+
+  // Split static baseline using local skills/mcp/rules scan
+  const localStatic = scanLocalStaticContext(target.workspacePath);
+  let skillsTok = localStatic.skillsTokens;
+  let mcpTok = localStatic.mcpTokens;
+  let rulesTok = localStatic.rulesTokens;
+  const knownStaticSum = skillsTok + mcpTok + rulesTok;
+  if (effectiveBaseline > 0 && knownStaticSum > effectiveBaseline * 0.55) {
+    // Scale proportionally (e.g. subagents have smaller system prompts without full skills/mcp)
+    const cap = Math.round(effectiveBaseline * (target.isSubagent ? 0.25 : 0.45));
+    const scale = knownStaticSum > 0 ? cap / knownStaticSum : 0;
+    skillsTok = Math.round(skillsTok * scale);
+    mcpTok = Math.round(mcpTok * scale);
+    rulesTok = Math.round(rulesTok * scale);
+  }
+  const systemToolsTok = Math.max(0, effectiveBaseline - skillsTok - mcpTok - rulesTok);
+
+  // Walk active window (from lastCheckpointIdx to lastPlannerIdx) to measure dynamic context shares
+  const activeStart = lastCheckpointIdx >= 0 ? lastCheckpointIdx : 0;
+  const rawDyn = {
+    checkpoint: 0,
+    tool_results: 0,
+    assistant: 0,
+    user_input: 0,
+    system_subagent: 0,
+    errors: 0,
+  };
+  const activeToolMap = new Map(); // toolName -> { name, category, count, rawTok }
+  let pendingQueue = [];
+  let subagentMsgCount = 0;
+
+  if (lastPlannerIdx >= 0) {
+    for (let i = activeStart; i < lastPlannerIdx; i++) {
+      const obj = parsed[i];
+      const contentStr = typeof obj.content === 'string' ? obj.content : '';
+      if (obj.type === 'CHECKPOINT') {
+        rawDyn.checkpoint += estimateTextTokens(contentStr);
+        pendingQueue = [];
+      } else if (obj.type === 'USER_INPUT') {
+        rawDyn.user_input += estimateTextTokens(contentStr);
+        pendingQueue = [];
+      } else if (obj.type === 'PLANNER_RESPONSE') {
+        const tcStr =
+          Array.isArray(obj.tool_calls) && obj.tool_calls.length > 0
+            ? JSON.stringify(obj.tool_calls)
+            : '';
+        // Only assistant text + tool call JSON persist in subsequent prompts (thought signatures are compact)
+        rawDyn.assistant += estimateTextTokens(contentStr) + estimateTextTokens(tcStr) + 20;
+        pendingQueue = Array.isArray(obj.tool_calls)
+          ? obj.tool_calls.map((tc) => normalizeToolCallName(tc))
+          : [];
+      } else if (obj.type === 'GENERIC') {
+        const tName = pendingQueue.shift() || 'tool_result';
+        const tok = Math.max(12, estimateTextTokens(contentStr));
+        rawDyn.tool_results += tok;
+        if (!activeToolMap.has(tName)) {
+          activeToolMap.set(tName, {
+            name: tName,
+            category: classifyToolCategory(tName),
+            count: 0,
+            rawTok: 0,
+          });
+        }
+        const entry = activeToolMap.get(tName);
+        entry.count += 1;
+        entry.rawTok += tok;
+      } else if (obj.type === 'SYSTEM_MESSAGE') {
+        rawDyn.system_subagent += estimateTextTokens(contentStr);
+        if (contentStr.includes('subagent') || contentStr.includes('Subagent')) {
+          subagentMsgCount += 1;
+        }
+      } else if (obj.type === 'ERROR_MESSAGE') {
+        rawDyn.errors += estimateTextTokens(
+          contentStr || (typeof obj.error === 'string' ? obj.error : '')
+        );
+      }
+    }
+  }
+
+  // Pending tokens written AFTER the last planner response (awaiting next model turn)
+  let pendingAfterLastPlanner = 0;
+  if (lastPlannerIdx >= 0) {
+    // Include last planner's own visible output + any subsequent steps
+    const lp = parsed[lastPlannerIdx];
+    const lpTc = Array.isArray(lp.tool_calls) ? JSON.stringify(lp.tool_calls) : '';
+    pendingAfterLastPlanner +=
+      estimateTextTokens(typeof lp.content === 'string' ? lp.content : '') +
+      estimateTextTokens(lpTc);
+    for (let i = lastPlannerIdx + 1; i < parsed.length; i++) {
+      const s = parsed[i];
+      if (typeof s.content === 'string') {
+        pendingAfterLastPlanner += estimateTextTokens(s.content);
+      }
+    }
+  }
+
+  const dynamicBudget = Math.max(0, currentContextTokens - effectiveBaseline);
+  const rawDynSum = Object.values(rawDyn).reduce((a, b) => a + b, 0);
+  const dynScale = rawDynSum > 0 ? dynamicBudget / rawDynSum : 0;
+
+  const calDyn = {
+    tool_results: Math.round(rawDyn.tool_results * dynScale),
+    checkpoint: Math.round(rawDyn.checkpoint * dynScale),
+    assistant: Math.round(rawDyn.assistant * dynScale),
+    user_input: Math.round(rawDyn.user_input * dynScale),
+    system_subagent: Math.round(rawDyn.system_subagent * dynScale),
+    errors: Math.round(rawDyn.errors * dynScale),
+  };
+  // Eliminate ±1..3 rounding drift so sum strictly equals currentContextTokens
+  const calDynSum = Object.values(calDyn).reduce((a, b) => a + b, 0);
+  const drift = dynamicBudget - calDynSum;
+  if (drift !== 0 && currentContextTokens > 0) {
+    // Apply rounding delta to the largest dynamic bucket (or user_input if empty)
+    let maxKey = 'tool_results';
+    let maxVal = -1;
+    for (const [k, v] of Object.entries(calDyn)) {
+      if (v > maxVal) {
+        maxVal = v;
+        maxKey = k;
+      }
+    }
+    calDyn[maxKey] = Math.max(0, calDyn[maxKey] + drift);
+  }
+
+  // Calibrate active per-tool context breakdown
+  const rawActiveToolSum = [...activeToolMap.values()].reduce((a, b) => a + b.rawTok, 0);
+  const activeToolBreakdown = [...activeToolMap.values()]
+    .map((e) => {
+      const tokens =
+        rawActiveToolSum > 0
+          ? Math.round((e.rawTok / rawActiveToolSum) * calDyn.tool_results)
+          : 0;
+      if (sessionToolsMap.has(e.name)) {
+        sessionToolsMap.get(e.name).activeTokens = tokens;
+      }
+      return {
+        name: e.name,
+        category: e.category,
+        count: e.count,
+        tokens,
+        shareOfContext: currentContextTokens > 0 ? tokens / currentContextTokens : 0,
+      };
+    })
+    .sort((a, b) => b.tokens - a.tokens)
+    .slice(0, 15);
+
+  const effectiveLimit = Math.max(limits.compactAt, currentContextTokens > limits.compactAt ? limits.apiWindow : limits.compactAt);
+  const remainingToCompact = Math.max(0, limits.compactAt - currentContextTokens);
+  const remainingToApiWindow = Math.max(0, limits.apiWindow - currentContextTokens);
+  const usedRatio = effectiveLimit > 0 ? Math.min(1, currentContextTokens / effectiveLimit) : 0;
+
+  const breakdown = [
+    {
+      key: 'tool_results',
+      label: '工具返回结果',
+      group: 'dynamic',
+      color: '#2563eb',
+      tokens: calDyn.tool_results,
+      estimated: false,
+      detail: activeToolBreakdown.length
+        ? `Top: ${activeToolBreakdown.slice(0, 2).map((t) => `${t.name} (${fmtShort(t.tokens)})`).join(', ')}`
+        : '',
+    },
+    {
+      key: 'system_tools',
+      label: 'System Prompt & 内置工具',
+      group: 'static',
+      color: '#6366f1',
+      tokens: systemToolsTok,
+      estimated: true,
+      detail: '首轮实测基线扣除 Skills/MCP/Rules',
+    },
+    {
+      key: 'checkpoint',
+      label: '压缩摘要 (Checkpoint)',
+      group: 'dynamic',
+      color: '#f59e0b',
+      tokens: calDyn.checkpoint,
+      estimated: false,
+      detail: compactionCount > 0 ? `已压缩 ${compactionCount} 次` : '',
+    },
+    {
+      key: 'assistant',
+      label: '模型回复与调用参数',
+      group: 'dynamic',
+      color: '#10b981',
+      tokens: calDyn.assistant,
+      estimated: false,
+      detail: '',
+    },
+    {
+      key: 'skills',
+      label: 'Skills 索引',
+      group: 'static',
+      color: '#8b5cf6',
+      tokens: skillsTok,
+      estimated: true,
+      detail: `${localStatic.skillsCount} 个 Skill 元数据`,
+    },
+    {
+      key: 'user_input',
+      label: '用户消息',
+      group: 'dynamic',
+      color: '#06b6d4',
+      tokens: calDyn.user_input,
+      estimated: false,
+      detail: '',
+    },
+    {
+      key: 'mcp_catalog',
+      label: 'MCP 工具列表',
+      group: 'static',
+      color: '#ec4899',
+      tokens: mcpTok,
+      estimated: true,
+      detail: `${localStatic.mcpServersCount} 服务 / ${localStatic.mcpToolsCount} 工具`,
+    },
+    {
+      key: 'system_subagent',
+      label: '系统与子代理消息',
+      group: 'dynamic',
+      color: '#f97316',
+      tokens: calDyn.system_subagent,
+      estimated: false,
+      detail: subagentMsgCount > 0 ? `含 ${subagentMsgCount} 条子代理回传` : '',
+    },
+    {
+      key: 'user_rules',
+      label: 'User Rules / GEMINI.md',
+      group: 'static',
+      color: '#14b8a6',
+      tokens: rulesTok,
+      estimated: true,
+      detail: localStatic.rulesCount > 0 ? `${localStatic.rulesCount} 份规则文件` : '未配置常驻规则',
+    },
+    {
+      key: 'errors',
+      label: '报错信息',
+      group: 'dynamic',
+      color: '#ef4444',
+      tokens: calDyn.errors,
+      estimated: false,
+      detail: '',
+    },
+  ].map((item) => ({
+    ...item,
+    shareOfContext: currentContextTokens > 0 ? item.tokens / currentContextTokens : 0,
+    shareOfLimit: effectiveLimit > 0 ? item.tokens / effectiveLimit : 0,
+  }));
+
+  const sessionTools = [...sessionToolsMap.values()]
+    .map((t) => ({
+      name: t.name,
+      category: t.category,
+      calls: t.calls,
+      activeTokens: t.activeTokens,
+      estTotalResultTokens: Math.ceil(t.totalResultChars / 3.8),
+    }))
+    .sort((a, b) => b.calls - a.calls || b.activeTokens - a.activeTokens)
+    .slice(0, 25);
+
+  const finalizedTotals = finalizeBucket(sessionTotals);
+
+  const result = {
+    found: true,
+    etag,
+    generatedAt: new Date().toISOString(),
+    conversationId: target.convId,
+    title: resolvedTitle,
+    isSubagent: target.isSubagent,
+    agentName: target.agentName,
+    parentConversationId: target.parentId,
+    workspaceName: target.workspaceName,
+    workspacePath: target.workspacePath,
+    product: target.product,
+    usedFullTranscript,
+    model: currentModel,
+    modelDisplayName: formatModelDisplayName(currentModel),
+    modelsUsed: [...modelSet].map((m) => ({ model: m, displayName: formatModelDisplayName(m) })),
+    context: {
+      currentTokens: currentContextTokens,
+      pendingNextTurnTokens: pendingAfterLastPlanner,
+      baselineTokens: effectiveBaseline,
+      dynamicTokens: dynamicBudget,
+      compactAt: limits.compactAt,
+      apiWindow: limits.apiWindow,
+      effectiveLimit,
+      limitLabel: limits.label,
+      remainingToCompact,
+      remainingToApiWindow,
+      usedRatio,
+      compactionCount,
+      peakContextTokens,
+      latestCacheHitRate: prevPlanner?.cacheHitRate || 0,
+      latestInputTokens: prevPlanner?.inputTokens || 0,
+      latestCacheReadTokens: prevPlanner?.cacheReadTokens || 0,
+      latestOutputTokens: prevPlanner?.outputTokens || 0,
+    },
+    breakdown,
+    activeToolBreakdown,
+    sessionTotals: finalizedTotals,
+    sessionTools,
+    anomalyCounts,
+    totalSteps: steps.length,
+    steps,
+    recentConversations,
+  };
+
+  if (contextAnalysisCache.size >= 12) {
+    const oldest = contextAnalysisCache.keys().next().value;
+    contextAnalysisCache.delete(oldest);
+  }
+  contextAnalysisCache.set(target.convId, { etag, result });
+  return result;
+}
+
+export function renderContextMarkdown(ctx) {
+  if (!ctx || !ctx.found) {
+    return ctx?.error || '未找到可分析的对话上下文日志。';
+  }
+  const c = ctx.context;
+  const pct = (c.usedRatio * 100).toFixed(1);
+  const lines = [];
+  lines.push(`# 对话上下文窗口分析：${ctx.title}`);
+  lines.push(
+    `模型：\`${ctx.modelDisplayName}\` · 会话 ID：\`${ctx.conversationId.slice(0, 8)}\`${ctx.workspaceName ? ` · 项目：\`${ctx.workspaceName}\`` : ''}`
+  );
+  lines.push('');
+  lines.push('## 上下文水位');
+  lines.push(
+    `- **当前已用**：**${fmtNum(c.currentTokens)}** (${fmtShort(c.currentTokens)}) / 自动压缩线 **${fmtShort(c.compactAt)}**（**${pct}%**，模型原生窗口 ${fmtShort(c.apiWindow)}）`
+  );
+  lines.push(
+    `- **距自动压缩还剩**：**${fmtShort(c.remainingToCompact)}**（距原生上限还剩 ${fmtShort(c.remainingToApiWindow)}）`
+  );
+  lines.push(
+    `- **最新一轮缓存命中**：${fmtPct(c.latestCacheHitRate)} · **已压缩**：${c.compactionCount} 次 · **历史峰值**：${fmtShort(c.peakContextTokens)}`
+  );
+  lines.push('');
+  lines.push('## 上下文构成占比（静态基线 + 当前活跃窗口）');
+  lines.push('| 分类 | Token 数 | 占当前上下文 | 占压缩线 | 备注 |');
+  lines.push('| :--- | ---: | ---: | ---: | :--- |');
+  for (const b of ctx.breakdown) {
+    if (b.tokens <= 0 && b.key !== 'user_rules') continue;
+    const estTag = b.estimated ? ' _(估算)_' : '';
+    lines.push(
+      `| ${b.label}${estTag} | ${fmtNum(b.tokens)} (${fmtShort(b.tokens)}) | ${fmtPct(b.shareOfContext)} | ${fmtPct(b.shareOfLimit)} | ${b.detail || '—'} |`
+    );
+  }
+  lines.push('');
+  if (ctx.activeToolBreakdown.length > 0) {
+    lines.push('## 当前窗口最占上下文的工具返回值');
+    for (const t of ctx.activeToolBreakdown.slice(0, 5)) {
+      lines.push(`- \`${t.name}\`：${fmtShort(t.tokens)} tokens（${t.count} 次返回，占当前上下文 ${fmtPct(t.shareOfContext)}）`);
+    }
+    lines.push('');
+  }
+  const ac = ctx.anomalyCounts;
+  const totalAnom = ac.cache_drop + ac.idle_ttl_miss + ac.model_switch + ac.compaction + ac.error;
+  if (totalAnom > 0) {
+    lines.push('## 会话诊断异常摘要');
+    lines.push(
+      `缓存骤降 **${ac.cache_drop}** 次 · 静默超时 **${ac.idle_ttl_miss}** 次 · 切模型 **${ac.model_switch}** 次 · 上下文压缩 **${ac.compaction}** 次 · 报错 **${ac.error}** 次`
+    );
+  }
+  return lines.join('\n');
 }
 
 // ---------------------------------------------------------------------------
@@ -1499,7 +2663,16 @@ export function renderDailyDigest(yesterdayStats, prevDayStats) {
 // ---------------------------------------------------------------------------
 async function main() {
   const args = process.argv.slice(2);
-  const opts = { days: null, date: null, model: null, format: 'markdown', top: 15, dailyDigest: false };
+  const opts = {
+    days: null,
+    date: null,
+    model: null,
+    format: 'markdown',
+    top: 15,
+    dailyDigest: false,
+    contextMode: false,
+    contextConvId: null,
+  };
 
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
@@ -1509,6 +2682,11 @@ async function main() {
       opts.date = shiftDateKey(getLocalTodayKey(), -1);
     } else if (a === '--daily-digest') {
       opts.dailyDigest = true;
+    } else if (a === '--context') {
+      opts.contextMode = true;
+      if (args[i + 1] && !args[i + 1].startsWith('-')) {
+        opts.contextConvId = args[++i];
+      }
     } else if (a === '--all') {
       opts.days = null;
       opts.date = null;
@@ -1532,6 +2710,7 @@ Options:
   --today           Show today's usage (local timezone)
   --yesterday       Show yesterday's usage (local timezone)
   --daily-digest    Generate yesterday's daily digest with day-over-day comparison & top sessions
+  --context [id]    Analyze context window breakdown & cache-drop forensics for latest or given conversation
   --days <N>        Show last N days (e.g. --days 7, --days 30)
   --date YYYY-MM-DD Show usage for a specific local date
   --all             Show all available history (default)
@@ -1542,6 +2721,16 @@ Options:
   --csv             Output CSV (day x model rows)`);
       process.exit(0);
     }
+  }
+
+  if (opts.contextMode) {
+    const ctx = await analyzeConversationContext(opts.contextConvId);
+    if (opts.format === 'json') {
+      console.log(JSON.stringify(ctx, null, 2));
+    } else {
+      console.log(renderContextMarkdown(ctx));
+    }
+    return;
   }
 
   if (opts.dailyDigest) {

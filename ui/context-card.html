@@ -1,0 +1,508 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Context Monitor</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --cm-bg: var(--color-background-primary, #ffffff);
+      --cm-page-bg: var(--color-background-secondary, #f6f7f9);
+      --cm-subtle: var(--color-background-secondary, #f3f4f6);
+      --cm-fg: var(--color-text-primary, #111827);
+      --cm-fg-2: var(--color-text-secondary, #374151);
+      --cm-muted: var(--color-text-tertiary, var(--color-text-secondary, #6b7280));
+      --cm-border: var(--color-border-primary, rgba(15, 23, 42, 0.1));
+      --cm-divider: rgba(15, 23, 42, 0.07);
+      --cm-hover: rgba(15, 23, 42, 0.045);
+      --cm-primary: #2563eb;
+      --cm-success: #10b981;
+      --cm-warn: #f59e0b;
+      --cm-danger: #ef4444;
+      --cm-font: var(--font-sans, "Google Sans Flex", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif);
+      --cm-mono: "Google Sans Code", "SF Mono", ui-monospace, Menlo, monospace;
+    }
+    :root[data-theme="dark"] {
+      color-scheme: dark;
+      --cm-bg: var(--color-background-primary, #14161b);
+      --cm-page-bg: var(--color-background-primary, #0f1115);
+      --cm-subtle: var(--color-background-secondary, #1d2028);
+      --cm-fg: var(--color-text-primary, #f3f4f6);
+      --cm-fg-2: var(--color-text-secondary, #d1d5db);
+      --cm-muted: var(--color-text-tertiary, var(--color-text-secondary, #9ca3af));
+      --cm-border: var(--color-border-primary, rgba(255, 255, 255, 0.1));
+      --cm-divider: rgba(255, 255, 255, 0.08);
+      --cm-hover: rgba(255, 255, 255, 0.06);
+      --cm-primary: #3b82f6;
+      --cm-success: #34d399;
+      --cm-warn: #fbbf24;
+      --cm-danger: #f87171;
+    }
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      background: transparent;
+      color: var(--cm-fg);
+      font-family: var(--cm-font);
+      font-size: 12.5px;
+      line-height: 1.45;
+      -webkit-font-smoothing: antialiased;
+    }
+    body.mode-aux {
+      background: var(--cm-page-bg);
+      padding: 10px 10px 24px;
+    }
+    .hidden { display: none !important; }
+    .cm-card {
+      background: var(--cm-bg);
+      border: 1px solid var(--cm-border);
+      border-radius: 14px;
+      padding: 13px 14px 11px;
+      display: flex;
+      flex-direction: column;
+      gap: 11px;
+    }
+    .cm-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .cm-brand {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      min-width: 0;
+    }
+    .cm-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--cm-success);
+      box-shadow: 0 0 0 3px color-mix(in srgb, var(--cm-success) 20%, transparent);
+      flex: none;
+    }
+    .cm-title {
+      font-weight: 650;
+      font-size: 13.5px;
+      letter-spacing: -0.015em;
+      white-space: nowrap;
+    }
+    .cm-badge {
+      font-size: 10.5px;
+      color: var(--cm-muted);
+      background: var(--cm-subtle);
+      padding: 1px 7px;
+      border-radius: 999px;
+      white-space: nowrap;
+      font-variant-numeric: tabular-nums;
+    }
+    .cm-actions {
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      flex: none;
+    }
+    .cm-btn {
+      border: 1px solid var(--cm-divider);
+      background: var(--cm-subtle);
+      color: var(--cm-fg-2);
+      border-radius: 7px;
+      height: 24px;
+      padding: 0 7px;
+      font-family: inherit;
+      font-size: 11px;
+      font-weight: 550;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+    }
+    .cm-btn:hover { background: var(--cm-hover); color: var(--cm-fg); }
+    .cm-picker-row {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .cm-select {
+      flex: 1 1 auto;
+      min-width: 0;
+      border: 1px solid var(--cm-divider);
+      background: var(--cm-subtle);
+      color: var(--cm-fg);
+      font-family: inherit;
+      font-size: 11.5px;
+      font-weight: 500;
+      padding: 5px 8px;
+      border-radius: 8px;
+      outline: none;
+      text-overflow: ellipsis;
+    }
+    .cm-select:focus { border-color: var(--cm-primary); }
+
+    /* Context Window Gauge */
+    .cm-gauge {
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+      padding-bottom: 10px;
+      border-bottom: 1px solid var(--cm-divider);
+    }
+    .cm-gauge-top {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .cm-gauge-nums {
+      display: flex;
+      align-items: baseline;
+      gap: 6px;
+      font-variant-numeric: tabular-nums;
+    }
+    .cm-gauge-val {
+      font-size: 24px;
+      font-weight: 700;
+      letter-spacing: -0.03em;
+      line-height: 1.08;
+    }
+    .cm-gauge-limit {
+      font-size: 12.5px;
+      color: var(--cm-muted);
+      font-weight: 550;
+    }
+    .cm-rem-pill {
+      font-size: 11px;
+      font-weight: 600;
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-variant-numeric: tabular-nums;
+      background: color-mix(in srgb, var(--cm-primary) 12%, transparent);
+      color: var(--cm-primary);
+    }
+    .cm-rem-pill.warn {
+      background: color-mix(in srgb, var(--cm-warn) 16%, transparent);
+      color: #b45309;
+    }
+    :root[data-theme="dark"] .cm-rem-pill.warn { color: #fbbf24; }
+    .cm-rem-pill.danger {
+      background: color-mix(in srgb, var(--cm-danger) 15%, transparent);
+      color: var(--cm-danger);
+    }
+    .cm-track {
+      position: relative;
+      width: 100%;
+      height: 10px;
+      border-radius: 999px;
+      background: var(--cm-subtle);
+      overflow: hidden;
+      display: flex;
+      gap: 1.5px;
+    }
+    .cm-seg {
+      height: 100%;
+      min-width: 2px;
+      transition: width 0.25s ease;
+    }
+    .cm-meta-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 6px 10px;
+      font-size: 11px;
+      color: var(--cm-muted);
+      font-variant-numeric: tabular-nums;
+    }
+    .cm-meta-row strong { color: var(--cm-fg-2); font-weight: 600; }
+
+    /* Breakdown List */
+    .cm-sec-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      margin-bottom: 4px;
+    }
+    .cm-sec-title {
+      font-size: 11.5px;
+      font-weight: 650;
+      color: var(--cm-fg-2);
+    }
+    .cm-sec-hint {
+      font-size: 10.5px;
+      color: var(--cm-muted);
+    }
+    .cm-rows {
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+    }
+    .cm-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 4px 6px;
+      margin: 0 -6px;
+      border-radius: 7px;
+      font-size: 11.8px;
+    }
+    .cm-row:hover { background: var(--cm-hover); }
+    .cm-row-l {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      min-width: 0;
+    }
+    .cm-swatch {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      flex: none;
+    }
+    .cm-rname {
+      font-weight: 550;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .cm-est-tag {
+      font-size: 9.5px;
+      color: var(--cm-muted);
+      background: var(--cm-subtle);
+      padding: 0 5px;
+      border-radius: 999px;
+      flex: none;
+    }
+    .cm-row-r {
+      display: flex;
+      align-items: baseline;
+      gap: 7px;
+      flex: none;
+      font-variant-numeric: tabular-nums;
+    }
+    .cm-rtok { font-weight: 650; }
+    .cm-rpct {
+      font-size: 11px;
+      color: var(--cm-muted);
+      min-width: 38px;
+      text-align: right;
+    }
+    .cm-tool-sub {
+      margin: 2px 0 5px 15px;
+      padding: 5px 8px;
+      border-left: 2px solid var(--cm-divider);
+      background: var(--cm-subtle);
+      border-radius: 0 7px 7px 0;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 4px 6px;
+    }
+    .cm-tool-chip {
+      font-family: var(--cm-mono);
+      font-size: 10.2px;
+      color: var(--cm-fg-2);
+      background: var(--cm-bg);
+      border: 1px solid var(--cm-divider);
+      border-radius: 6px;
+      padding: 1px 6px;
+      font-variant-numeric: tabular-nums;
+    }
+
+    /* Forensics Chart & Anomaly Chips */
+    .cm-forensics {
+      padding-top: 9px;
+      border-top: 1px solid var(--cm-divider);
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+    }
+    .cm-svg {
+      display: block;
+      width: 100%;
+      height: auto;
+      max-height: 116px;
+      overflow: visible;
+    }
+    .cm-axis {
+      font-family: var(--cm-font);
+      font-size: 9.5px;
+      fill: var(--cm-muted);
+      font-variant-numeric: tabular-nums;
+    }
+    .cm-grid { stroke: var(--cm-divider); stroke-width: 1; stroke-dasharray: 3 3; }
+    .cm-base { stroke: var(--cm-border); stroke-width: 1; }
+    .cm-chips {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 5px;
+    }
+    .cm-chip {
+      border: 1px solid var(--cm-divider);
+      background: var(--cm-subtle);
+      color: var(--cm-fg-2);
+      font-family: inherit;
+      font-size: 10.5px;
+      font-weight: 550;
+      padding: 2px 8px;
+      border-radius: 999px;
+      cursor: pointer;
+      font-variant-numeric: tabular-nums;
+    }
+    .cm-chip:hover { border-color: var(--cm-primary); }
+    .cm-chip.active {
+      background: color-mix(in srgb, var(--cm-primary) 14%, transparent);
+      border-color: var(--cm-primary);
+      color: var(--cm-primary);
+    }
+    .cm-chip.sev-red { color: var(--cm-danger); }
+    .cm-chip.sev-amber { color: #d97706; }
+    :root[data-theme="dark"] .cm-chip.sev-amber { color: #fbbf24; }
+
+    .cm-steps {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      max-height: 185px;
+      overflow-y: auto;
+      padding-right: 2px;
+    }
+    .cm-step {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      padding: 4px 7px;
+      border-radius: 7px;
+      background: var(--cm-subtle);
+      font-size: 11px;
+      font-variant-numeric: tabular-nums;
+    }
+    .cm-step-l {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      min-width: 0;
+    }
+    .cm-step-idx {
+      font-family: var(--cm-mono);
+      font-size: 10px;
+      color: var(--cm-muted);
+      flex: none;
+    }
+    .cm-step-note {
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      color: var(--cm-fg-2);
+    }
+    .cm-step-tag {
+      font-size: 9.8px;
+      font-weight: 600;
+      padding: 1px 5px;
+      border-radius: 5px;
+      flex: none;
+    }
+    .cm-step-tag.cache_drop { background: rgba(239, 68, 68, 0.14); color: var(--cm-danger); }
+    .cm-step-tag.idle_ttl_miss { background: rgba(245, 158, 11, 0.16); color: #d97706; }
+    .cm-step-tag.model_switch { background: rgba(139, 92, 246, 0.16); color: #7c3aed; }
+    .cm-step-tag.compaction { background: rgba(245, 158, 11, 0.18); color: #b45309; }
+    .cm-step-tag.error { background: rgba(239, 68, 68, 0.16); color: var(--cm-danger); }
+    :root[data-theme="dark"] .cm-step-tag.idle_ttl_miss,
+    :root[data-theme="dark"] .cm-step-tag.compaction { color: #fbbf24; }
+    :root[data-theme="dark"] .cm-step-tag.model_switch { color: #a78bfa; }
+
+    .cm-foot {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding-top: 6px;
+      border-top: 1px solid var(--cm-divider);
+      font-size: 10.5px;
+      color: var(--cm-muted);
+    }
+    .cm-empty {
+      text-align: center;
+      padding: 16px 8px;
+      color: var(--cm-muted);
+      font-size: 11.5px;
+    }
+    .cm-tooltip {
+      position: fixed;
+      z-index: 60;
+      pointer-events: none;
+      background: var(--cm-bg);
+      color: var(--cm-fg);
+      border: 1px solid var(--cm-border);
+      border-radius: 8px;
+      padding: 6px 9px;
+      font-size: 11px;
+      box-shadow: 0 8px 22px rgba(0, 0, 0, 0.2);
+      font-variant-numeric: tabular-nums;
+      max-width: 240px;
+    }
+    .cm-tip-t { font-weight: 650; margin-bottom: 2px; }
+    .cm-tip-s { color: var(--cm-muted); font-size: 10.5px; margin-top: 1px; }
+  </style>
+</head>
+<body>
+  <div class="cm-card">
+    <div class="cm-head">
+      <div class="cm-brand">
+        <span class="cm-dot" id="cm-dot"></span>
+        <span class="cm-title">Context Monitor</span>
+        <span class="cm-badge" id="cm-model-badge">加载中…</span>
+      </div>
+      <div class="cm-actions">
+        <button type="button" class="cm-btn" id="cm-btn-refresh" title="立即刷新">↻ 刷新</button>
+      </div>
+    </div>
+
+    <div class="cm-picker-row">
+      <select class="cm-select" id="cm-conv-select" aria-label="选择对话"></select>
+    </div>
+
+    <div class="cm-gauge">
+      <div class="cm-gauge-top">
+        <div class="cm-gauge-nums">
+          <span class="cm-gauge-val" id="cm-used-val">—</span>
+          <span class="cm-gauge-limit" id="cm-limit-val">/ 512K</span>
+        </div>
+        <span class="cm-rem-pill" id="cm-rem-pill">剩余 —</span>
+      </div>
+      <div class="cm-track" id="cm-stacked-bar"></div>
+      <div class="cm-meta-row" id="cm-meta-row">正在解析本地对话上下文…</div>
+    </div>
+
+    <div>
+      <div class="cm-sec-head">
+        <span class="cm-sec-title">上下文构成占比</span>
+        <span class="cm-sec-hint" id="cm-bd-hint">静态基线 + 活跃窗口</span>
+      </div>
+      <div class="cm-rows" id="cm-breakdown-list"></div>
+    </div>
+
+    <div class="cm-forensics" id="cm-forensics">
+      <div class="cm-sec-head">
+        <span class="cm-sec-title">逐轮上下文 & 缓存命中诊断</span>
+        <span class="cm-sec-hint" id="cm-steps-hint">悬停查看轮次</span>
+      </div>
+      <div id="cm-curve"></div>
+      <div class="cm-chips" id="cm-anomaly-chips"></div>
+      <div class="cm-steps hidden" id="cm-anomaly-steps"></div>
+    </div>
+
+    <div class="cm-foot">
+      <span id="cm-foot-left">本地只读分析</span>
+      <span id="cm-foot-right">右侧面板 `+` 可常驻同屏监控</span>
+    </div>
+  </div>
+  <div id="cm-tooltip" class="cm-tooltip hidden"></div>
+  <!-- CONTEXT_BRIDGE_SLOT -->
+</body>
+</html>

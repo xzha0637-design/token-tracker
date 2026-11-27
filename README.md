@@ -29,27 +29,27 @@
   </picture>
 </p>
 
-### Dark Mode (24h Hourly) & Inline Chat Summary Card
+### Dark Mode, Inline Token Card & Live Context Monitor (`/context`)
 
-| Full-Page Dark Mode (`Today` · 24h Breakdown) | Inline Interactive Card in Chat (`show_token_summary`) |
-| :---: | :---: |
-| <img src="./assets/preview-dashboard-dark.png" alt="Dark Mode 24h Hourly Breakdown" width="520" /> | <img src="./assets/preview-inline-card.png" alt="Inline Chat Summary Card" width="320" /> |
+| Full-Page Dark Mode (`Today` · 24h Breakdown) | Inline Token Card (`show_token_summary`) | Context Monitor (`aux_pane` & `/context`) |
+| :---: | :---: | :---: |
+| <img src="./assets/preview-dashboard-dark.png" alt="Dark Mode 24h Hourly Breakdown" width="420" /> | <img src="./assets/preview-inline-card.png" alt="Inline Chat Summary Card" width="240" /> | <img src="./assets/preview-context-monitor.png" alt="Live Context Window Monitor" width="240" /> |
 
 ---
 
 ## ✨ Why Token Tracker?
 
-When running multi-model workflows and parallel subagents in Antigravity, it's hard to see where your quota and tokens actually go.
+When running multi-model workflows and parallel subagents in Antigravity, it's hard to see where your quota and context window actually go.
 
-**Token Tracker** scans Antigravity's local transcript logs (`~/.gemini/*/brain/*/.system_generated/logs/transcript.jsonl`) in **100% local read-only mode** and integrates natively into all 3 Antigravity surfaces through a single zero-dependency **MCP App** — **no `npm install`, no manual sidecar config, no restart required**.
+**Token Tracker** scans Antigravity's local transcript logs (`~/.gemini/*/brain/*/.system_generated/logs/transcript.jsonl`) in **100% local read-only mode** and integrates natively into all 3 Antigravity surfaces through a single zero-dependency **MCP App** — **no `npm install`, no manual sidecar config, no CDP/DOM injection, no restart required**.
 
-### Three Native Surfaces Out of the Box
+### Native Surfaces Out of the Box
 
 | Surface | How to Open | Best For |
 | :--- | :--- | :--- |
-| **🖥️ Left Sidebar Full Page** (`global`) | Left sidebar → **Plugins → Token Tracker** | Wide 2-column analytics outside any conversation |
-| **📑 Conversation Side Panel** (`aux_pane`) | **Overview → Plugins** or side panel **`+`** (right-click → **Pin Tab**) | Keeping a live 5-hour burn meter next to active work |
-| **💬 Inline Chat Card** (`inline`) | Ask *"How many tokens did I use today?"* or run `/token-usage` | Rendering an interactive chart & model share card directly in chat |
+| **🖥️ Left Sidebar Full Page** (`global`) | Left sidebar → **Plugins → Token Tracker** | Wide 2-column analytics, Context Forensics, Tools & Thinking share, Workspaces |
+| **🧭 Chat Side Panel Context Monitor** (`aux_pane`) | Side panel **`+` → Context Monitor** (pin beside Chat) | Watching current conversation's remaining context, 10-category breakdown & cache drops live while chatting |
+| **💬 Inline `/context` & `/token-usage` Cards** (`inline`) | Type **`/context`** or **`/token-usage`** right in chat | Instant interactive Context Window breakdown or Token Usage summary card inside the chat stream |
 
 ---
 
@@ -75,15 +75,15 @@ git clone https://github.com/xzha0637-design/token-tracker.git ~/.gemini/config/
 
 ## 🎯 Key Features
 
+- **Live Context Window Monitor (`aux_pane` & `/context`)**: Tracks exact current context usage vs. auto-compaction threshold (`~512K` for Gemini 4, `1M` native window), remaining capacity, and a **10-category breakdown** (Tool Results with per-tool bloat chips, System Prompt & Built-in Tools, Skills index, MCP catalog, User Rules, Checkpoint summary, Assistant output, User messages, System/Subagent messages, Errors).
+- **Step-by-Step Session Forensics & Cache-Drop Diagnostics**: Click any conversation to inspect its turn-by-turn context growth and cache-hit curve, with automatic anomaly chips highlighting **cache drops (`>65% → <30%`)**, **idle TTL misses**, **model switches**, **`CHECKPOINT` compactions**, and **errors**.
+- **Tools & Thinking Share Breakdown**: Ranks top built-in, MCP, and subagent tools by call frequency and associated cost, and splits model output into **Thinking / Tool Calls / Reply** both globally and per model.
 - **30-Day Activity Heatmap**: Dot-matrix calendar with **Daily / Weekly / Cumulative** views, hover tooltips, and one-click date drill-down to 24-hour distribution.
 - **Adaptive Wide 2-Column Layout**: Automatically switches to a 2-column desktop analytics grid on wide viewports (`>= 1100px`) while folding gracefully into a compact single column in narrow side panels.
-- **Parent + Subagent Session Trees**: Groups background subagent & Swarm shard transcripts under their root conversation, showing Main vs. Subagent token share and live search.
-- **Workspace / Project Attribution**: Aggregates token consumption by workspace folder; click any project, model, or date bar to cross-filter the entire dashboard.
-- **Rolling 5h Burn Rate & Cache Savings**: Displays rolling 5-hour consumption and estimates how much prompt caching saved at reference API rates.
-- **Configurable Model Pricing**: Single source of truth in `token_stats.mjs`, sorted high-to-low in the in-app **定价 (Pricing)** editor and persisted to `${PLUGIN_DATA}/pricing.json` with live hot-reload.
-- **Fast Incremental Disk Cache + O(1) Polling**: Persists parsed summaries to `${PLUGIN_DATA}/transcript-cache-v1.json` (only re-parsing changed files) and short-circuits unchanged 5-second polls in ~5 ms even with 1,200+ sessions.
-- **Built-in Daily 9:00 AM Automation**: Ships with a scheduled daily digest automation (`Token Tracker 每日早报`) that renders yesterday's inline interactive card alongside day-over-day comparisons and Top 5 sessions.
-- **CSV Export & Zero-Dependency CLI**: Export filtered datasets to CSV from the UI or query directly in any terminal.
+- **Parent + Subagent Session Trees & Workspace Attribution**: Groups background subagent & Swarm shard transcripts under their root conversation and aggregates cost & cache hit rate by workspace directory.
+- **Configurable Model Pricing**: Single source of truth in `token_stats.mjs`, grouped by model family & sorted high-to-low in the in-app **定价 (Pricing)** editor, persisted to `${PLUGIN_DATA}/pricing.json` with live hot-reload.
+- **Fast Incremental Disk Cache + O(1) Polling**: Persists parsed summaries to `${PLUGIN_DATA}/transcript-cache-v2.json` and short-circuits unchanged polls in ~5 ms even with 1,200+ sessions.
+- **Built-in Daily 9:00 AM Automation & CLI**: Ships with a scheduled daily digest automation (`Token Tracker 每日早报`), CSV export, and zero-dependency CLI (`--today`, `--days 7`, `--context`, `--daily-digest`).
 
 ---
 
