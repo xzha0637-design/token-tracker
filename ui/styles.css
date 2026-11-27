@@ -1294,6 +1294,13 @@ html, body {
   .top-grid > .surface {
     display: flex;
     flex-direction: column;
+    justify-content: flex-start;
+  }
+  .top-grid .activity-canvas {
+    margin: auto 0;
+  }
+  .top-grid .hero-body {
+    flex: 1 1 auto;
     justify-content: space-between;
   }
   #tab-overview.active {

@@ -53,14 +53,24 @@ const CANONICAL_DISPLAY_NAMES = {
   'gemini-4-neon-low': 'Gemini 4 Neon (Low)',
   'gemini-4-carbon-high': 'Gemini 4 Carbon (High)',
   'gemini-4-carbon-medium': 'Gemini 4 Carbon (Medium)',
+  'gemini-4-carbon-low': 'Gemini 4 Carbon (Low)',
+  'gemini-4-hydrogen-tiered-xhigh': 'Gemini 4 Hydrogen Tiered (XHigh)',
   'gemini-4-hydrogen-tiered-high': 'Gemini 4 Hydrogen Tiered (High)',
+  'gemini-4-hydrogen-xhigh': 'Gemini 4 Hydrogen (XHigh)',
   'gemini-4-hydrogen-high': 'Gemini 4 Hydrogen (High)',
   'gemini-4-hydrogen-medium': 'Gemini 4 Hydrogen (Medium)',
+  'gemini-4-hydrogen-low': 'Gemini 4 Hydrogen (Low)',
+  'gemini-4-argon-high': 'Gemini 4 Argon (High)',
   'gemini-4-argon-medium': 'Gemini 4 Argon (Medium)',
+  'gemini-3.8-flash-high': 'Gemini 3.8 Flash (High)',
   'gemini-3.8-flash-medium': 'Gemini 3.8 Flash (Medium)',
+  'gemini-3.5-flash-lite': 'Gemini 3.5 Flash-Lite',
   'gemini-pro-orchestrator-neon': 'Orchestrator (Neon)',
+  'claude-opus-5-5-high': 'Claude Opus 5.5 (High)',
   'claude-opus-5-5-medium': 'Claude Opus 5.5 (Medium)',
-  'gemini-3': 'Gemini 3',
+  'claude-sonnet-5-5-high': 'Claude Sonnet 5.5 (High)',
+  'claude-sonnet-5-5-medium': 'Claude Sonnet 5.5 (Medium)',
+  'gemini-3': 'Gemini 3.1 Pro',
   'unknown': 'Unknown Model',
 };
 
@@ -175,26 +185,33 @@ export function savePricingOverrides(modelsMap = {}) {
   return getPricingOverrides();
 }
 
-// Built-in public API reference pricing (USD per 1M tokens: input, cacheRead, output)
+// Official public Standard API reference pricing (USD per 1M tokens: input, cacheRead, output).
+// Thinking effort levels (Low/Medium/High/XHigh) share the same per-token rate per model family.
+// Sources: ai.google.dev/gemini-api/docs/pricing & Anthropic API pricing (Standard tier).
 export function getDefaultPricingPerMillion(modelId) {
   const id = String(modelId || '').toLowerCase();
-  if (id.includes('opus')) return { input: 5.0, cacheRead: 0.5, output: 25.0 };
-  if (id.includes('sonnet')) return { input: 3.0, cacheRead: 0.3, output: 15.0 };
-  if (id.includes('flash-lite')) return { input: 0.1, cacheRead: 0.01, output: 0.4 };
-  if (id.includes('flash')) return { input: 0.15, cacheRead: 0.015, output: 0.6 };
-  if (id.includes('neon-xhigh') || id.includes('neon-high') || id.includes('orchestrator')) {
-    return { input: 2.5, cacheRead: 0.25, output: 15.0 };
+  if (id.includes('opus')) return { input: 4.0, cacheRead: 0.2, output: 20.0 };
+  if (id.includes('sonnet')) return { input: 2.0, cacheRead: 0.1, output: 10.0 };
+  if (id.includes('carbon') || id.includes('argon')) {
+    // Standard rate ($4/$0.20/$20 effective Dec 1, 2026; intro $2/$0.10/$10 through Nov 30, 2026)
+    return { input: 4.0, cacheRead: 0.2, output: 20.0 };
   }
-  if (
-    id.includes('carbon-medium') ||
-    id.includes('hydrogen-medium') ||
-    id.includes('hydrogen-tiered-high') ||
-    id.includes('argon')
-  ) {
-    return { input: 0.5, cacheRead: 0.05, output: 3.0 };
+  if (id.includes('neon') || id.includes('orchestrator')) {
+    return { input: 3.0, cacheRead: 0.15, output: 15.0 };
   }
-  // Standard Pro / High tier default (neon-medium, carbon-high, hydrogen-high, etc.)
-  return { input: 1.25, cacheRead: 0.125, output: 10.0 };
+  if (id.includes('hydrogen')) {
+    return { input: 1.5, cacheRead: 0.075, output: 7.5 };
+  }
+  if (id.includes('flash-lite')) {
+    return { input: 0.3, cacheRead: 0.03, output: 2.5 };
+  }
+  if (id.includes('3.8-flash') || id.includes('flash')) {
+    return { input: 0.75, cacheRead: 0.075, output: 3.75 };
+  }
+  if (id.includes('gemini-3')) {
+    return { input: 2.0, cacheRead: 0.2, output: 12.0 };
+  }
+  return { input: 2.0, cacheRead: 0.1, output: 10.0 };
 }
 
 function lookupPricingWithMeta(modelId) {

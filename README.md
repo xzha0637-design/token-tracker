@@ -2,7 +2,10 @@
   <img src="./assets/logo.svg" alt="Token Tracker Logo" width="84" height="84" />
   <h1>Token Tracker for Antigravity</h1>
   <p>
-    <strong>实时可视化监控 Antigravity 本地各模型 Token 消耗、提示词缓存命中率、等效 API 价值与会话归因</strong>
+    <strong>Real-time local analytics for Antigravity — track exact per-model token usage, prompt cache hit rates, equivalent API value, and subagent session trees.</strong>
+  </p>
+  <p>
+    <strong>English</strong> &nbsp;|&nbsp; <a href="./README.zh-CN.md">简体中文</a>
   </p>
   <p>
     <img src="https://img.shields.io/badge/Antigravity-Plugin%20%2B%20MCP%20App-2563eb?style=flat-square" alt="Antigravity MCP App" />
@@ -14,129 +17,156 @@
 
 ---
 
-## ✨ 为什么用 Token Tracker？
+## 📸 Product Preview
 
-在 Antigravity 中高频使用多模型和 Subagent 时，很难直观知道：*今天到底烧了多少 Token？缓存省了多少钱？哪个项目和哪条任务树吃掉了最多的额度？*
+### Full-Page Wide Dashboard (Auto Light / Dark Theme)
 
-**Token Tracker** 以 **100% 本地只读**方式扫描 Antigravity 日志（`~/.gemini/*/brain/*/.system_generated/logs/transcript.jsonl`），通过单一零依赖 **MCP App** 无缝接入 Antigravity 的全部 3 个界面入口——**装完即用，无需重启、无需 `npm install`、无需手动改配置**。
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="./assets/preview-dashboard-dark.png" />
+    <source media="(prefers-color-scheme: light)" srcset="./assets/preview-dashboard-light.png" />
+    <img src="./assets/preview-dashboard-light.png" alt="Token Tracker Full-Page Dashboard" width="100%" />
+  </picture>
+</p>
 
-### 三大原生入口，随手即看
+### Dark Mode (24h Hourly) & Inline Chat Summary Card
 
-| 入口位置 | 打开方式 | 适用场景 |
-| :--- | :--- | :--- |
-| **🖥️ 左侧栏全屏看板** (`global`) | 左侧栏 **Plugins → Token Tracker** | 脱离对话、全宽双栏总览 30 天热力图、趋势与项目账单 |
-| **📑 对话右侧边栏** (`aux_pane`) | **Overview → Plugins** 或侧边栏 **`+`**（可右键 **Pin Tab** 固定） | 边写代码边盯过去 5 小时消耗水位与实时同步 |
-| **💬 聊天内嵌交互卡片** (`inline`) | 在对话里直接问 *「今天花了多少 token？」* 或 `/token-usage` | 在气泡内直接渲染带迷你柱状图与模型占比的交互卡片 |
+| Full-Page Dark Mode (`Today` · 24h Breakdown) | Inline Interactive Card in Chat (`show_token_summary`) |
+| :---: | :---: |
+| <img src="./assets/preview-dashboard-dark.png" alt="Dark Mode 24h Hourly Breakdown" width="520" /> | <img src="./assets/preview-inline-card.png" alt="Inline Chat Summary Card" width="320" /> |
 
 ---
 
-## 🚀 快速安装（免 `npm install`）
+## ✨ Why Token Tracker?
 
-仓库已预打包纯 JS 产物（`< 1 MB`），开箱支持 **macOS / Linux / Windows**：
+When running multi-model workflows and parallel subagents in Antigravity, it's hard to see where your quota and tokens actually go.
 
-### 方式一：Antigravity CLI 一键安装（推荐）
+**Token Tracker** scans Antigravity's local transcript logs (`~/.gemini/*/brain/*/.system_generated/logs/transcript.jsonl`) in **100% local read-only mode** and integrates natively into all 3 Antigravity surfaces through a single zero-dependency **MCP App** — **no `npm install`, no manual sidecar config, no restart required**.
+
+### Three Native Surfaces Out of the Box
+
+| Surface | How to Open | Best For |
+| :--- | :--- | :--- |
+| **🖥️ Left Sidebar Full Page** (`global`) | Left sidebar → **Plugins → Token Tracker** | Wide 2-column analytics outside any conversation |
+| **📑 Conversation Side Panel** (`aux_pane`) | **Overview → Plugins** or side panel **`+`** (right-click → **Pin Tab**) | Keeping a live 5-hour burn meter next to active work |
+| **💬 Inline Chat Card** (`inline`) | Ask *"How many tokens did I use today?"* or run `/token-usage` | Rendering an interactive chart & model share card directly in chat |
+
+---
+
+## 🚀 Quick Install (Zero `npm install`)
+
+Pre-bundled pure JavaScript runtime (`< 1 MB`) works immediately on **macOS, Linux, and Windows**:
+
+### Option 1: Antigravity CLI (Recommended)
 
 ```bash
 agy plugin install https://github.com/xzha0637-design/token-tracker
 ```
 
-### 方式二：直接克隆到 Antigravity 全局插件目录
+### Option 2: Direct Git Clone (Antigravity App)
 
 ```bash
 git clone https://github.com/xzha0637-design/token-tracker.git ~/.gemini/config/plugins/token-tracker
 ```
 
-> 安装完成后 Antigravity 会自动发现插件并启动 `token-tracker_dashboard`，无需重启应用，直接在 **左侧栏 → Plugins → Token Tracker** 点击即可打开。
+> Antigravity automatically discovers global plugins under `~/.gemini/config/plugins/` and starts `token-tracker_dashboard` immediately — click **Plugins → Token Tracker** in the left sidebar to open.
 
 ---
 
-## 🎯 核心功能一览
+## 🎯 Key Features
 
-- **Codex 风格 30 天 `Token 活动` 热力图**：支持 **每天点阵 / 每周柱状 / 30 天累计曲线** 三视图，点击任意日期下钻该日 24 小时每小时分布。
-- **自适应宽屏双栏布局**：在左侧栏全屏或最大化面板（`>= 1100px`）自动切换为双栏分析布局，一屏纵览热力图、总览 KPI、趋势图与模型分布；在窄侧边栏自动折叠为单列。
-- **主对话 + Subagent 任务树归因**：自动把后台 Subagent / Swarm 分片汇总到所属主会话下，直观对比主对话与 Subagent 占比，支持按标题、角色、项目实时搜索。
-- **工作区 / 项目维度统计**：自动按项目目录汇总消耗，点击任一项目即可筛选全盘数据。
-- **自定义模型参考单价**：点击顶栏 **「定价」** 按钮即可可视化修改任意模型单价或新增匹配规则，自动持久化至 `${PLUGIN_DATA}/pricing.json` 并立即重算（也支持直接编辑 JSON 文件热生效）。
-- **高性能增量磁盘缓存 + O(1) 轮询**：解析结果持久化缓存至 `${PLUGIN_DATA}/transcript-cache-v1.json`，仅增量解析变动文件；后台 5 秒同步在日志未变化时 `O(1)` 毫秒级返回。
-- **内置每日 9:00 早报 Automation**：自带定时任务 `Token Tracker 每日早报`（`CRON_TZ=Asia/Shanghai 0 9 * * *`），在 Antigravity 的 **Automations** 页面一键开启即可每天自动收到昨日用量日报与环比分析。
-- **一键导出 CSV & 零依赖 CLI**：支持按当前筛选导出标准 CSV，或在终端直接查询。
+- **30-Day Activity Heatmap**: Dot-matrix calendar with **Daily / Weekly / Cumulative** views, hover tooltips, and one-click date drill-down to 24-hour distribution.
+- **Adaptive Wide 2-Column Layout**: Automatically switches to a 2-column desktop analytics grid on wide viewports (`>= 1100px`) while folding gracefully into a compact single column in narrow side panels.
+- **Parent + Subagent Session Trees**: Groups background subagent & Swarm shard transcripts under their root conversation, showing Main vs. Subagent token share and live search.
+- **Workspace / Project Attribution**: Aggregates token consumption by workspace folder; click any project, model, or date bar to cross-filter the entire dashboard.
+- **Rolling 5h Burn Rate & Cache Savings**: Displays rolling 5-hour consumption and estimates how much prompt caching saved at reference API rates.
+- **Configurable Model Pricing**: Single source of truth in `token_stats.mjs`, sorted high-to-low in the in-app **定价 (Pricing)** editor and persisted to `${PLUGIN_DATA}/pricing.json` with live hot-reload.
+- **Fast Incremental Disk Cache + O(1) Polling**: Persists parsed summaries to `${PLUGIN_DATA}/transcript-cache-v1.json` (only re-parsing changed files) and short-circuits unchanged 5-second polls in ~5 ms even with 1,200+ sessions.
+- **Built-in Daily 9:00 AM Automation**: Ships with a scheduled daily digest automation (`Token Tracker 每日早报`) that renders yesterday's inline interactive card alongside day-over-day comparisons and Top 5 sessions.
+- **CSV Export & Zero-Dependency CLI**: Export filtered datasets to CSV from the UI or query directly in any terminal.
 
 ---
 
-## 📊 指标口径说明
+## 📊 Metrics & Official Reference Pricing
 
-| 指标 | 计算方式 | 说明 |
+| Metric | Formula | Description |
 | :--- | :--- | :--- |
-| **总 Token** | `input_tokens + cache_read_tokens + output_tokens` | 含提示词缓存读取的总吞吐量 |
-| **新增 Token (Fresh)** | `input_tokens + output_tokens` | 不含缓存读取的新增输入 + 输出 Token |
-| **缓存命中率** | `cache_read_tokens / (input_tokens + cache_read_tokens)` | 提示词缓存复用效率，同时估算缓存节省的等效费用 |
-| **等效 API 价值** | 按各模型公开参考单价折算（USD / 1M Tokens） | 仅作参考估算，可在面板「定价」弹窗或 `pricing.json` 自定义覆盖 |
-| **模型归属** | 优先取每步 `PLANNER_RESPONSE.model`，缺失时回溯会话模型切换记录 | 自动包含 Subagent 日志且不重复计算 |
+| **Total Tokens** | `input_tokens + cache_read_tokens + output_tokens` | Total throughput including prompt cache reads |
+| **Fresh Tokens** | `input_tokens + output_tokens` | Non-cached prompt input + generated output/thinking tokens |
+| **Cache Hit Rate** | `cache_read_tokens / (input_tokens + cache_read_tokens)` | Prompt cache reuse ratio & estimated USD savings |
+| **Equivalent API Value** | Standard public per-1M-token rates (USD) | Reference estimate; customizable via UI or `pricing.json` |
 
----
+### Default Reference Rates (USD / 1M Tokens, Standard Tier)
 
-## ⚙️ 自定义模型单价（`pricing.json`）
+| Model Family | Uncached Input | Cache Read | Output (incl. Thinking) |
+| :--- | ---: | ---: | ---: |
+| **Claude Opus 5.5** | $4.00 | $0.20 | $20.00 |
+| **Gemini 4 Carbon / Argon**\* | $4.00 | $0.20 | $20.00 |
+| **Gemini 4 Neon / Orchestrator** | $3.00 | $0.15 | $15.00 |
+| **Gemini 3.1 Pro** | $2.00 | $0.20 | $12.00 |
+| **Claude Sonnet 5.5** | $2.00 | $0.10 | $10.00 |
+| **Gemini 4 Hydrogen** | $1.50 | $0.075 | $7.50 |
+| **Gemini 3.8 Flash** | $0.75 | $0.075 | $3.75 |
+| **Gemini 3.5 Flash-Lite** | $0.30 | $0.03 | $2.50 |
 
-除在看板右上角点击 **「定价」** 可视化修改外，你也可以直接编辑插件数据目录下的 `pricing.json`（默认路径 `~/.gemini/antigravity/plugin_data/token-tracker/pricing.json`），保存后立即热生效：
+> \* Gemini 4 Carbon & Argon standard rates apply starting Dec 1, 2026 (introductory rate `$2.00 / $0.10 / $10.00` through Nov 30, 2026). Click **定价** in the dashboard top bar or edit `~/.gemini/antigravity/plugin_data/token-tracker/pricing.json` to customize any model rate at any time:
 
 ```json
 {
   "version": 1,
   "models": {
-    "gemini-4-neon-xhigh": { "input": 2.5, "cacheRead": 0.25, "output": 15.0 },
-    "my-future-model": { "input": 1.0, "cacheRead": 0.1, "output": 4.0 }
+    "gemini-4-carbon": { "input": 2.0, "cacheRead": 0.1, "output": 10.0 },
+    "my-custom-model": { "input": 1.0, "cacheRead": 0.1, "output": 4.0 }
   }
 }
 ```
 
-> 单位为 **USD / 1M Tokens**；键名优先匹配精确模型 ID，其次按大小写不敏感子串（最长优先）匹配，未命中的模型自动使用内置默认单价。
-
 ---
 
-## 💻 CLI 命令行用法
+## 💻 CLI Usage
 
 ```bash
-# 查看今日各模型消耗
+# Today's usage by model
 node ~/.gemini/config/plugins/token-tracker/scripts/token_stats.mjs --today
 
-# 查看最近 7 天（按日 × 模型明细）
+# Last 7 days (daily × model breakdown)
 node ~/.gemini/config/plugins/token-tracker/scripts/token_stats.mjs --days 7
 
-# 生成昨日日报（含环比前日变化与 Top 5 会话）
+# Yesterday's digest (day-over-day delta + Top 5 sessions)
 node ~/.gemini/config/plugins/token-tracker/scripts/token_stats.mjs --daily-digest
 
-# 指定日期导出结构化 JSON
+# Structured JSON for a specific date
 node ~/.gemini/config/plugins/token-tracker/scripts/token_stats.mjs --date 2026-11-27 --json
 
-# 导出全部历史 CSV
+# Export all history to CSV
 node ~/.gemini/config/plugins/token-tracker/scripts/token_stats.mjs --all --csv
 ```
 
 ---
 
-## 🏗️ 项目结构与二次开发
+## 🏗️ Project Structure & Development
 
 ```text
 token-tracker/
-├── plugin.json                     # Antigravity 插件清单
-├── mcp_config.json                 # MCP App 服务配置（指向预打包单文件）
-├── assets/logo.svg                 # 插件图标
-├── ui/                             # 看板与聊天内嵌卡片前端源码
-│   ├── index.html                  # 完整看板（左侧栏全屏 + 右侧边栏）
-│   ├── styles.css                  # 深浅主题与宽屏双栏样式
-│   ├── app.js                      # 交互逻辑与定价编辑器
-│   └── inline-card.html            # 聊天内嵌交互卡片模板
-├── mcp/                            # MCP App 服务端与桥接源码
-│   ├── server.mjs                  # MCP Server（tools + ui:// resources）
-│   ├── bridge.mjs                  # 完整看板 MCP Apps SDK 桥接
-│   ├── inline-bridge.mjs           # 聊天内嵌卡片客户端逻辑
-│   └── dist/                       # 预打包零依赖运行产物（无需 npm install）
-├── scripts/token_stats.mjs         # 只读日志解析器、增量磁盘缓存与单价引擎
-├── skills/token-usage/SKILL.md     # /token-usage 聊天技能说明
-└── sidecars/daily_token_report/    # 每日 9:00 自动日报定时任务配置
+├── plugin.json                     # Antigravity plugin manifest
+├── mcp_config.json                 # MCP App server entry (points to pre-bundled JS)
+├── assets/                         # Logo & README screenshots
+├── ui/                             # Dashboard & inline chat card frontend
+│   ├── index.html                  # Full-page & side-panel dashboard
+│   ├── styles.css                  # Light/Dark theming & wide 2-column grid
+│   ├── app.js                      # Interactive charts, filters & pricing editor
+│   └── inline-card.html            # Inline chat summary card template
+├── mcp/                            # MCP App server & SDK client bridges
+│   ├── server.mjs                  # MCP Server (tools + ui:// resources)
+│   ├── bridge.mjs                  # Full dashboard MCP Apps SDK bridge
+│   ├── inline-bridge.mjs           # Inline chat card client
+│   └── dist/                       # Pre-bundled zero-dependency runtime bundles
+├── scripts/token_stats.mjs         # Read-only log parser, disk cache & pricing engine
+├── skills/token-usage/SKILL.md     # /token-usage chat skill
+└── sidecars/daily_token_report/    # Built-in 9:00 AM daily automation
 ```
 
-修改 `mcp/` 源码后重新构建预打包产物：
+Rebuild pre-bundled files after modifying `mcp/` source:
 
 ```bash
 cd mcp
@@ -146,7 +176,7 @@ npm run build
 
 ---
 
-## 🔒 隐私说明
+## 🔒 Privacy
 
-- **100% 本地运行**：不发送任何网络请求，不上传任何对话内容或统计数据。
-- **严格只读扫描**：仅读取 Antigravity 本地日志与摘要数据库，仅向插件独立数据目录（`${PLUGIN_DATA}`）写入增量解析缓存与自定义单价配置。
+- **100% Local**: Zero network requests; no conversation content or telemetry ever leaves your machine.
+- **Read-Only Log Access**: Only reads local Antigravity transcripts and summary databases; writes only incremental parse cache and optional `pricing.json` inside `${PLUGIN_DATA}`.

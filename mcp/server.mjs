@@ -58,9 +58,9 @@ async function getStatsModule() {
   return cachedStatsModule;
 }
 
-function parseQueryOptions(data = {}) {
+function parseQueryOptions(data = {}, statsMod = null) {
   const range = String(data.range || 'today').toLowerCase();
-  const date =
+  let date =
     typeof data.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(data.date)
       ? data.date
       : null;
@@ -74,6 +74,9 @@ function parseQueryOptions(data = {}) {
     typeof data.search === 'string' && data.search.trim() ? data.search.trim() : null;
 
   let days = null;
+  if (!date && range === 'yesterday' && statsMod?.getLocalTodayKey && statsMod?.shiftDateKey) {
+    date = statsMod.shiftDateKey(statsMod.getLocalTodayKey(), -1);
+  }
   if (!date) {
     if (range === 'today' || range === '1d') days = 1;
     else if (range === '7d') days = 7;
@@ -226,7 +229,7 @@ registerAppTool(
       'Open the full interactive Token Tracker dashboard in the side panel or full-page sidebar view.',
     inputSchema: {
       range: z
-        .enum(['today', '7d', '30d', 'all'])
+        .enum(['today', 'yesterday', '7d', '30d', 'all'])
         .optional()
         .describe('Optional initial time range (defaults to today).'),
       date: z
@@ -246,9 +249,9 @@ registerAppTool(
     },
   },
   async (args = {}) => {
-    const { collectTokenStats } = await getStatsModule();
-    const opts = parseQueryOptions(args);
-    const stats = await collectTokenStats({ ...opts, topConversationsLimit: 5 });
+    const statsMod = await getStatsModule();
+    const opts = parseQueryOptions(args, statsMod);
+    const stats = await statsMod.collectTokenStats({ ...opts, topConversationsLimit: 5 });
     const t = stats.totals;
     const hitPct = ((t.cacheHitRate || 0) * 100).toFixed(1);
     const summaryText = [
@@ -262,8 +265,8 @@ registerAppTool(
       structuredContent: {
         ok: true,
         initialArgs: {
-          range: args.range || null,
-          date: args.date || null,
+          range: args.range === 'yesterday' ? null : args.range || null,
+          date: opts.date || args.date || null,
           model: args.model || null,
         },
         summary: {
@@ -283,12 +286,12 @@ registerAppTool(
   {
     title: 'Show Token Usage Summary Card',
     description:
-      'Query Antigravity token usage (today, 7d, 30d, specific date, or by model) and render an interactive mini summary card with bar chart and model shares inline in chat.',
+      'Query Antigravity token usage (today, yesterday, 7d, 30d, specific date, or by model) and render an interactive mini summary card with bar chart and model shares inline in chat.',
     inputSchema: {
       range: z
-        .enum(['today', '7d', '30d', 'all'])
+        .enum(['today', 'yesterday', '7d', '30d', 'all'])
         .optional()
-        .describe('Time range: today (default), 7d, 30d, or all.'),
+        .describe('Time range: today (default), yesterday, 7d, 30d, or all.'),
       date: z
         .string()
         .optional()
@@ -303,9 +306,9 @@ registerAppTool(
     },
   },
   async (args = {}) => {
-    const { collectTokenStats, renderMarkdownReport } = await getStatsModule();
-    const opts = parseQueryOptions(args);
-    const stats = await collectTokenStats({ ...opts, topConversationsLimit: 5 });
+    const statsMod = await getStatsModule();
+    const opts = parseQueryOptions(args, statsMod);
+    const stats = await statsMod.collectTokenStats({ ...opts, topConversationsLimit: 5 });
 
     // Keep persisted inline structuredContent lean (<50 KB, well below 1 MiB trajectory cap).
     const compactPayload = {
@@ -323,7 +326,7 @@ registerAppTool(
     };
 
     return {
-      content: [{ type: 'text', text: renderMarkdownReport(stats) }],
+      content: [{ type: 'text', text: statsMod.renderMarkdownReport(stats) }],
       structuredContent: compactPayload,
     };
   }
@@ -347,9 +350,9 @@ registerAppTool(
     _meta: { ui: { visibility: ['app'] } },
   },
   async (args = {}) => {
-    const { collectTokenStats } = await getStatsModule();
-    const opts = parseQueryOptions(args);
-    const stats = await collectTokenStats(opts);
+    const statsMod = await getStatsModule();
+    const opts = parseQueryOptions(args, statsMod);
+    const stats = await statsMod.collectTokenStats(opts);
     if (args.etag && args.etag === stats.etag) {
       return {
         content: [{ type: 'text', text: 'unchanged' }],
@@ -380,10 +383,10 @@ registerAppTool(
     _meta: { ui: { visibility: ['app'] } },
   },
   async (args = {}) => {
-    const { collectTokenStats, renderCsv } = await getStatsModule();
-    const opts = parseQueryOptions(args);
-    const stats = await collectTokenStats(opts);
-    const csv = renderCsv(stats);
+    const statsMod = await getStatsModule();
+    const opts = parseQueryOptions(args, statsMod);
+    const stats = await statsMod.collectTokenStats(opts);
+    const csv = statsMod.renderCsv(stats);
     const filename = `antigravity-tokens-${stats.today}.csv`;
     return {
       content: [{ type: 'text', text: filename }],

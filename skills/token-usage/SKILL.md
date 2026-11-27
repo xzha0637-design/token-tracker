@@ -11,7 +11,7 @@ This skill queries local Antigravity transcript logs (`~/.gemini/*/brain/*/.syst
 
 When the `token-tracker_dashboard` MCP server is available in the Antigravity App:
 
-- Call **`show_token_summary`** (with optional `{ range: "today" | "7d" | "30d" | "all", date: "YYYY-MM-DD", model: "..." }`) to render an **interactive mini summary card** (bar chart, model shares, and range switcher) directly inline in chat, while returning the exact Markdown numbers for your concise summary.
+- Call **`show_token_summary`** (with optional `{ range: "today" | "yesterday" | "7d" | "30d" | "all", date: "YYYY-MM-DD", model: "..." }`) to render an **interactive mini summary card** (bar chart, model shares, and range switcher) directly inline in chat, while returning the exact Markdown numbers for your concise summary.
 - To open the full interactive dashboard beside the conversation, call **`open_token_tracker`** (or let the user click **Plugins → Token Tracker** in the left sidebar or **Overview → Plugins** in the side panel).
 
 ## CLI Fallback & Advanced Queries
