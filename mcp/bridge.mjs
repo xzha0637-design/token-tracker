@@ -10,10 +10,12 @@ import {
   applyHostStyleVariables,
 } from '@modelcontextprotocol/ext-apps';
 
-const app = new App({ name: 'Token Tracker', version: '1.0.0' }, {});
+const app = new App({ name: 'Token Tracker', version: '1.4.0' }, {});
 
 let applyInitialArgsFn = null;
 let pendingInitialArgs = null;
+let localeChangeFn = null;
+let lastHostLocale = null;
 
 function applyHostCtx(ctx) {
   if (!ctx) return;
@@ -23,6 +25,12 @@ function applyHostCtx(ctx) {
   }
   if (ctx.styles?.variables) {
     applyHostStyleVariables(ctx.styles.variables);
+  }
+  if (ctx.locale && ctx.locale !== lastHostLocale) {
+    lastHostLocale = ctx.locale;
+    if (typeof localeChangeFn === 'function') {
+      localeChangeFn(ctx.locale);
+    }
   }
 }
 
@@ -72,7 +80,7 @@ const connectPromise = app
 function parseStatsArgs(urlStr) {
   const u = new URL(urlStr, 'http://localhost');
   const args = {};
-  for (const key of ['range', 'date', 'model', 'workspace', 'search', 'etag']) {
+  for (const key of ['range', 'date', 'model', 'workspace', 'source', 'search', 'etag']) {
     const val = u.searchParams.get(key);
     if (val !== null && val !== '') {
       args[key] = val;
@@ -232,6 +240,28 @@ async function exportCsv(opts = {}) {
   }
 }
 
+async function copyMarkdown(opts = {}) {
+  const connected = await connectPromise;
+  if (!connected) return false;
+  const cleanArgs = {};
+  for (const [k, v] of Object.entries(opts)) {
+    if (v !== undefined && v !== null && v !== '') {
+      cleanArgs[k] = String(v);
+    }
+  }
+  const result = await app.callServerTool({
+    name: 'export_token_markdown',
+    arguments: cleanArgs,
+  });
+  if (result?.isError) return false;
+  const md =
+    result?.structuredContent?.markdown ||
+    result?.content?.find((c) => c.type === 'text')?.text ||
+    '';
+  if (!md) return false;
+  return copyText(md);
+}
+
 async function savePricing(models = {}) {
   const connected = await connectPromise;
   if (!connected) return false;
@@ -247,8 +277,13 @@ window.__TOKEN_TRACKER_MCP__ = {
   app,
   ready: connectPromise,
   exportCsv,
+  copyMarkdown,
   savePricing,
   copyText,
+  onLocaleChange(fn) {
+    localeChangeFn = fn;
+    if (lastHostLocale) fn(lastHostLocale);
+  },
   onInitialArgs(fn) {
     applyInitialArgsFn = fn;
     if (pendingInitialArgs) {

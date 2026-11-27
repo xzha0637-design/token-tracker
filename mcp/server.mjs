@@ -72,6 +72,10 @@ function parseQueryOptions(data = {}, statsMod = null) {
     typeof data.workspace === 'string' && data.workspace.trim()
       ? data.workspace.trim()
       : null;
+  const source =
+    typeof data.source === 'string' && data.source.trim()
+      ? data.source.trim().toLowerCase()
+      : null;
   const search =
     typeof data.search === 'string' && data.search.trim() ? data.search.trim() : null;
 
@@ -89,7 +93,7 @@ function parseQueryOptions(data = {}, statsMod = null) {
       if (Number.isFinite(parsed) && parsed > 0) days = parsed;
     }
   }
-  return { days, date, model, workspace, search, topConversationsLimit: 30 };
+  return { days, date, model, workspace, source, search, topConversationsLimit: 30 };
 }
 
 function escapeInlineScript(code) {
@@ -189,7 +193,7 @@ function buildContextCardHtml() {
 
 const server = new McpServer({
   name: 'token-tracker-dashboard',
-  version: '1.3.0',
+  version: '1.4.0',
 });
 
 // 1A. Full Dashboard UI Resource (`global` + `aux_pane`)
@@ -492,6 +496,7 @@ registerAppTool(
       date: z.string().optional(),
       model: z.string().optional(),
       workspace: z.string().optional(),
+      source: z.string().optional(),
       search: z.string().optional(),
       etag: z.string().optional(),
     },
@@ -526,6 +531,7 @@ registerAppTool(
       date: z.string().optional(),
       model: z.string().optional(),
       workspace: z.string().optional(),
+      source: z.string().optional(),
       search: z.string().optional(),
     },
     _meta: { ui: { visibility: ['app'] } },
@@ -539,6 +545,47 @@ registerAppTool(
     return {
       content: [{ type: 'text', text: filename }],
       structuredContent: { csv, filename },
+    };
+  }
+);
+
+// 5B. App-only Markdown export tool (supports both dashboard summary & single-session context forensics).
+registerAppTool(
+  server,
+  'export_token_markdown',
+  {
+    title: 'Export Token or Context Markdown',
+    description: 'Internal app-only tool to generate a Markdown summary for one-click clipboard copy.',
+    inputSchema: {
+      mode: z.enum(['stats', 'context']).optional(),
+      lang: z.enum(['zh', 'en']).optional(),
+      conversationId: z.string().optional(),
+      range: z.string().optional(),
+      date: z.string().optional(),
+      model: z.string().optional(),
+      workspace: z.string().optional(),
+      source: z.string().optional(),
+      search: z.string().optional(),
+    },
+    _meta: { ui: { visibility: ['app'] } },
+  },
+  async (args = {}) => {
+    const statsMod = await getStatsModule();
+    const lang = args.lang || null;
+    if (args.mode === 'context') {
+      const ctx = await statsMod.analyzeConversationContext(args.conversationId || null);
+      const markdown = statsMod.renderContextMarkdown(ctx, lang);
+      return {
+        content: [{ type: 'text', text: markdown }],
+        structuredContent: { markdown },
+      };
+    }
+    const opts = parseQueryOptions(args, statsMod);
+    const stats = await statsMod.collectTokenStats(opts);
+    const markdown = statsMod.renderMarkdownReport(stats, lang);
+    return {
+      content: [{ type: 'text', text: markdown }],
+      structuredContent: { markdown },
     };
   }
 );

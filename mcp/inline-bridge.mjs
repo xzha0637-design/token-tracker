@@ -22,6 +22,7 @@ const PALETTE = [
 ];
 
 const state = {
+  lang: (navigator.language || 'en').toLowerCase().startsWith('zh') ? 'zh' : 'en',
   range: 'today',
   date: null,
   model: null,
@@ -31,6 +32,7 @@ const state = {
 };
 
 const $ = (id) => document.getElementById(id);
+const T = (zh, en) => (state.lang === 'en' ? en : zh);
 
 function colorForModel(modelId) {
   if (!state.modelColors.has(modelId)) {
@@ -89,6 +91,13 @@ function applyHostCtx(ctx) {
   }
   if (ctx.styles?.variables) {
     applyHostStyleVariables(ctx.styles.variables);
+  }
+  if (ctx.locale) {
+    const next = String(ctx.locale).toLowerCase().startsWith('zh') ? 'zh' : 'en';
+    if (next !== state.lang) {
+      state.lang = next;
+      if (state.stats) render();
+    }
   }
 }
 
@@ -257,16 +266,33 @@ function render() {
   if (!stats) return;
   for (const m of stats.byModel || []) colorForModel(m.model);
 
+  // Sync static labels to active locale
+  const rangeLabels = { today: T('今日', 'Today'), '7d': T('7天', '7d'), '30d': T('30天', '30d') };
+  document.querySelectorAll('#ic-ranges .ic-pill').forEach((b) => {
+    if (rangeLabels[b.dataset.range]) b.textContent = rangeLabels[b.dataset.range];
+  });
+  const kpiLabels = document.querySelectorAll('.ic-kpi-l');
+  if (kpiLabels[0]) kpiLabels[0].textContent = T('未缓存输入', 'Uncached Input');
+  if (kpiLabels[1]) kpiLabels[1].textContent = T('缓存读取 (命中率)', 'Cache Read (Hit%)');
+  if (kpiLabels[2]) kpiLabels[2].textContent = T('模型输出 · 调用', 'Output · Calls');
+  const footSpans = document.querySelectorAll('.ic-foot span');
+  if (footSpans[1]) {
+    footSpans[1].textContent = T(
+      '左侧栏 Plugins → Token Tracker 看完整看板',
+      'Sidebar Plugins → Token Tracker for full dashboard'
+    );
+  }
+
   const t = stats.totals || {};
   const scopeLabel = state.date
     ? state.date
     : state.range === 'today'
-      ? `今日 · ${stats.today}`
+      ? `${T('今日', 'Today')} · ${stats.today}`
       : state.range === '7d'
-        ? '近 7 天'
+        ? T('近 7 天', 'Last 7d')
         : state.range === '30d'
-          ? '近 30 天'
-          : '全部历史';
+          ? T('近 30 天', 'Last 30d')
+          : T('全部历史', 'All Time');
 
   $('ic-scope-badge').textContent = state.model ? `${scopeLabel} · ${state.model}` : scopeLabel;
 
@@ -275,7 +301,7 @@ function render() {
 
   const savEl = $('ic-savings');
   if ((t.savedByCacheUsd || 0) >= 1) {
-    savEl.textContent = `缓存省 ~${fmtUsd(t.savedByCacheUsd)}`;
+    savEl.textContent = T(`缓存省 ~${fmtUsd(t.savedByCacheUsd)}`, `Saved ~${fmtUsd(t.savedByCacheUsd)}`);
     savEl.classList.remove('hidden');
   } else {
     savEl.classList.add('hidden');
@@ -283,7 +309,7 @@ function render() {
 
   $('ic-m-input').textContent = fmtShortTok(t.inputTokens);
   $('ic-m-cache').textContent = `${fmtShortTok(t.cacheReadTokens)} (${fmtPct(t.cacheHitRate)})`;
-  $('ic-m-output').textContent = `${fmtShortTok(t.outputTokens)} · ${fmtNum(t.calls)} 次`;
+  $('ic-m-output').textContent = `${fmtShortTok(t.outputTokens)} · ${fmtNum(t.calls)}${T(' 次', ' calls')}`;
 
   renderMiniChart(stats);
 
@@ -295,7 +321,7 @@ function render() {
 
   if (models.length === 0) {
     specEl.classList.add('hidden');
-    listEl.innerHTML = '<div class="ic-empty">暂无模型消耗记录</div>';
+    listEl.innerHTML = `<div class="ic-empty">${T('暂无模型消耗记录', 'No model usage recorded')}</div>`;
   } else {
     specEl.classList.remove('hidden');
     specEl.innerHTML = models
@@ -312,7 +338,7 @@ function render() {
       .map((m) => {
         const v = metricVal(m);
         const share = fmtPct(v / grand);
-        const subMeta = `~${fmtUsd(m.estCostUsd)} · 缓存 ${fmtPct(m.cacheHitRate)}`;
+        const subMeta = `~${fmtUsd(m.estCostUsd)} · ${T('缓存', 'Hit')} ${fmtPct(m.cacheHitRate)}`;
         return `
           <div class="ic-mrow">
             <div class="ic-mleft">
@@ -329,12 +355,14 @@ function render() {
       })
       .join('');
     const moreHtml =
-      restCount > 0 ? `<div class="ic-more">其余 ${restCount} 个模型请在完整看板查看</div>` : '';
+      restCount > 0
+        ? `<div class="ic-more">${T(`其余 ${restCount} 个模型请在完整看板查看`, `+${restCount} more models in full dashboard`)}</div>`
+        : '';
     listEl.innerHTML = rowsHtml + moreHtml;
   }
 
   $('ic-foot-left').textContent =
-    `${stats.timezone || ''} · ${fmtNum(t.conversations)} 个活跃会话`;
+    `${stats.timezone || ''} · ${fmtNum(t.conversations)} ${T('个活跃会话', 'sessions')}`;
 }
 
 function syncActivePills() {

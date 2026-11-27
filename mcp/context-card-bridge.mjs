@@ -1,6 +1,8 @@
 /**
- * Context Monitor MCP App client (used both inline via `/context` / `show_context_window`
+ * Context Monitor MCP App client (used both inline via `/context card` / `show_context_window`
  * and persistent side-by-side beside Chat via `open_context_monitor` aux_pane).
+ * Supports automatic host locale detection (en-US / zh-CN), manual EN/ZH toggle,
+ * and one-click Markdown report copy.
  */
 import {
   App,
@@ -9,17 +11,32 @@ import {
 } from '@modelcontextprotocol/ext-apps';
 
 const ANOMALY_META = {
-  cache_drop: { label: '缓存骤降', sev: 'sev-red' },
-  idle_ttl_miss: { label: '静默超时', sev: 'sev-amber' },
-  model_switch: { label: '中途切模型', sev: '' },
-  compaction: { label: '上下文压缩', sev: 'sev-amber' },
-  error: { label: '报错', sev: 'sev-red' },
+  cache_drop: { zh: '缓存骤降', en: 'Cache Drop', sev: 'sev-red' },
+  idle_ttl_miss: { zh: '静默超时', en: 'Idle TTL', sev: 'sev-amber' },
+  model_switch: { zh: '中途切模型', en: 'Model Switch', sev: '' },
+  compaction: { zh: '上下文压缩', en: 'Compaction', sev: 'sev-amber' },
+  error: { zh: '报错', en: 'Error', sev: 'sev-red' },
+};
+
+const CAT_LABELS = {
+  tool_results: { zh: '工具返回结果', en: 'Tool Results' },
+  system_tools: { zh: 'System Prompt & 内置工具', en: 'System Prompt & Built-in Tools' },
+  checkpoint: { zh: '压缩摘要 (Checkpoint)', en: 'Checkpoint Summary' },
+  assistant: { zh: '模型回复与调用参数', en: 'Assistant Replies & Tool Calls' },
+  skills: { zh: 'Skills 索引', en: 'Skills Index' },
+  user_input: { zh: '用户消息', en: 'User Messages' },
+  mcp_catalog: { zh: 'MCP 工具列表', en: 'MCP Tool Catalog' },
+  system_subagent: { zh: '系统与子代理消息', en: 'System & Subagent Messages' },
+  user_rules: { zh: 'User Rules / GEMINI.md', en: 'User Rules / GEMINI.md' },
+  errors: { zh: '报错信息', en: 'Error Messages' },
 };
 
 const state = {
-  mode: 'inline', // 'inline' | 'aux_pane'
+  lang: (navigator.language || 'en').toLowerCase().startsWith('zh') ? 'zh' : 'en',
+  userOverrodeLang: false,
+  mode: 'inline',
   selectedConvId: null,
-  pinnedConvId: null, // null means auto-follow latest active conversation
+  pinnedConvId: null,
   etag: null,
   data: null,
   anomalyFilter: null,
@@ -28,6 +45,7 @@ const state = {
 };
 
 const $ = (id) => document.getElementById(id);
+const T = (zh, en) => (state.lang === 'en' ? en : zh);
 
 function escapeHtml(s) {
   return String(s ?? '')
@@ -53,6 +71,44 @@ function fmtPct(r) {
   return `${((r || 0) * 100).toFixed(1)}%`;
 }
 
+async function copyText(text) {
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch {}
+  try {
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.style.position = 'fixed';
+    ta.style.opacity = '0';
+    document.body.appendChild(ta);
+    ta.focus();
+    ta.select();
+    const ok = document.execCommand('copy');
+    ta.remove();
+    return ok;
+  } catch {
+    return false;
+  }
+}
+
+function syncLangStatic() {
+  const langBtn = $('cm-btn-lang');
+  if (langBtn) langBtn.textContent = state.lang === 'en' ? '中' : 'EN';
+  const mdBtn = $('cm-btn-md');
+  if (mdBtn) mdBtn.title = T('复制 Markdown 诊断报告', 'Copy Markdown context report');
+  const refBtn = $('cm-btn-refresh');
+  if (refBtn) refBtn.title = T('立即刷新', 'Refresh');
+  const bdTitle = $('cm-bd-title');
+  if (bdTitle) bdTitle.textContent = T('上下文构成占比', '10-Category Context Breakdown');
+  const bdHint = $('cm-bd-hint');
+  if (bdHint) bdHint.textContent = T('静态基线 + 活跃窗口', 'Static baseline + active window');
+  const fTitle = $('cm-forensics-title');
+  if (fTitle) fTitle.textContent = T('逐轮上下文 & 缓存命中诊断', 'Step Context & Cache Forensics');
+}
+
 function applyHostCtx(ctx) {
   if (!ctx) return;
   if (ctx.theme === 'dark' || ctx.theme === 'light') {
@@ -61,6 +117,14 @@ function applyHostCtx(ctx) {
   }
   if (ctx.styles?.variables) {
     applyHostStyleVariables(ctx.styles.variables);
+  }
+  if (ctx.locale && !state.userOverrodeLang) {
+    const next = String(ctx.locale).toLowerCase().startsWith('zh') ? 'zh' : 'en';
+    if (next !== state.lang) {
+      state.lang = next;
+      syncLangStatic();
+      if (state.data) render();
+    }
   }
 }
 
@@ -89,11 +153,11 @@ function renderPicker(data) {
   const list = Array.isArray(data.recentConversations) ? data.recentConversations : [];
   const opts = [];
   opts.push(
-    `<option value="__latest__"${!state.pinnedConvId ? ' selected' : ''}>自动跟踪当前最新对话 — ${escapeHtml(data.title || data.conversationId?.slice(0, 8) || '')}</option>`
+    `<option value="__latest__"${!state.pinnedConvId ? ' selected' : ''}>${T('自动跟踪当前最新对话', 'Auto-follow latest active chat')} — ${escapeHtml(data.title || data.conversationId?.slice(0, 8) || '')}</option>`
   );
   for (const c of list) {
     const isSel = state.pinnedConvId && state.pinnedConvId === c.conversationId;
-    const tag = c.isSubagent ? '[子] ' : '';
+    const tag = c.isSubagent ? T('[子] ', '[Sub] ') : '';
     const ws = c.workspaceName ? ` · ${c.workspaceName}` : '';
     const label = `${tag}${c.title || c.conversationId.slice(0, 8)}${ws}`;
     opts.push(
@@ -109,7 +173,7 @@ function renderCurve(data) {
   const steps = Array.isArray(data.steps) ? data.steps : [];
   const planners = steps.filter((s) => s.type === 'PLANNER_RESPONSE');
   if (planners.length === 0) {
-    wrap.innerHTML = '<div class="cm-empty">该会话暂无模型调用记录</div>';
+    wrap.innerHTML = `<div class="cm-empty">${T('该会话暂无模型调用记录', 'No model calls in this conversation')}</div>`;
     return;
   }
 
@@ -217,8 +281,8 @@ function renderCurve(data) {
       <text x="${PAD_L - 4}" y="${PLOT_B + 3}" text-anchor="end" class="cm-axis">0</text>
       <text x="${W - PAD_R + 4}" y="${PLOT_T + 3}" text-anchor="start" class="cm-axis" fill="#10b981">100%</text>
       <text x="${W - PAD_R + 4}" y="${PLOT_B + 3}" text-anchor="start" class="cm-axis" fill="#10b981">0%</text>
-      <text x="${PAD_L}" y="98" text-anchor="start" class="cm-axis">第 1 步 · 蓝=上下文 绿=缓存%</text>
-      <text x="${W - PAD_R}" y="98" text-anchor="end" class="cm-axis">第 ${steps.length} 步</text>
+      <text x="${PAD_L}" y="98" text-anchor="start" class="cm-axis">${T('第 1 步 · 蓝=上下文 绿=缓存%', 'Step 1 · Blue=Ctx Green=Hit%')}</text>
+      <text x="${W - PAD_R}" y="98" text-anchor="end" class="cm-axis">${T(`第 ${steps.length} 步`, `Step ${steps.length}`)}</text>
       ${hitTargets}
     </svg>
   `;
@@ -236,15 +300,15 @@ function renderCurve(data) {
         return;
       }
       const anomLabels = (s.anomalies || [])
-        .map((a) => ANOMALY_META[a]?.label || a)
+        .map((a) => ANOMALY_META[a]?.[state.lang] || a)
         .join(' / ');
       showTip(
         ev,
         `<div class="cm-tip-t">Step #${s.stepIndex} · ${escapeHtml(s.timeLabel || '')}</div>
-         <div>上下文 <strong>${fmtShortTok(s.contextTokens)}</strong> · 缓存 <strong>${fmtPct(s.cacheHitRate)}</strong></div>
-         <div class="cm-tip-s">${escapeHtml(s.modelDisplayName)} · 输出 ${fmtShortTok(s.outputTokens)}</div>
-         ${s.tools?.length ? `<div class="cm-tip-s">工具: ${escapeHtml(s.tools.slice(0, 3).join(', '))}</div>` : ''}
-         ${anomLabels ? `<div class="cm-tip-s" style="color:var(--cm-danger)">异常: ${escapeHtml(anomLabels)}</div>` : ''}`
+         <div>${T('上下文', 'Ctx')} <strong>${fmtShortTok(s.contextTokens)}</strong> · ${T('缓存', 'Hit')} <strong>${fmtPct(s.cacheHitRate)}</strong></div>
+         <div class="cm-tip-s">${escapeHtml(s.modelDisplayName)} · ${T('输出', 'Out')} ${fmtShortTok(s.outputTokens)}</div>
+         ${s.tools?.length ? `<div class="cm-tip-s">${T('工具', 'Tools')}: ${escapeHtml(s.tools.slice(0, 3).join(', '))}</div>` : ''}
+         ${anomLabels ? `<div class="cm-tip-s" style="color:var(--cm-danger)">${T('异常', 'Alert')}: ${escapeHtml(anomLabels)}</div>` : ''}`
       );
     });
     el.addEventListener('mousemove', (ev) => {
@@ -264,7 +328,7 @@ function renderAnomalyChipsAndSteps(data) {
   const totalAnom = keys.reduce((acc, k) => acc + (ac[k] || 0), 0);
 
   if (totalAnom === 0) {
-    chipsEl.innerHTML = '<span class="cm-sec-hint">✓ 本会话无掉缓存或压缩异常</span>';
+    chipsEl.innerHTML = `<span class="cm-sec-hint">${T('✓ 本会话无掉缓存或压缩异常', '✓ No cache drops or errors detected')}</span>`;
     stepsEl.classList.add('hidden');
     return;
   }
@@ -274,7 +338,7 @@ function renderAnomalyChipsAndSteps(data) {
     .map((k) => {
       const m = ANOMALY_META[k];
       const active = state.anomalyFilter === k ? ' active' : '';
-      return `<button type="button" class="cm-chip ${m.sev}${active}" data-anom="${k}">${m.label} ${ac[k]}</button>`;
+      return `<button type="button" class="cm-chip ${m.sev}${active}" data-anom="${k}">${m[state.lang]} ${ac[k]}</button>`;
     });
   chipsEl.innerHTML = chips.join('');
 
@@ -304,15 +368,15 @@ function renderAnomalyChipsAndSteps(data) {
     .slice(-20)
     .reverse()
     .map((s) => {
-      const tag = ANOMALY_META[state.anomalyFilter]?.label || state.anomalyFilter;
+      const tag = ANOMALY_META[state.anomalyFilter]?.[state.lang] || state.anomalyFilter;
       const rightText =
         s.type === 'PLANNER_RESPONSE'
-          ? `${fmtShortTok(s.contextTokens)} · 命中 ${fmtPct(s.cacheHitRate)}`
+          ? `${fmtShortTok(s.contextTokens)} · ${T('命中', 'Hit')} ${fmtPct(s.cacheHitRate)}`
           : s.timeLabel || '';
       const midText =
         s.note ||
         (s.type === 'PLANNER_RESPONSE'
-          ? `${s.timeLabel || ''} · ${s.modelDisplayName}${s.gapSec >= 300 ? ` · 间隔 ${Math.round(s.gapSec / 60)}m` : ''}`
+          ? `${s.timeLabel || ''} · ${s.modelDisplayName}${s.gapSec >= 300 ? ` · ${T('间隔', 'Gap')} ${Math.round(s.gapSec / 60)}m` : ''}`
           : s.type);
       return `
         <div class="cm-step">
@@ -329,10 +393,12 @@ function renderAnomalyChipsAndSteps(data) {
 }
 
 function render() {
+  syncLangStatic();
   const data = state.data;
   if (!data || !data.found) {
-    $('cm-model-badge').textContent = '无数据';
-    $('cm-meta-row').textContent = data?.error || '未找到可分析的对话日志';
+    $('cm-model-badge').textContent = T('无数据', 'No data');
+    $('cm-meta-row').textContent =
+      data?.error || T('未找到可分析的对话日志', 'No conversation transcript found');
     return;
   }
 
@@ -348,9 +414,11 @@ function render() {
   remEl.classList.remove('warn', 'danger');
   if (usedPct >= 85) remEl.classList.add('danger');
   else if (usedPct >= 70) remEl.classList.add('warn');
-  remEl.textContent = `距压缩还剩 ${fmtShortTok(c.remainingToCompact)}`;
+  remEl.textContent = T(
+    `距压缩还剩 ${fmtShortTok(c.remainingToCompact)}`,
+    `${fmtShortTok(c.remainingToCompact)} left`
+  );
 
-  // Stacked gauge bar: each breakdown category proportional to effectiveLimit
   const barEl = $('cm-stacked-bar');
   const limit = Math.max(c.effectiveLimit || 1, c.currentTokens || 1);
   barEl.innerHTML = (data.breakdown || [])
@@ -364,12 +432,12 @@ function render() {
   barEl.querySelectorAll('.cm-seg[data-bkey]').forEach((seg) => {
     const item = (data.breakdown || []).find((b) => b.key === seg.dataset.bkey);
     if (!item) return;
+    const lbl = CAT_LABELS[item.key]?.[state.lang] || item.label;
     seg.addEventListener('mouseenter', (ev) => {
       showTip(
         ev,
-        `<div class="cm-tip-t">${escapeHtml(item.label)}${item.estimated ? ' (估算)' : ''}</div>
-         <div><strong>${fmtNum(item.tokens)}</strong> tokens (${fmtPct(item.shareOfContext)})</div>
-         ${item.detail ? `<div class="cm-tip-s">${escapeHtml(item.detail)}</div>` : ''}`
+        `<div class="cm-tip-t">${escapeHtml(lbl)}${item.estimated ? T(' (估算)', ' (est.)') : ''}</div>
+         <div><strong>${fmtNum(item.tokens)}</strong> tokens (${fmtPct(item.shareOfContext)})</div>`
       );
     });
     seg.addEventListener('mousemove', (ev) => {
@@ -380,17 +448,16 @@ function render() {
   });
 
   const metaParts = [
-    `原生窗口 <strong>${fmtShortTok(c.apiWindow)}</strong>`,
-    `最新命中 <strong>${fmtPct(c.latestCacheHitRate)}</strong>`,
-    `已压缩 <strong>${c.compactionCount || 0}</strong> 次`,
-    `峰值 <strong>${fmtShortTok(c.peakContextTokens)}</strong>`,
+    `${T('原生窗口', 'Native')} <strong>${fmtShortTok(c.apiWindow)}</strong>`,
+    `${T('最新命中', 'Hit')} <strong>${fmtPct(c.latestCacheHitRate)}</strong>`,
+    `${T('已压缩', 'Compacts')} <strong>${c.compactionCount || 0}</strong>${T(' 次', '')}`,
+    `${T('峰值', 'Peak')} <strong>${fmtShortTok(c.peakContextTokens)}</strong>`,
   ];
   if (c.pendingNextTurnTokens > 200) {
-    metaParts.push(`待发送 +${fmtShortTok(c.pendingNextTurnTokens)}`);
+    metaParts.push(`${T('待发送', 'Pending')} +${fmtShortTok(c.pendingNextTurnTokens)}`);
   }
   $('cm-meta-row').innerHTML = metaParts.join('<span>·</span>');
 
-  // Breakdown list
   const rowsEl = $('cm-breakdown-list');
   const visibleItems = (data.breakdown || []).filter(
     (b) => b.tokens > 0 || b.key === 'user_rules'
@@ -399,22 +466,23 @@ function render() {
 
   rowsEl.innerHTML = visibleItems
     .map((b) => {
+      const lbl = CAT_LABELS[b.key]?.[state.lang] || b.label;
       let subHtml = '';
       if (b.key === 'tool_results' && topTools.length > 0) {
         subHtml = `<div class="cm-tool-sub">${topTools
           .slice(0, 6)
           .map(
             (t) =>
-              `<span class="cm-tool-chip" title="${t.count} 次返回 · 占当前上下文 ${fmtPct(t.shareOfContext)}">${escapeHtml(t.name)} ${fmtShortTok(t.tokens)}</span>`
+              `<span class="cm-tool-chip" title="${t.count}x · ${fmtPct(t.shareOfContext)}">${escapeHtml(t.name)} ${fmtShortTok(t.tokens)}</span>`
           )
           .join('')}</div>`;
       }
       return `
-        <div class="cm-row" title="${escapeHtml(b.detail || '')}">
+        <div class="cm-row">
           <div class="cm-row-l">
             <span class="cm-swatch" style="background:${b.color}"></span>
-            <span class="cm-rname">${escapeHtml(b.label)}</span>
-            ${b.estimated ? '<span class="cm-est-tag">估算</span>' : ''}
+            <span class="cm-rname">${escapeHtml(lbl)}</span>
+            ${b.estimated ? `<span class="cm-est-tag">${T('估算', 'est.')}</span>` : ''}
           </div>
           <div class="cm-row-r">
             <span class="cm-rtok">${fmtShortTok(b.tokens)}</span>
@@ -426,27 +494,30 @@ function render() {
     })
     .join('');
 
-  $('cm-steps-hint').textContent = `${data.totalSteps || (data.steps || []).length} 步 · 悬停查看`;
+  $('cm-steps-hint').textContent = T(
+    `${data.totalSteps || (data.steps || []).length} 步 · 悬停查看`,
+    `${data.totalSteps || (data.steps || []).length} steps · Hover`
+  );
   renderCurve(data);
   renderAnomalyChipsAndSteps(data);
 
-  const srcText = data.usedFullTranscript ? '完整日志' : '精简日志';
+  const srcText = data.usedFullTranscript
+    ? T('完整日志', 'Full log')
+    : T('精简日志', 'Compact log');
   const updated = data.generatedAt ? new Date(data.generatedAt).toLocaleTimeString() : '';
   $('cm-foot-left').textContent = `${srcText} · ${updated}`;
   $('cm-foot-right').textContent =
     state.mode === 'aux_pane'
-      ? '每 4 秒自动同步当前对话'
-      : '聊天右上角 `+` → Context Monitor 可固定侧栏';
+      ? T('每 4 秒自动同步当前对话', 'Auto-syncs every 4s')
+      : T('右侧面板 `+` → Context Monitor 可固定侧栏', 'Pin `+` → Context Monitor beside Chat');
 }
 
-const app = new App({ name: 'Token Tracker Context Monitor', version: '1.3.0' }, {});
+const app = new App({ name: 'Token Tracker Context Monitor', version: '1.4.0' }, {});
 
 app.onhostcontextchanged = (ctx) => applyHostCtx(ctx);
 
 app.ontoolinput = ({ arguments: args }) => {
-  if (args?.conversationId) {
-    state.pinnedConvId = args.conversationId;
-  }
+  if (args?.conversationId) state.pinnedConvId = args.conversationId;
 };
 
 app.ontoolresult = (result) => {
@@ -509,6 +580,40 @@ function startPolling() {
 
 $('cm-btn-refresh')?.addEventListener('click', () => fetchContext({ force: true }));
 
+$('cm-btn-lang')?.addEventListener('click', () => {
+  state.userOverrodeLang = true;
+  state.lang = state.lang === 'zh' ? 'en' : 'zh';
+  render();
+});
+
+$('cm-btn-md')?.addEventListener('click', async () => {
+  const btn = $('cm-btn-md');
+  const ok = await connectPromise;
+  if (!ok || !btn) return;
+  const prev = btn.textContent;
+  btn.textContent = '…';
+  try {
+    const res = await app.callServerTool({
+      name: 'export_token_markdown',
+      arguments: {
+        mode: 'context',
+        lang: state.lang,
+        conversationId: state.selectedConvId || state.pinnedConvId || undefined,
+      },
+    });
+    const md = res?.structuredContent?.markdown || '';
+    if (md && (await copyText(md))) {
+      btn.textContent = '✓';
+      setTimeout(() => {
+        btn.textContent = prev;
+      }, 1300);
+      return;
+    }
+  } finally {
+    if (btn.textContent === '…') btn.textContent = prev;
+  }
+});
+
 $('cm-conv-select')?.addEventListener('change', (ev) => {
   const val = ev.target.value;
   state.pinnedConvId = val === '__latest__' ? null : val;
@@ -517,7 +622,8 @@ $('cm-conv-select')?.addEventListener('change', (ev) => {
   fetchContext({ force: true });
 });
 
-// If opened directly via aux_pane entrypoint before/without ontoolresult payload, fetch after short tick
+syncLangStatic();
+
 setTimeout(() => {
   if (!state.data) {
     state.mode = 'aux_pane';

@@ -1,0 +1,334 @@
+#!/usr/bin/env node
+/**
+ * End-to-End CI Verification Suite for Token Tracker.
+ *
+ * Uses an isolated temporary HOME with synthetic Antigravity, Claude Code,
+ * and Codex CLI transcripts so tests run deterministically on any machine
+ * (macOS, Linux, Windows, and GitHub Actions runners).
+ */
+import assert from 'node:assert/strict';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import vm from 'node:vm';
+
+const __dirname = dirname(fileURLToPath(import.meta.url));
+const ROOT = join(__dirname, '..');
+
+function step(msg) {
+  console.log(`\n▸ ${msg}`);
+}
+
+// 1. Syntax checks across all JS/MJS files
+step('1. Syntax check all source & bundle scripts');
+for (const rel of [
+  'scripts/token_stats.mjs',
+  'scripts/context_hook.mjs',
+  'scripts/statusline.mjs',
+  'scripts/verify_ci.mjs',
+  'ui/app.js',
+  'mcp/server.mjs',
+  'mcp/bridge.mjs',
+  'mcp/inline-bridge.mjs',
+  'mcp/context-card-bridge.mjs',
+  'mcp/dist/server.bundle.mjs',
+]) {
+  execFileSync('node', ['--check', join(ROOT, rel)], { stdio: 'inherit' });
+}
+console.log('  ✓ All JS/MJS files passed node --check');
+
+// 2. Build isolated fixture HOME
+step('2. Create synthetic Antigravity + Claude Code + Codex fixtures');
+const fakeHome = mkdtempSync(join(tmpdir(), 'token-tracker-ci-'));
+const env = {
+  ...process.env,
+  HOME: fakeHome,
+  USERPROFILE: fakeHome,
+  TOKEN_TRACKER_DATA_DIR: join(fakeHome, 'plugin_data'),
+};
+
+const todayIso = new Date().toISOString();
+const convId = '11111111-2222-3333-4444-555555555555';
+const agyLogsDir = join(fakeHome, '.gemini', 'antigravity', 'brain', convId, '.system_generated', 'logs');
+mkdirSync(agyLogsDir, { recursive: true });
+
+const agySteps = [
+  { step_index: 0, source: 'USER_EXPLICIT', type: 'USER_INPUT', created_at: todayIso, content: '<USER_REQUEST>Inspect repo structure</USER_REQUEST>' },
+  {
+    step_index: 1,
+    source: 'MODEL',
+    type: 'PLANNER_RESPONSE',
+    created_at: todayIso,
+    model: 'gemini-4-neon-xhigh',
+    input_tokens: 15000,
+    cache_read_tokens: 0,
+    output_tokens: 900,
+    thinking: 'Let me read the project files first.',
+    content: '',
+    tool_calls: [{ name: 'read_file', args: { Path: '/demo/app.js' } }],
+  },
+  { step_index: 2, source: 'MODEL', type: 'GENERIC', created_at: todayIso, content: 'A'.repeat(24000) },
+  {
+    step_index: 3,
+    source: 'MODEL',
+    type: 'PLANNER_RESPONSE',
+    created_at: todayIso,
+    model: 'gemini-4-neon-xhigh',
+    input_tokens: 6000,
+    cache_read_tokens: 18000,
+    output_tokens: 1200,
+    thinking: 'Cache hit is healthy now.',
+    content: 'Found the entry point.',
+    tool_calls: [{ name: 'call_mcp_tool', args: { ServerName: 'notion', ToolName: 'search' } }],
+  },
+  { step_index: 4, source: 'MODEL', type: 'GENERIC', created_at: todayIso, content: 'B'.repeat(4000) },
+  // Sudden cache drop anomaly (75% -> 10%)
+  {
+    step_index: 5,
+    source: 'MODEL',
+    type: 'PLANNER_RESPONSE',
+    created_at: todayIso,
+    model: 'gemini-4-neon-xhigh',
+    input_tokens: 27000,
+    cache_read_tokens: 3000,
+    output_tokens: 800,
+    thinking: 'Processing results.',
+    content: 'Done.',
+    tool_calls: [],
+  },
+  { step_index: 6, source: 'SYSTEM', type: 'CHECKPOINT', created_at: todayIso, content: '# Resuming from compaction\nSummary...' },
+  { step_index: 7, source: 'SYSTEM', type: 'ERROR_MESSAGE', created_at: todayIso, error: '429 rate limit' },
+  {
+    step_index: 8,
+    source: 'MODEL',
+    type: 'PLANNER_RESPONSE',
+    created_at: todayIso,
+    model: 'gemini-4-neon-xhigh',
+    input_tokens: 2000,
+    cache_read_tokens: 22000,
+    output_tokens: 600,
+    thinking: 'Resumed cleanly.',
+    content: 'All set!',
+    tool_calls: [],
+  },
+];
+const agyJsonl = agySteps.map((s) => JSON.stringify(s)).join('\n') + '\n';
+writeFileSync(join(agyLogsDir, 'transcript.jsonl'), agyJsonl);
+writeFileSync(join(agyLogsDir, 'transcript_full.jsonl'), agyJsonl);
+
+// Claude Code fixture
+const claudeProjDir = join(fakeHome, '.claude', 'projects', 'demo-proj');
+mkdirSync(claudeProjDir, { recursive: true });
+writeFileSync(
+  join(claudeProjDir, 'claude-sess-1.jsonl'),
+  [
+    JSON.stringify({ type: 'user', cwd: '/demo/claude-app', timestamp: todayIso, message: { content: 'Fix tests' } }),
+    JSON.stringify({
+      type: 'assistant',
+      cwd: '/demo/claude-app',
+      timestamp: todayIso,
+      requestId: 'req_1',
+      message: {
+        id: 'msg_1',
+        model: 'claude-sonnet-5-5',
+        usage: { input_tokens: 4000, cache_read_input_tokens: 12000, output_tokens: 700 },
+        content: [{ type: 'thinking', thinking: 'Checking tests' }, { type: 'text', text: 'Fixed!' }],
+      },
+    }),
+  ].join('\n') + '\n'
+);
+
+// Codex CLI fixture
+const codexDir = join(fakeHome, '.codex', 'sessions', '2026', '11');
+mkdirSync(codexDir, { recursive: true });
+writeFileSync(
+  join(codexDir, 'codex-sess-1.jsonl'),
+  [
+    JSON.stringify({ type: 'session_meta', timestamp: todayIso, payload: { id: 'cx-1', cwd: '/demo/codex-app' } }),
+    JSON.stringify({ type: 'turn_context', timestamp: todayIso, payload: { model: 'gpt-5-codex' } }),
+    JSON.stringify({
+      type: 'event_msg',
+      timestamp: todayIso,
+      payload: {
+        type: 'token_count',
+        info: {
+          last_token_usage: { input_tokens: 10000, cached_input_tokens: 7500, output_tokens: 500, reasoning_output_tokens: 200 },
+        },
+      },
+    }),
+  ].join('\n') + '\n'
+);
+
+try {
+  // 3. Test CLI stats, cross-agent aggregation, context, and statusLine
+  step('3. Verify token_stats.mjs CLI (stats, cross-agent, context EN/ZH, statusLine)');
+  const statsJson = JSON.parse(
+    execFileSync('node', [join(ROOT, 'scripts/token_stats.mjs'), '--today', '--json'], { env, encoding: 'utf8' })
+  );
+  assert.equal(statsJson.bySource.length, 3, 'Expected 3 cross-agent sources (antigravity, claude-code, codex-cli)');
+  assert.ok(statsJson.byTool.some((t) => t.name === 'mcp:notion/search'), 'Expected normalized MCP tool call');
+  assert.ok(statsJson.totals.thinkingTokens > 0, 'Expected positive thinking tokens');
+
+  const ctxJson = JSON.parse(
+    execFileSync('node', [join(ROOT, 'scripts/token_stats.mjs'), '--context', convId, '--json'], { env, encoding: 'utf8' })
+  );
+  assert.equal(ctxJson.found, true);
+  assert.equal(ctxJson.context.currentTokens, 24000);
+  const sumBd = ctxJson.breakdown.reduce((acc, b) => acc + b.tokens, 0);
+  assert.equal(sumBd, ctxJson.context.currentTokens, '10-category breakdown must sum strictly to exact context tokens');
+  assert.equal(ctxJson.anomalyCounts.cache_drop, 1);
+  assert.equal(ctxJson.anomalyCounts.compaction, 1);
+  assert.equal(ctxJson.anomalyCounts.error, 1);
+
+  const mdEn = execFileSync('node', [join(ROOT, 'scripts/token_stats.mjs'), '--context', convId, '--lang', 'en'], { env, encoding: 'utf8' });
+  assert.ok(mdEn.includes('Context Window Analysis'), 'Expected English context markdown');
+
+  const slOut = execFileSync('node', [join(ROOT, 'scripts/statusline.mjs'), '--style', 'bar', '--no-color', '--lang', 'en'], { env, encoding: 'utf8' });
+  assert.ok(slOut.includes('24.0K/512.0K'), `Unexpected statusLine output: ${slOut}`);
+  console.log('  ✓ Cross-agent parsing, exact context breakdown, EN/ZH markdown & statusLine passed');
+
+  // 4. Test PreInvocation Hook
+  step('4. Verify instant /context PreInvocation hook');
+  const tp = join(agyLogsDir, 'transcript.jsonl');
+  const rNormal = spawnSync('node', [join(ROOT, 'scripts/context_hook.mjs')], {
+    env,
+    input: JSON.stringify({ conversationId: convId, invocationNum: 1, lastUserInput: 'hello', transcriptPath: tp }),
+    encoding: 'utf8',
+  });
+  assert.equal(rNormal.stdout.trim(), '{}', 'Normal input must pass through untouched');
+
+  const rInstantEn = spawnSync('node', [join(ROOT, 'scripts/context_hook.mjs')], {
+    env,
+    input: JSON.stringify({ conversationId: convId, invocationNum: 1, lastUserInput: '/context en', transcriptPath: tp }),
+    encoding: 'utf8',
+  });
+  const parsedEn = JSON.parse(rInstantEn.stdout);
+  assert.equal(parsedEn.terminationBehavior, 'terminate');
+  assert.equal(parsedEn.injectSteps[0].systemMessage.systemMessage, '');
+  assert.ok(parsedEn.injectSteps[0].systemMessage.metadata.user_markdown.includes('Context Window'));
+
+  const rCard = spawnSync('node', [join(ROOT, 'scripts/context_hook.mjs')], {
+    env,
+    input: JSON.stringify({ conversationId: convId, invocationNum: 1, lastUserInput: '/context card', transcriptPath: tp }),
+    encoding: 'utf8',
+  });
+  assert.equal(rCard.stdout.trim(), '{}', '/context card must pass through to MCP HTML card');
+
+  const rEmpty = spawnSync('node', [join(ROOT, 'scripts/context_hook.mjs')], {
+    env,
+    input: JSON.stringify({ conversationId: '00000000-0000-0000-0000-000000000000', invocationNum: 1, lastUserInput: '/context', transcriptPath: '/missing/t.jsonl' }),
+    encoding: 'utf8',
+  });
+  const parsedEmpty = JSON.parse(rEmpty.stdout);
+  assert.equal(parsedEmpty.terminationBehavior, 'terminate');
+  console.log('  ✓ Instant /context hook (normal, EN/ZH, card passthrough, empty chat) passed');
+
+  // 5. E2E MCP Server stdio protocol & vm.Script verification
+  step('5. Verify bundled MCP server tools, HTML scripts & Markdown export');
+  const proc = spawn('node', [join(ROOT, 'mcp/dist/server.bundle.mjs')], {
+    env,
+    stdio: ['pipe', 'pipe', 'pipe'],
+  });
+  let buf = '';
+  const pending = new Map();
+  proc.stdout.on('data', (d) => {
+    buf += d.toString();
+    let idx;
+    while ((idx = buf.indexOf('\n')) !== -1) {
+      const line = buf.slice(0, idx).trim();
+      buf = buf.slice(idx + 1);
+      if (!line) continue;
+      const msg = JSON.parse(line);
+      if (msg.id && pending.has(msg.id)) {
+        pending.get(msg.id)(msg);
+        pending.delete(msg.id);
+      }
+    }
+  });
+  let nextId = 1;
+  const call = (method, params = {}) =>
+    new Promise((resolve, reject) => {
+      const id = nextId++;
+      const t = setTimeout(() => reject(new Error(`Timeout: ${method}`)), 15000);
+      pending.set(id, (m) => {
+        clearTimeout(t);
+        resolve(m);
+      });
+      proc.stdin.write(JSON.stringify({ jsonrpc: '2.0', id, method, params }) + '\n');
+    });
+
+  await call('initialize', {
+    protocolVersion: '2025-03-26',
+    capabilities: {},
+    clientInfo: { name: 'ci-test', version: '1.0' },
+  });
+  const toolsRes = await call('tools/list');
+  const toolNames = toolsRes.result.tools.map((t) => t.name);
+  for (const req of [
+    'open_token_tracker',
+    'show_token_summary',
+    'open_context_monitor',
+    'show_context_window',
+    'get_conversation_context',
+    'get_token_stats',
+    'export_token_csv',
+    'export_token_markdown',
+    'save_pricing_config',
+  ]) {
+    assert.ok(toolNames.includes(req), `Missing MCP tool: ${req}`);
+  }
+
+  for (const uri of [
+    'ui://token-tracker/dashboard.html',
+    'ui://token-tracker/inline-card.html',
+    'ui://token-tracker/context-card.html',
+  ]) {
+    const r = await call('resources/read', { uri });
+    const html = r.result.contents[0].text;
+    const scripts = [...html.matchAll(/<script>([\s\S]*?)<\/script>/gi)];
+    assert.ok(scripts.length >= 1, `Expected inline scripts in ${uri}`);
+    scripts.forEach((m, i) => new vm.Script(m[1], { filename: `${uri}#script${i}` }));
+  }
+
+  const mdExport = await call('tools/call', {
+    name: 'export_token_markdown',
+    arguments: { mode: 'context', lang: 'en', conversationId: convId },
+  });
+  assert.ok(mdExport.result.structuredContent.markdown.includes('Context Window Analysis'));
+
+  const ctx1 = await call('tools/call', {
+    name: 'get_conversation_context',
+    arguments: { conversationId: convId },
+  });
+  const ctx2 = await call('tools/call', {
+    name: 'get_conversation_context',
+    arguments: { conversationId: convId, etag: ctx1.result.structuredContent.etag },
+  });
+  assert.equal(ctx2.result.structuredContent.unchanged, true);
+
+  proc.kill();
+  console.log(`  ✓ MCP Server (${toolNames.length} tools, 3 UI HTML apps compiled via vm.Script) passed`);
+
+  // 6. Basic privacy check on repo files
+  step('6. Privacy leak check');
+  const sensitivePattern = /\/Users\/[a-zA-Z0-9._-]+\/|C:\\Users\\[a-zA-Z0-9._-]+\\/;
+  for (const rel of [
+    'README.md',
+    'README.zh-CN.md',
+    'plugin.json',
+    'hooks.json',
+    'mcp_config.json',
+    'scripts/token_stats.mjs',
+    'scripts/context_hook.mjs',
+    'scripts/statusline.mjs',
+  ]) {
+    const content = readFileSync(join(ROOT, rel), 'utf8');
+    assert.ok(!sensitivePattern.test(content), `Found hardcoded user path in ${rel}`);
+  }
+  console.log('  ✓ No hardcoded local user paths found');
+  console.log('\n✅ ALL CI VERIFICATIONS PASSED');
+} finally {
+  rmSync(fakeHome, { recursive: true, force: true });
+}

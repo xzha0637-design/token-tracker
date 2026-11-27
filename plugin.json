@@ -1,8 +1,8 @@
 {
   "name": "token-tracker",
   "displayName": "Token Tracker",
-  "version": "1.3.0",
-  "description": "Track Antigravity token usage, live conversation context windows (10-category breakdown & remaining capacity), tool/thinking share, workspace rankings, and step-by-step cache-drop forensics across sidebar, side panel, and inline chat cards.",
+  "version": "1.4.0",
+  "description": "Local zero-config Antigravity analytics: instant 40ms /context hook, live Context Monitor side panel, 10-category context breakdown, cache-drop forensics, Tools & Thinking share, cross-agent (App/IDE/CLI/Claude Code/Codex) tracking, and bilingual EN/ZH UI.",
   "logo": "assets/logo.svg",
   "repository": "https://github.com/xzha0637-design/token-tracker",
   "suggestedPrompts": [

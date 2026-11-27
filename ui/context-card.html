@@ -459,7 +459,9 @@
         <span class="cm-badge" id="cm-model-badge">加载中…</span>
       </div>
       <div class="cm-actions">
-        <button type="button" class="cm-btn" id="cm-btn-refresh" title="立即刷新">↻ 刷新</button>
+        <button type="button" class="cm-btn" id="cm-btn-lang" title="Switch EN / 中文">EN</button>
+        <button type="button" class="cm-btn" id="cm-btn-md" title="复制 Markdown 诊断报告">MD</button>
+        <button type="button" class="cm-btn" id="cm-btn-refresh" title="立即刷新">↻</button>
       </div>
     </div>
 
@@ -481,7 +483,7 @@
 
     <div>
       <div class="cm-sec-head">
-        <span class="cm-sec-title">上下文构成占比</span>
+        <span class="cm-sec-title" id="cm-bd-title">上下文构成占比</span>
         <span class="cm-sec-hint" id="cm-bd-hint">静态基线 + 活跃窗口</span>
       </div>
       <div class="cm-rows" id="cm-breakdown-list"></div>
@@ -489,7 +491,7 @@
 
     <div class="cm-forensics" id="cm-forensics">
       <div class="cm-sec-head">
-        <span class="cm-sec-title">逐轮上下文 & 缓存命中诊断</span>
+        <span class="cm-sec-title" id="cm-forensics-title">逐轮上下文 & 缓存命中诊断</span>
         <span class="cm-sec-hint" id="cm-steps-hint">悬停查看轮次</span>
       </div>
       <div id="cm-curve"></div>

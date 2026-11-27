@@ -91,7 +91,29 @@ export function getPricingFilePath() {
 }
 
 function getDiskCachePath() {
-  return join(getPluginDataDir(), 'transcript-cache-v2.json');
+  return join(getPluginDataDir(), 'transcript-cache-v3.json');
+}
+
+export function resolveLang(explicitLang = null) {
+  const raw =
+    explicitLang ||
+    process.env.TOKEN_TRACKER_LANG ||
+    process.env.LC_ALL ||
+    process.env.LANG ||
+    Intl.DateTimeFormat().resolvedOptions().locale ||
+    'en';
+  return String(raw).toLowerCase().startsWith('zh') ? 'zh' : 'en';
+}
+
+export function formatSourceLabel(product, lang = 'zh') {
+  const p = String(product || 'antigravity').toLowerCase();
+  if (p === 'antigravity') return 'Antigravity App';
+  if (p === 'antigravity-ide') return 'Antigravity IDE';
+  if (p === 'antigravity-cli') return 'Antigravity CLI';
+  if (p === 'claude-code') return 'Claude Code';
+  if (p === 'codex-cli') return 'Codex CLI';
+  if (p === 'gemini-cli') return 'Gemini CLI';
+  return product || (lang === 'en' ? 'Unknown Client' : '未知客户端');
 }
 
 export function estimateTextTokens(text) {
@@ -300,6 +322,13 @@ export function getDefaultPricingPerMillion(modelId) {
   const id = String(modelId || '').toLowerCase();
   if (id.includes('opus')) return { input: 4.0, cacheRead: 0.2, output: 20.0 };
   if (id.includes('sonnet')) return { input: 2.0, cacheRead: 0.1, output: 10.0 };
+  if (id.includes('haiku')) return { input: 0.8, cacheRead: 0.08, output: 4.0 };
+  if (id.includes('gpt-5') || id.includes('codex')) {
+    return { input: 2.5, cacheRead: 0.25, output: 15.0 };
+  }
+  if (id.includes('o3') || id.includes('o4-mini')) {
+    return { input: 1.5, cacheRead: 0.375, output: 6.0 };
+  }
   if (id.includes('carbon') || id.includes('argon')) {
     // Standard rate ($4/$0.20/$20 effective Dec 1, 2026; intro $2/$0.10/$10 through Nov 30, 2026)
     return { input: 4.0, cacheRead: 0.2, output: 20.0 };
@@ -486,7 +515,7 @@ function hydrateDiskCacheOnce(tzKey) {
   try {
     if (!existsSync(cachePath)) return;
     const raw = JSON.parse(readFileSync(cachePath, 'utf-8'));
-    if (!raw || raw.v !== 2 || raw.tz !== tzKey || !raw.files || typeof raw.files !== 'object') {
+    if (!raw || raw.v !== 3 || raw.tz !== tzKey || !raw.files || typeof raw.files !== 'object') {
       return;
     }
     for (const [filePath, entry] of Object.entries(raw.files)) {
@@ -494,9 +523,11 @@ function hydrateDiskCacheOnce(tzKey) {
       const convId = entry.c || '';
       const product = entry.p || 'antigravity';
       const snippet = entry.u || '';
+      const wsPath = entry.w || '';
       const records = entry.r.map((row) => ({
         conversationId: convId,
         product,
+        workspacePath: wsPath,
         createdAt: row[7] || '',
         tsMs: row[0] || 0,
         date: row[1] || '',
@@ -517,6 +548,7 @@ function hydrateDiskCacheOnce(tzKey) {
         convId,
         product,
         snippet,
+        workspacePath: wsPath,
         records,
       });
     }
@@ -540,6 +572,7 @@ function flushDiskCacheIfDirty(tzKey) {
         c: entry.convId,
         p: entry.product,
         u: entry.snippet,
+        w: entry.workspacePath || '',
         r: entry.records.map((r) => [
           r.tsMs,
           r.date,
@@ -557,7 +590,7 @@ function flushDiskCacheIfDirty(tzKey) {
       };
     }
     const tmpPath = `${cachePath}.${process.pid}.tmp`;
-    writeFileSync(tmpPath, JSON.stringify({ v: 2, tz: tzKey, files: filesObj }), 'utf-8');
+    writeFileSync(tmpPath, JSON.stringify({ v: 3, tz: tzKey, files: filesObj }), 'utf-8');
     renameSync(tmpPath, cachePath);
   } catch {
     // Non-fatal if plugin data directory is read-only.
@@ -794,11 +827,299 @@ function parseTranscriptFile(filePath, convId, product, preStat = null) {
     convId,
     product,
     snippet: firstUserSnippet,
+    workspacePath: '',
     records,
   });
   diskCacheDirty = true;
   cacheMutationSeq += 1;
   return records;
+}
+
+// ---------------------------------------------------------------------------
+// Cross-Agent Read-Only Log Parsers (Claude Code & OpenAI Codex CLI)
+// ---------------------------------------------------------------------------
+function parseClaudeCodeFile(filePath, preStat) {
+  const cached = fileCache.get(filePath);
+  if (cached && cached.mtimeMs === preStat.mtimeMs && cached.size === preStat.size) {
+    return cached.records;
+  }
+  let text;
+  try {
+    text = readFileSync(filePath, 'utf-8');
+  } catch {
+    return [];
+  }
+  const convId = `claude:${basename(filePath, '.jsonl')}`;
+  let firstUserSnippet = '';
+  let workspacePath = '';
+  const dedupByMsgId = new Map();
+  const sequential = [];
+
+  for (const line of text.split('\n')) {
+    if (!line || line.length < 2) continue;
+    const isUsage = line.includes('"usage"');
+    const isUser = !firstUserSnippet && line.includes('"user"');
+    if (!isUsage && !isUser) continue;
+    let obj;
+    try {
+      obj = JSON.parse(line);
+    } catch {
+      continue;
+    }
+    if (!workspacePath && typeof obj.cwd === 'string' && obj.cwd.trim()) {
+      workspacePath = obj.cwd.trim();
+    }
+    if (!firstUserSnippet && obj.type === 'user') {
+      const content = obj.message?.content;
+      const raw =
+        typeof content === 'string'
+          ? content
+          : Array.isArray(content)
+            ? content.find((c) => c?.type === 'text')?.text || ''
+            : '';
+      if (raw.trim()) firstUserSnippet = raw.replace(/\s+/g, ' ').trim().slice(0, 80);
+    }
+    if (!isUsage) continue;
+    const msg = obj.message;
+    const usage = msg?.usage || obj.usage;
+    if (!usage || typeof usage !== 'object') continue;
+    const inp =
+      (Number(usage.input_tokens) || 0) + (Number(usage.cache_creation_input_tokens) || 0);
+    const cacheRead = Number(usage.cache_read_input_tokens) || 0;
+    const out = Number(usage.output_tokens) || 0;
+    if (inp === 0 && cacheRead === 0 && out === 0) continue;
+    const tsIso = obj.timestamp || new Date(preStat.mtimeMs).toISOString();
+    const dateKey = toLocalDateKey(tsIso);
+    if (!dateKey) continue;
+    const modelId = normalizeModelId(msg?.model || obj.model || 'claude-sonnet');
+    const contentBlocks = Array.isArray(msg?.content) ? msg.content : [];
+    const tools = [];
+    let thinkChars = 0;
+    let tcChars = 0;
+    let replyChars = 0;
+    for (const blk of contentBlocks) {
+      if (!blk || typeof blk !== 'object') continue;
+      if (blk.type === 'tool_use' && blk.name) {
+        tools.push(String(blk.name));
+        tcChars += JSON.stringify(blk.input || {}).length + String(blk.name).length;
+      } else if (blk.type === 'thinking') {
+        thinkChars += String(blk.thinking || '').length;
+      } else if (blk.type === 'text') {
+        replyChars += String(blk.text || '').length;
+      }
+    }
+    const cTok = Math.ceil(replyChars / 3.5);
+    const tcTok = Math.ceil(tcChars / 3.8);
+    const replyTokens = Math.min(out, cTok);
+    const toolCallTokens = Math.min(Math.max(0, out - replyTokens), tcTok);
+    const thinkingTokens =
+      thinkChars > 0 ? Math.max(0, out - replyTokens - toolCallTokens) : 0;
+
+    const rec = {
+      conversationId: convId,
+      product: 'claude-code',
+      workspacePath,
+      createdAt: tsIso,
+      tsMs: Date.parse(tsIso) || preStat.mtimeMs,
+      date: dateKey,
+      hour: toLocalHour(tsIso),
+      model: modelId,
+      inputTokens: inp,
+      cacheReadTokens: cacheRead,
+      outputTokens: out,
+      thinkingTokens,
+      toolCallTokens,
+      replyTokens: thinkingTokens === 0 ? Math.max(0, out - toolCallTokens) : replyTokens,
+      tools,
+      firstUserSnippet,
+    };
+    const msgKey = obj.requestId || msg?.id;
+    if (msgKey) dedupByMsgId.set(msgKey, rec);
+    else sequential.push(rec);
+  }
+
+  const records = [...dedupByMsgId.values(), ...sequential].map((r) => ({
+    ...r,
+    workspacePath: r.workspacePath || workspacePath,
+    firstUserSnippet: r.firstUserSnippet || firstUserSnippet,
+  }));
+  fileCache.set(filePath, {
+    mtimeMs: preStat.mtimeMs,
+    size: preStat.size,
+    convId,
+    product: 'claude-code',
+    snippet: firstUserSnippet,
+    workspacePath,
+    records,
+  });
+  diskCacheDirty = true;
+  cacheMutationSeq += 1;
+  return records;
+}
+
+function parseCodexSessionFile(filePath, preStat) {
+  const cached = fileCache.get(filePath);
+  if (cached && cached.mtimeMs === preStat.mtimeMs && cached.size === preStat.size) {
+    return cached.records;
+  }
+  let text;
+  try {
+    text = readFileSync(filePath, 'utf-8');
+  } catch {
+    return [];
+  }
+  let convId = `codex:${basename(filePath, '.jsonl')}`;
+  let workspacePath = '';
+  let currentModel = 'gpt-5-codex';
+  let firstUserSnippet = '';
+  let prevTotal = null;
+  const records = [];
+
+  for (const line of text.split('\n')) {
+    if (!line || line.length < 2) continue;
+    if (
+      !line.includes('session_meta') &&
+      !line.includes('turn_context') &&
+      !line.includes('token_count') &&
+      !line.includes('user_message')
+    ) {
+      continue;
+    }
+    let obj;
+    try {
+      obj = JSON.parse(line);
+    } catch {
+      continue;
+    }
+    if (obj.type === 'session_meta' && obj.payload) {
+      if (obj.payload.id || obj.payload.session_id) {
+        convId = `codex:${obj.payload.id || obj.payload.session_id}`;
+      }
+      if (typeof obj.payload.cwd === 'string' && obj.payload.cwd.trim()) {
+        workspacePath = obj.payload.cwd.trim();
+      }
+      continue;
+    }
+    if (obj.type === 'turn_context' && obj.payload) {
+      if (obj.payload.model) currentModel = String(obj.payload.model);
+      if (!workspacePath && typeof obj.payload.cwd === 'string' && obj.payload.cwd.trim()) {
+        workspacePath = obj.payload.cwd.trim();
+      }
+      continue;
+    }
+    if (obj.type === 'event_msg' && obj.payload?.type === 'user_message' && !firstUserSnippet) {
+      const msg = String(obj.payload.message || '').replace(/\s+/g, ' ').trim();
+      if (msg) firstUserSnippet = msg.slice(0, 80);
+      continue;
+    }
+    if (obj.type === 'event_msg' && obj.payload?.type === 'token_count') {
+      const info = obj.payload.info;
+      if (!info) continue;
+      let usage = info.last_token_usage;
+      if (!usage && info.total_token_usage) {
+        const tot = info.total_token_usage;
+        if (prevTotal) {
+          usage = {
+            input_tokens: Math.max(0, (tot.input_tokens || 0) - (prevTotal.input_tokens || 0)),
+            cached_input_tokens: Math.max(
+              0,
+              (tot.cached_input_tokens || 0) - (prevTotal.cached_input_tokens || 0)
+            ),
+            output_tokens: Math.max(0, (tot.output_tokens || 0) - (prevTotal.output_tokens || 0)),
+            reasoning_output_tokens: Math.max(
+              0,
+              (tot.reasoning_output_tokens || 0) - (prevTotal.reasoning_output_tokens || 0)
+            ),
+          };
+        } else {
+          usage = tot;
+        }
+        prevTotal = tot;
+      }
+      if (!usage) continue;
+      const totalInp = Number(usage.input_tokens) || 0;
+      const cacheRead = Number(usage.cached_input_tokens) || 0;
+      const uncachedInp = Math.max(0, totalInp - cacheRead);
+      const out = Number(usage.output_tokens) || 0;
+      const reasoning = Math.min(out, Number(usage.reasoning_output_tokens) || 0);
+      if (uncachedInp === 0 && cacheRead === 0 && out === 0) continue;
+      const tsIso = obj.timestamp || new Date(preStat.mtimeMs).toISOString();
+      const dateKey = toLocalDateKey(tsIso);
+      if (!dateKey) continue;
+      records.push({
+        conversationId: convId,
+        product: 'codex-cli',
+        workspacePath,
+        createdAt: tsIso,
+        tsMs: Date.parse(tsIso) || preStat.mtimeMs,
+        date: dateKey,
+        hour: toLocalHour(tsIso),
+        model: normalizeModelId(currentModel),
+        inputTokens: uncachedInp,
+        cacheReadTokens: cacheRead,
+        outputTokens: out,
+        thinkingTokens: reasoning,
+        toolCallTokens: 0,
+        replyTokens: Math.max(0, out - reasoning),
+        tools: [],
+        firstUserSnippet,
+      });
+    }
+  }
+
+  fileCache.set(filePath, {
+    mtimeMs: preStat.mtimeMs,
+    size: preStat.size,
+    convId,
+    product: 'codex-cli',
+    snippet: firstUserSnippet,
+    workspacePath,
+    records,
+  });
+  diskCacheDirty = true;
+  cacheMutationSeq += 1;
+  return records;
+}
+
+function collectCrossAgentFiles() {
+  const home = homedir();
+  const found = [];
+
+  // 1. Claude Code (~/.claude/projects/*/*.jsonl)
+  const claudeRoot = join(home, '.claude', 'projects');
+  if (existsSync(claudeRoot)) {
+    try {
+      for (const proj of readdirSync(claudeRoot, { withFileTypes: true })) {
+        if (!proj.isDirectory()) continue;
+        const projDir = join(claudeRoot, proj.name);
+        for (const f of readdirSync(projDir, { withFileTypes: true })) {
+          if (f.isFile() && f.name.endsWith('.jsonl')) {
+            found.push({ type: 'claude-code', path: join(projDir, f.name) });
+          }
+        }
+      }
+    } catch {}
+  }
+
+  // 2. OpenAI Codex CLI (~/.codex/sessions/**/*.jsonl)
+  const codexRoot = join(home, '.codex', 'sessions');
+  if (existsSync(codexRoot)) {
+    const walk = (dir, depth = 0) => {
+      if (depth > 4) return;
+      try {
+        for (const e of readdirSync(dir, { withFileTypes: true })) {
+          const full = join(dir, e.name);
+          if (e.isDirectory()) walk(full, depth + 1);
+          else if (e.isFile() && e.name.endsWith('.jsonl')) {
+            found.push({ type: 'codex-cli', path: full });
+          }
+        }
+      } catch {}
+    };
+    walk(codexRoot, 0);
+  }
+
+  return found;
 }
 
 function emptyBucket() {
@@ -913,6 +1234,7 @@ export async function collectTokenStats(options = {}) {
     date = null,
     model = null,
     workspace = null,
+    source = null,
     search = null,
     topConversationsLimit = 30,
   } = options;
@@ -924,11 +1246,18 @@ export async function collectTokenStats(options = {}) {
   const appDirs = findAntigravityAppDirs();
   const convMeta = await loadConversationMetadata(appDirs);
   const lineageCache = new Map();
-  const getLineage = (convId) => {
-    if (!lineageCache.has(convId)) {
-      lineageCache.set(convId, resolveRootAndWorkspace(convId, convMeta));
+  const getLineage = (convId, fallbackWsPath = '') => {
+    const key = fallbackWsPath ? `${convId}|${fallbackWsPath}` : convId;
+    if (!lineageCache.has(key)) {
+      const base = resolveRootAndWorkspace(convId, convMeta);
+      if (!base.workspace && fallbackWsPath) {
+        const clean = fallbackWsPath.replace(/[/\\]+$/, '');
+        const parts = clean.split(/[/\\]+/).filter(Boolean);
+        base.workspace = { path: clean, name: parts[parts.length - 1] || clean };
+      }
+      lineageCache.set(key, base);
     }
-    return lineageCache.get(convId);
+    return lineageCache.get(key);
   };
 
   const today = getLocalTodayKey();
@@ -944,6 +1273,7 @@ export async function collectTokenStats(options = {}) {
 
   const modelFilter = model ? model.toLowerCase() : null;
   const workspaceFilter = workspace ? workspace.trim() : null;
+  const sourceFilter = source && typeof source === 'string' ? source.trim().toLowerCase() : null;
   const searchFilter = search && typeof search === 'string' ? search.trim().toLowerCase() : null;
 
   const nowMs = Date.now();
@@ -981,8 +1311,33 @@ export async function collectTokenStats(options = {}) {
       seenFiles.add(transcriptPath);
       const recs = parseTranscriptFile(transcriptPath, convId, product, st);
       if (recs.length > 0) {
-        scannedEntries.push({ convId, recs });
+        scannedEntries.push({ convId, product, recs });
       }
+    }
+  }
+
+  // Optional Cross-Agent Read-Only Scan (Claude Code & OpenAI Codex CLI; 0ms if absent)
+  for (const item of collectCrossAgentFiles()) {
+    let st;
+    try {
+      st = statSync(item.path);
+    } catch {
+      continue;
+    }
+    totalTranscriptFiles += 1;
+    totalBytes += st.size;
+    if (st.mtimeMs > latestMtime) latestMtime = st.mtimeMs;
+    seenFiles.add(item.path);
+    const recs =
+      item.type === 'claude-code'
+        ? parseClaudeCodeFile(item.path, st)
+        : parseCodexSessionFile(item.path, st);
+    if (recs.length > 0) {
+      scannedEntries.push({
+        convId: recs[0].conversationId,
+        product: item.type,
+        recs,
+      });
     }
   }
 
@@ -1006,6 +1361,7 @@ export async function collectTokenStats(options = {}) {
     date ?? null,
     modelFilter ?? null,
     workspaceFilter ?? null,
+    sourceFilter ?? null,
     searchFilter ?? null,
     topConversationsLimit,
   ]);
@@ -1020,10 +1376,15 @@ export async function collectTokenStats(options = {}) {
   const calendarByDayMap = new Map(); // date -> { total: bucket, models: Map<model, bucket> }
   let calendarTotalTokens = 0;
   const allSeenModels = new Set();
+  const allSourcesSet = new Set();
   const recentConvCandidates = [];
 
-  for (const { convId, recs } of scannedEntries) {
-    const lineage = getLineage(convId);
+  for (const { convId, product, recs } of scannedEntries) {
+    const srcKey = String(product || 'antigravity').toLowerCase();
+    allSourcesSet.add(srcKey);
+    if (sourceFilter && srcKey !== sourceFilter) continue;
+
+    const lineage = getLineage(convId, recs[0]?.workspacePath || '');
     if (workspaceFilter) {
       const wsKey = lineage.workspace?.path || '__unassigned__';
       const wsName = lineage.workspace?.name || '';
@@ -1102,6 +1463,7 @@ export async function collectTokenStats(options = {}) {
   const mainRoleBucket = emptyBucket();
   const subagentRoleBucket = emptyBucket();
   const byModelMap = new Map();
+  const bySourceMap = new Map(); // product -> bucket
   const byWorkspaceMap = new Map(); // wsKey -> { name, path, total: bucket, models: Map<model, bucket> }
   const byDayMap = new Map(); // date -> { total: bucket, models: Map<model, bucket> }
   const byHour = Array.from({ length: 24 }, (_, h) => ({ hour: h, ...emptyBucket() }));
@@ -1157,7 +1519,10 @@ export async function collectTokenStats(options = {}) {
       }
     }
 
-    const lineage = getLineage(rec.conversationId);
+    const lineage = getLineage(rec.conversationId, rec.workspacePath || '');
+    const srcKey = String(rec.product || 'antigravity').toLowerCase();
+    if (!bySourceMap.has(srcKey)) bySourceMap.set(srcKey, emptyBucket());
+    addRecordToBucket(bySourceMap.get(srcKey), rec);
     if (lineage.isSubagent) {
       addRecordToBucket(subagentRoleBucket, rec);
     } else {
@@ -1250,6 +1615,18 @@ export async function collectTokenStats(options = {}) {
       ...finalizeBucket(b),
     }))
     .sort((a, b) => b.totalTokens - a.totalTokens);
+
+  const bySource = [...bySourceMap.entries()]
+    .map(([srcKey, b]) => ({
+      source: srcKey,
+      label: formatSourceLabel(srcKey, 'en'),
+      ...finalizeBucket(b),
+    }))
+    .sort((a, b) => b.totalTokens - a.totalTokens);
+
+  const availableSources = [...allSourcesSet]
+    .sort()
+    .map((srcKey) => ({ source: srcKey, label: formatSourceLabel(srcKey, 'en') }));
 
   const byWorkspace = [...byWorkspaceMap.values()]
     .map((w) => ({
@@ -1538,14 +1915,14 @@ export async function collectTokenStats(options = {}) {
     };
   }
 
-  const etag = `v5:${totalTranscriptFiles}:${Math.floor(latestMtime)}:${Math.floor(pricingState.mtimeMs)}:${totals.totalTokens}:${rolling5h.totalTokens}:${calendarTotalTokens}:${totals.calls}:${totalToolCalls}:${startDate || ''}:${endDate || ''}:${modelFilter || ''}:${workspaceFilter || ''}:${searchFilter || ''}`;
+  const etag = `v6:${totalTranscriptFiles}:${Math.floor(latestMtime)}:${Math.floor(pricingState.mtimeMs)}:${totals.totalTokens}:${rolling5h.totalTokens}:${calendarTotalTokens}:${totals.calls}:${totalToolCalls}:${startDate || ''}:${endDate || ''}:${modelFilter || ''}:${workspaceFilter || ''}:${sourceFilter || ''}:${searchFilter || ''}`;
 
   const result = {
     generatedAt: new Date().toISOString(),
     today,
     timezone: tz,
     tzOffset,
-    filter: { days, date, startDate, endDate, model, workspace, search },
+    filter: { days, date, startDate, endDate, model, workspace, source, search },
     scannedFiles: totalTranscriptFiles,
     etag,
     pricing: {
@@ -1559,6 +1936,8 @@ export async function collectTokenStats(options = {}) {
     roleSplit,
     toolSummary,
     byTool,
+    bySource,
+    availableSources,
     activityCalendar,
     byModel,
     byWorkspace,
@@ -2499,13 +2878,79 @@ export async function analyzeConversationContext(targetConvId = null, options = 
   return result;
 }
 
-export function renderContextMarkdown(ctx) {
+const CAT_LABELS_EN = {
+  tool_results: 'Tool Results',
+  system_tools: 'System Prompt & Built-in Tools',
+  checkpoint: 'Checkpoint Summary',
+  assistant: 'Assistant Replies & Tool Calls',
+  skills: 'Skills Index',
+  user_input: 'User Messages',
+  mcp_catalog: 'MCP Tool Catalog',
+  system_subagent: 'System & Subagent Messages',
+  user_rules: 'User Rules / GEMINI.md',
+  errors: 'Error Messages',
+};
+
+export function renderContextMarkdown(ctx, langOpt = null) {
+  const lang = resolveLang(langOpt);
   if (!ctx || !ctx.found) {
-    return ctx?.error || '未找到可分析的对话上下文日志。';
+    return (
+      ctx?.error ||
+      (lang === 'en' ? 'No conversation transcript found.' : '未找到可分析的对话上下文日志。')
+    );
   }
   const c = ctx.context;
   const pct = (c.usedRatio * 100).toFixed(1);
   const lines = [];
+  if (lang === 'en') {
+    lines.push(`# Context Window Analysis: ${ctx.title}`);
+    lines.push(
+      `Model: \`${ctx.modelDisplayName}\` · Session: \`${ctx.conversationId.slice(0, 8)}\`${ctx.workspaceName ? ` · Project: \`${ctx.workspaceName}\`` : ''}`
+    );
+    lines.push('');
+    lines.push('## Context Usage');
+    lines.push(
+      `- **Used**: **${fmtNum(c.currentTokens)}** (${fmtShort(c.currentTokens)}) / Auto-compact **${fmtShort(c.compactAt)}** (**${pct}%**, native window ${fmtShort(c.apiWindow)})`
+    );
+    lines.push(
+      `- **Remaining before compaction**: **${fmtShort(c.remainingToCompact)}** (${fmtShort(c.remainingToApiWindow)} to native limit)`
+    );
+    lines.push(
+      `- **Latest cache hit**: ${fmtPct(c.latestCacheHitRate)} · **Compactions**: ${c.compactionCount} · **Peak**: ${fmtShort(c.peakContextTokens)}`
+    );
+    lines.push('');
+    lines.push('## 10-Category Breakdown');
+    lines.push('| Category | Tokens | % of Context | % of Limit |');
+    lines.push('| :--- | ---: | ---: | ---: |');
+    for (const b of ctx.breakdown) {
+      if (b.tokens <= 0 && b.key !== 'user_rules') continue;
+      const lbl = CAT_LABELS_EN[b.key] || b.label;
+      const est = b.estimated ? ' _(est.)_' : '';
+      lines.push(
+        `| ${lbl}${est} | ${fmtNum(b.tokens)} (${fmtShort(b.tokens)}) | ${fmtPct(b.shareOfContext)} | ${fmtPct(b.shareOfLimit)} |`
+      );
+    }
+    if (ctx.activeToolBreakdown.length > 0) {
+      lines.push('');
+      lines.push('## Top Active Tool Results');
+      for (const t of ctx.activeToolBreakdown.slice(0, 5)) {
+        lines.push(
+          `- \`${t.name}\`: ${fmtShort(t.tokens)} tokens (${t.count} calls, ${fmtPct(t.shareOfContext)} of context)`
+        );
+      }
+    }
+    const ac = ctx.anomalyCounts;
+    const totalAnom = ac.cache_drop + ac.idle_ttl_miss + ac.model_switch + ac.compaction + ac.error;
+    if (totalAnom > 0) {
+      lines.push('');
+      lines.push('## Session Diagnostics');
+      lines.push(
+        `Cache drops **${ac.cache_drop}** · Idle TTL misses **${ac.idle_ttl_miss}** · Model switches **${ac.model_switch}** · Compactions **${ac.compaction}** · Errors **${ac.error}**`
+      );
+    }
+    return lines.join('\n');
+  }
+
   lines.push(`# 对话上下文窗口分析：${ctx.title}`);
   lines.push(
     `模型：\`${ctx.modelDisplayName}\` · 会话 ID：\`${ctx.conversationId.slice(0, 8)}\`${ctx.workspaceName ? ` · 项目：\`${ctx.workspaceName}\`` : ''}`
@@ -2564,9 +3009,14 @@ const CAT_ICONS = {
   errors: '🔴',
 };
 
-export function renderInstantContextCard(ctx) {
+export function renderInstantContextCard(ctx, langOpt = null) {
+  const lang = resolveLang(langOpt);
   if (!ctx || !ctx.found) {
-    return `> **Context Monitor** · ${ctx?.error || '当前会话尚无模型调用记录（发送第一条消息后再试）。'}`;
+    const emptyMsg =
+      lang === 'en'
+        ? 'No model calls recorded in this conversation yet (send a message first).'
+        : ctx?.error || '当前会话尚无模型调用记录（发送第一条消息后再试）。';
+    return `> **Context Monitor** · ${emptyMsg}`;
   }
   const c = ctx.context;
   const pct = (c.usedRatio * 100).toFixed(1);
@@ -2576,6 +3026,57 @@ export function renderInstantContextCard(ctx) {
   const statusIcon = c.usedRatio >= 0.85 ? '🔴' : c.usedRatio >= 0.7 ? '🟠' : '🟢';
 
   const lines = [];
+  if (lang === 'en') {
+    lines.push(
+      `### ${statusIcon} Context Window · \`${ctx.modelDisplayName}\` (\`${ctx.conversationId.slice(0, 8)}\`${ctx.workspaceName ? ` · 📁 ${ctx.workspaceName}` : ''})`
+    );
+    lines.push('');
+    lines.push(
+      `\`${bar}\` **${fmtShort(c.currentTokens)}** / ${fmtShort(c.effectiveLimit)} (**${pct}%**) · **${fmtShort(c.remainingToCompact)}** left before auto-compact`
+    );
+    lines.push(
+      `Native window \`${fmtShort(c.apiWindow)}\` · Latest cache hit **${fmtPct(c.latestCacheHitRate)}** · Compactions **${c.compactionCount}** · Peak \`${fmtShort(c.peakContextTokens)}\``
+    );
+    lines.push('');
+    lines.push('| Category | Tokens | % Context | % Limit |');
+    lines.push('| :--- | ---: | ---: | ---: |');
+    for (const b of ctx.breakdown) {
+      if (b.tokens <= 0 && b.key !== 'user_rules') continue;
+      const icon = CAT_ICONS[b.key] || '▫️';
+      const lbl = CAT_LABELS_EN[b.key] || b.label;
+      const est = b.estimated ? ' _(est.)_' : '';
+      lines.push(
+        `| ${icon} ${lbl}${est} | **${fmtShort(b.tokens)}** | ${fmtPct(b.shareOfContext)} | ${fmtPct(b.shareOfLimit)} |`
+      );
+    }
+    if (ctx.activeToolBreakdown.length > 0) {
+      const topStr = ctx.activeToolBreakdown
+        .slice(0, 5)
+        .map((t) => `\`${t.name}\` ${fmtShort(t.tokens)} (${fmtPct(t.shareOfContext)})`)
+        .join(' · ');
+      lines.push('');
+      lines.push(`**Top Tool Results**: ${topStr}`);
+    }
+    const ac = ctx.anomalyCounts;
+    const totalAnom = ac.cache_drop + ac.idle_ttl_miss + ac.model_switch + ac.compaction + ac.error;
+    if (totalAnom > 0) {
+      const parts = [];
+      if (ac.cache_drop) parts.push(`🔴 Cache drops **${ac.cache_drop}**`);
+      if (ac.idle_ttl_miss) parts.push(`🟠 Idle TTL misses **${ac.idle_ttl_miss}**`);
+      if (ac.model_switch) parts.push(`🟣 Model switches **${ac.model_switch}**`);
+      if (ac.compaction) parts.push(`🟡 Compactions **${ac.compaction}**`);
+      if (ac.error) parts.push(`⚠️ Errors **${ac.error}**`);
+      lines.push(`**Diagnostics**: ${parts.join(' · ')}`);
+    } else {
+      lines.push('**Diagnostics**: ✓ No cache-drop or error anomalies');
+    }
+    lines.push('');
+    lines.push(
+      '_⚡ Instant 0-token local hook · Type `/context card` for the interactive SVG chart, or pin `+` → `Context Monitor` in the side panel_'
+    );
+    return lines.join('\n');
+  }
+
   lines.push(
     `### ${statusIcon} 上下文窗口 · \`${ctx.modelDisplayName}\`（\`${ctx.conversationId.slice(0, 8)}\`${ctx.workspaceName ? ` · 📁 ${ctx.workspaceName}` : ''}）`
   );
@@ -2625,6 +3126,59 @@ export function renderInstantContextCard(ctx) {
   return lines.join('\n');
 }
 
+export function renderStatusLine(ctx, todayStats, options = {}) {
+  const style = options.style || 'pill'; // 'pill' | 'bar' | 'compact'
+  const color = options.color !== false;
+  const lang = resolveLang(options.lang);
+
+  const RST = color ? '\x1b[0m' : '';
+  const BOLD = color ? '\x1b[1m' : '';
+  const DIM = color ? '\x1b[38;2;148;163;184m' : '';
+  const BLUE = color ? '\x1b[38;2;59;130;246m' : '';
+  const GREEN = color ? '\x1b[38;2;16;185;129m' : '';
+  const AMBER = color ? '\x1b[38;2;245;158;11m' : '';
+  const RED = color ? '\x1b[38;2;239;68;68m' : '';
+  const CYAN = color ? '\x1b[38;2;6;182;212m' : '';
+
+  const t = todayStats?.totals || { totalTokens: 0, estCostUsd: 0, cacheHitRate: 0 };
+  const todayUsd = `$${(t.estCostUsd || 0).toFixed(2)}`;
+  const todayTok = fmtShort(t.totalTokens || 0);
+
+  if (!ctx || !ctx.found) {
+    const lbl = lang === 'en' ? 'Today' : '今日';
+    return `${BLUE}${BOLD}Token Tracker${RST} ${DIM}|${RST} ${lbl} ${BOLD}${todayTok}${RST} ${DIM}(${todayUsd})${RST}`;
+  }
+
+  const c = ctx.context;
+  const pctNum = (c.usedRatio || 0) * 100;
+  const pctStr = `${pctNum.toFixed(0)}%`;
+  const sevCol = pctNum >= 85 ? RED : pctNum >= 70 ? AMBER : GREEN;
+  const barLen = 10;
+  const filled = Math.max(0, Math.min(barLen, Math.round((c.usedRatio || 0) * barLen)));
+  const bar = `${sevCol}${'█'.repeat(filled)}${DIM}${'░'.repeat(barLen - filled)}${RST}`;
+  const modelShort = (ctx.modelDisplayName || ctx.model || 'Model')
+    .replace(/^Gemini 4\s+/i, '')
+    .replace(/^Claude\s+/i, '');
+  const remShort = fmtShort(c.remainingToCompact);
+  const hitStr = `${((c.latestCacheHitRate || 0) * 100).toFixed(0)}%`;
+
+  if (style === 'compact') {
+    const leftLbl = lang === 'en' ? 'left' : '剩';
+    const hitLbl = lang === 'en' ? 'hit' : '命中';
+    return `${sevCol}${BOLD}${pctStr}${RST} ${DIM}(${remShort} ${leftLbl})${RST} · ${CYAN}${hitLbl} ${hitStr}${RST} · ${BOLD}${todayTok}${RST} ${DIM}${todayUsd}${RST}`;
+  }
+  if (style === 'bar') {
+    const todayLbl = lang === 'en' ? 'Today' : '今日';
+    const hitLbl = lang === 'en' ? 'Cache' : '缓存';
+    return `Ctx [${bar}] ${BOLD}${fmtShort(c.currentTokens)}${RST}/${fmtShort(c.effectiveLimit)} (${sevCol}${pctStr}${RST}) ${DIM}|${RST} ${hitLbl} ${CYAN}${hitStr}${RST} ${DIM}|${RST} ${todayLbl} ${BOLD}${todayTok}${RST} ${DIM}${todayUsd}${RST}`;
+  }
+  // default 'pill'
+  const leftLbl = lang === 'en' ? 'left' : '剩';
+  const hitLbl = lang === 'en' ? 'Cache' : '缓存';
+  const todayLbl = lang === 'en' ? 'Today' : '今日';
+  return `${BLUE}${BOLD}${modelShort}${RST}  [${bar}] ${sevCol}${BOLD}${pctStr}${RST} ${DIM}(${remShort} ${leftLbl})${RST}  ${DIM}${hitLbl}${RST} ${CYAN}${hitStr}${RST}  ${DIM}${todayLbl}${RST} ${BOLD}${todayTok}${RST} ${DIM}(${todayUsd})${RST}`;
+}
+
 // ---------------------------------------------------------------------------
 // Formatting helpers for CLI output
 // ---------------------------------------------------------------------------
@@ -2644,8 +3198,51 @@ function fmtPct(r) {
   return `${((r || 0) * 100).toFixed(1)}%`;
 }
 
-export function renderMarkdownReport(stats) {
+export function renderMarkdownReport(stats, langOpt = null) {
+  const lang = resolveLang(langOpt);
   const lines = [];
+  const t = stats.totals;
+
+  if (lang === 'en') {
+    const scopeLabel = stats.filter.date
+      ? stats.filter.date
+      : stats.filter.days
+        ? stats.filter.days === 1
+          ? `Today (${stats.today})`
+          : `Last ${stats.filter.days} Days (${stats.filter.startDate} ~ ${stats.filter.endDate})`
+        : 'All History';
+    lines.push(`# Antigravity Token Usage Report (${scopeLabel})`);
+    lines.push(
+      `Timezone: \`${stats.timezone} (${stats.tzOffset})\` · Scanned: ${stats.scannedFiles} sessions`
+    );
+    lines.push('');
+    lines.push('## Summary');
+    lines.push('| Metric | Value |');
+    lines.push('| :--- | ---: |');
+    lines.push(`| Total Tokens (incl. cache) | **${fmtNum(t.totalTokens)}** (${fmtShort(t.totalTokens)}) |`);
+    lines.push(`| Fresh Tokens (uncached + output) | **${fmtNum(t.freshTokens)}** (${fmtShort(t.freshTokens)}) |`);
+    lines.push(`| Uncached Input | ${fmtNum(t.inputTokens)} |`);
+    lines.push(`| Cache Read (Hit Rate ${fmtPct(t.cacheHitRate)}) | ${fmtNum(t.cacheReadTokens)} |`);
+    lines.push(`| Output (Thinking ${fmtPct(t.thinkingShare)}) | ${fmtNum(t.outputTokens)} |`);
+    lines.push(`| Est. API Value (Cache Saved) | $${t.estCostUsd.toFixed(2)} ($${t.savedByCacheUsd.toFixed(2)} saved) |`);
+    lines.push(`| Calls / Active Sessions | ${fmtNum(t.calls)} / ${fmtNum(t.conversations)} |`);
+    lines.push('');
+    lines.push('## By Model');
+    if (stats.byModel.length === 0) {
+      lines.push('_No usage recorded in this range._');
+    } else {
+      lines.push('| Model | Total | Share | Uncached | Cache Read (Hit%) | Output | Est. USD | Calls |');
+      lines.push('| :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |');
+      for (const m of stats.byModel) {
+        const share = t.totalTokens > 0 ? fmtPct(m.totalTokens / t.totalTokens) : '0.0%';
+        lines.push(
+          `| ${m.displayName} | **${fmtShort(m.totalTokens)}** | ${share} | ${fmtShort(m.inputTokens)} | ${fmtShort(m.cacheReadTokens)} (${fmtPct(m.cacheHitRate)}) | ${fmtShort(m.outputTokens)} | $${m.estCostUsd.toFixed(2)} | ${fmtNum(m.calls)} |`
+        );
+      }
+    }
+    return lines.join('\n');
+  }
+
   const scopeLabel = stats.filter.date
     ? stats.filter.date
     : stats.filter.days
@@ -2658,7 +3255,6 @@ export function renderMarkdownReport(stats) {
   lines.push(`时区：\`${stats.timezone} (${stats.tzOffset})\` · 扫描日志：${stats.scannedFiles} 个会话`);
   lines.push('');
 
-  const t = stats.totals;
   lines.push('## 总览');
   lines.push('| 指标 | 数值 |');
   lines.push('| :--- | ---: |');
@@ -2806,11 +3402,16 @@ async function main() {
     days: null,
     date: null,
     model: null,
+    source: null,
+    lang: null,
     format: 'markdown',
     top: 15,
     dailyDigest: false,
     contextMode: false,
     contextConvId: null,
+    statusLine: false,
+    style: 'pill',
+    noColor: false,
   };
 
   for (let i = 0; i < args.length; i++) {
@@ -2821,6 +3422,16 @@ async function main() {
       opts.date = shiftDateKey(getLocalTodayKey(), -1);
     } else if (a === '--daily-digest') {
       opts.dailyDigest = true;
+    } else if (a === '--statusline') {
+      opts.statusLine = true;
+    } else if (a === '--style' && args[i + 1]) {
+      opts.style = args[++i];
+    } else if (a === '--no-color') {
+      opts.noColor = true;
+    } else if (a === '--source' && args[i + 1]) {
+      opts.source = args[++i];
+    } else if (a === '--lang' && args[i + 1]) {
+      opts.lang = args[++i];
     } else if (a === '--context') {
       opts.contextMode = true;
       if (args[i + 1] && !args[i + 1].startsWith('-')) {
@@ -2846,20 +3457,54 @@ async function main() {
     } else if (a === '--help' || a === '-h') {
       console.log(`Usage: token_stats.mjs [options]
 Options:
-  --today           Show today's usage (local timezone)
-  --yesterday       Show yesterday's usage (local timezone)
-  --daily-digest    Generate yesterday's daily digest with day-over-day comparison & top sessions
-  --context [id]    Analyze context window breakdown & cache-drop forensics for latest or given conversation
-  --days <N>        Show last N days (e.g. --days 7, --days 30)
-  --date YYYY-MM-DD Show usage for a specific local date
-  --all             Show all available history (default)
-  --model <filter>  Filter by model ID or display name substring
-  --top <N>         Number of top conversations to include (default: 15)
-  --markdown        Output Markdown tables (default)
-  --json            Output structured JSON
-  --csv             Output CSV (day x model rows)`);
+  --today                 Show today's usage (local timezone)
+  --yesterday             Show yesterday's usage (local timezone)
+  --daily-digest          Generate yesterday's daily digest with day-over-day comparison & top sessions
+  --context [id]          Analyze context window breakdown & cache-drop forensics
+  --statusline            Output single-line ANSI statusLine for Antigravity CLI (agy)
+  --style pill|bar|compact Status line visual preset (default: pill)
+  --no-color              Disable ANSI color codes in --statusline
+  --days <N>              Show last N days (e.g. --days 7, --days 30)
+  --date YYYY-MM-DD       Show usage for a specific local date
+  --all                   Show all available history (default)
+  --model <filter>        Filter by model ID or display name substring
+  --source <client>       Filter by source (antigravity, antigravity-cli, antigravity-ide, claude-code, codex-cli)
+  --lang zh|en            Output language (auto-detected by default)
+  --top <N>               Number of top conversations to include (default: 15)
+  --markdown              Output Markdown tables (default)
+  --json                  Output structured JSON
+  --csv                   Output CSV (day x model rows)`);
       process.exit(0);
     }
+  }
+
+  if (opts.statusLine) {
+    const [ctx, todayStats] = await Promise.all([
+      analyzeConversationContext(opts.contextConvId, { skipRecentList: true }),
+      collectTokenStats({ days: 1, source: opts.source, topConversationsLimit: 1 }),
+    ]);
+    if (opts.format === 'json') {
+      console.log(
+        JSON.stringify(
+          {
+            context: ctx.found ? ctx.context : null,
+            model: ctx.found ? ctx.modelDisplayName : null,
+            today: todayStats.totals,
+          },
+          null,
+          2
+        )
+      );
+    } else {
+      console.log(
+        renderStatusLine(ctx, todayStats, {
+          style: opts.style,
+          color: !opts.noColor && !process.env.NO_COLOR,
+          lang: opts.lang,
+        })
+      );
+    }
+    return;
   }
 
   if (opts.contextMode) {
@@ -2867,7 +3512,7 @@ Options:
     if (opts.format === 'json') {
       console.log(JSON.stringify(ctx, null, 2));
     } else {
-      console.log(renderContextMarkdown(ctx));
+      console.log(renderContextMarkdown(ctx, opts.lang));
     }
     return;
   }
@@ -2876,8 +3521,8 @@ Options:
     const targetDate = opts.date || shiftDateKey(getLocalTodayKey(), -1);
     const prevDate = shiftDateKey(targetDate, -1);
     const [yStats, prevStats] = await Promise.all([
-      collectTokenStats({ date: targetDate, model: opts.model, topConversationsLimit: 10 }),
-      collectTokenStats({ date: prevDate, model: opts.model, topConversationsLimit: 5 }),
+      collectTokenStats({ date: targetDate, model: opts.model, source: opts.source, topConversationsLimit: 10 }),
+      collectTokenStats({ date: prevDate, model: opts.model, source: opts.source, topConversationsLimit: 5 }),
     ]);
     if (opts.format === 'json') {
       console.log(JSON.stringify({ yesterday: yStats, previousDay: prevStats }, null, 2));
@@ -2891,6 +3536,7 @@ Options:
     days: opts.days,
     date: opts.date,
     model: opts.model,
+    source: opts.source,
     topConversationsLimit: opts.top,
   });
 
@@ -2899,7 +3545,7 @@ Options:
   } else if (opts.format === 'csv') {
     process.stdout.write(renderCsv(stats));
   } else {
-    console.log(renderMarkdownReport(stats));
+    console.log(renderMarkdownReport(stats, opts.lang));
   }
 }
 

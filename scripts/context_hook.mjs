@@ -42,15 +42,17 @@ if (payload.invocationNum && payload.invocationNum !== 1) {
 }
 
 const input = String(payload.lastUserInput || '').trim();
-// Match `/context`, `/ctx`, or `/context <uuid-or-prefix>` (4-36 hex/hyphen chars).
+// Match `/context`, `/ctx`, `/context en|zh`, or `/context <uuid-or-prefix>`.
 // Leave `/context card`, `/context ui`, or natural-language follow-ups to the LLM + MCP card.
-const match = /^\/(?:context|ctx)(?:\s+([a-f0-9-]{4,36}))?$/i.exec(input);
+const match = /^\/(?:context|ctx)(?:\s+(zh|en|[a-f0-9-]{4,36}))?$/i.exec(input);
 if (!match) {
   process.stdout.write('{}');
   process.exit(0);
 }
 
-const explicitConvId = match[1] || null;
+const arg = match[1] || null;
+const explicitLang = arg && /^(zh|en)$/i.test(arg) ? arg.toLowerCase() : null;
+const explicitConvId = arg && !explicitLang ? arg : null;
 const targetConvId = explicitConvId || payload.conversationId || null;
 
 const { analyzeConversationContext, renderInstantContextCard } = await import('./token_stats.mjs');
@@ -61,7 +63,7 @@ const ctx = await analyzeConversationContext(targetConvId, {
   workspacePaths: payload.workspacePaths || null,
 });
 
-const markdown = renderInstantContextCard(ctx);
+const markdown = renderInstantContextCard(ctx, explicitLang || payload.locale || null);
 
 process.stdout.write(
   JSON.stringify({

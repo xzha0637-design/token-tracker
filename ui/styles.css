@@ -1951,3 +1951,40 @@ html, body {
   border-color: var(--tt-primary);
   background: var(--tt-card);
 }
+
+.source-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.source-pill-card {
+  border: 1px solid var(--tt-divider);
+  background: var(--tt-subtle);
+  color: var(--tt-fg);
+  border-radius: 10px;
+  padding: 7px 12px;
+  font-family: inherit;
+  font-size: 12px;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+  font-variant-numeric: tabular-nums;
+  transition: all 0.14s ease;
+}
+
+.source-pill-card:hover {
+  border-color: var(--tt-primary);
+  background: var(--tt-card);
+}
+
+.source-pill-card.selected {
+  border-color: var(--tt-primary);
+  background: color-mix(in srgb, var(--tt-primary) 11%, transparent);
+}
+
+.source-pill-meta {
+  font-size: 11px;
+  color: var(--tt-fg-muted);
+}

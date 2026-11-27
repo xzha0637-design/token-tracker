@@ -13,14 +13,27 @@
   ];
 
   const WEEKDAY_CN = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
+  const WEEKDAY_EN = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
   const RANGE_LABELS = {
-    today: '今日',
-    '7d': '近 7 天',
-    '30d': '近 30 天',
-    all: '全部历史',
+    zh: { today: '今日', '7d': '近 7 天', '30d': '近 30 天', all: '全部历史' },
+    en: { today: 'Today', '7d': 'Last 7d', '30d': 'Last 30d', all: 'All Time' },
+  };
+  const CAT_LABELS_EN = {
+    tool_results: 'Tool Results',
+    system_tools: 'System Prompt & Built-in Tools',
+    checkpoint: 'Checkpoint Summary',
+    assistant: 'Assistant Replies & Tool Calls',
+    skills: 'Skills Index',
+    user_input: 'User Messages',
+    mcp_catalog: 'MCP Tool Catalog',
+    system_subagent: 'System & Subagent Messages',
+    user_rules: 'User Rules / GEMINI.md',
+    errors: 'Error Messages',
   };
 
   const state = {
+    lang: (navigator.language || 'en').toLowerCase().startsWith('zh') ? 'zh' : 'en',
+    userOverrodeLang: false,
     range: 'today',
     activityMode: 'daily', // 'daily' | 'weekly' | 'cumulative'
     sessionMode: 'tree', // 'tree' | 'flat'
@@ -33,6 +46,8 @@
     selectedModel: null,
     selectedWorkspace: null,
     selectedWorkspaceLabel: null,
+    selectedSource: null,
+    selectedSourceLabel: null,
     contextConvId: null, // null = latest active conversation
     contextEtag: null,
     contextData: null,
@@ -47,6 +62,121 @@
   };
 
   const $ = (id) => document.getElementById(id);
+  const T = (zh, en) => (state.lang === 'en' ? en : zh);
+
+  function applyStaticI18n() {
+    document.documentElement.lang = state.lang === 'en' ? 'en' : 'zh-CN';
+    const langBtn = $('btn-lang');
+    if (langBtn) langBtn.textContent = state.lang === 'en' ? '中文' : 'EN';
+    const prBtn = $('btn-pricing');
+    if (prBtn) prBtn.textContent = T('定价', 'Pricing');
+    const mdBtn = $('btn-copy-md');
+    if (mdBtn) mdBtn.title = T('一键复制当前视图 Markdown 复盘', 'Copy current Markdown report');
+    const ctxMdBtn = $('btn-ctx-copy-md');
+    if (ctxMdBtn) ctxMdBtn.title = T('复制该会话上下文诊断 Markdown', 'Copy session context Markdown');
+
+    // Activity card static labels
+    const actTitle = document.querySelector('#activity-card .section-title');
+    if (actTitle) actTitle.textContent = T('Token 活动', 'Token Activity');
+    const actLabels = { daily: T('每天', 'Daily'), weekly: T('每周', 'Weekly'), cumulative: T('累计总量', 'Cumulative') };
+    $('activity-mode-group')?.querySelectorAll('.text-tab').forEach((b) => {
+      if (actLabels[b.dataset.actMode]) b.textContent = actLabels[b.dataset.actMode];
+    });
+
+    // Range pills
+    const rLabels = { today: T('今日', 'Today'), '7d': T('近 7 天', '7d'), '30d': T('近 30 天', '30d'), all: T('全部', 'All') };
+    $('range-group')?.querySelectorAll('.range-pill').forEach((b) => {
+      if (rLabels[b.dataset.range]) b.textContent = rLabels[b.dataset.range];
+    });
+
+    // View tabs (preserve count pills)
+    const tabMap = {
+      overview: T('概览', 'Overview'),
+      context: T('上下文', 'Context'),
+      tools: T('工具', 'Tools'),
+      workspaces: T('项目', 'Projects'),
+      daily: T('按日', 'Daily'),
+      sessions: T('会话', 'Sessions'),
+    };
+    document.querySelectorAll('.view-tab').forEach((b) => {
+      const lbl = tabMap[b.dataset.tab];
+      if (!lbl) return;
+      const pill = b.querySelector('.count-pill');
+      b.textContent = lbl + (pill ? ' ' : '');
+      if (pill) b.appendChild(pill);
+    });
+
+    // Hero metric column labels
+    const mLabels = document.querySelectorAll('.hero-metrics .metric-label');
+    if (mLabels[0]) mLabels[0].textContent = T('未缓存输入', 'Uncached Input');
+    if (mLabels[1]) mLabels[1].textContent = T('缓存读取', 'Cache Read');
+    if (mLabels[2]) mLabels[2].textContent = T('模型输出', 'Output');
+
+    // Overview models header
+    const ovModelTitle = document.querySelector('#tab-overview section:nth-child(2) .section-title');
+    if (ovModelTitle) ovModelTitle.textContent = T('模型分布', 'Model Distribution');
+    const ovModelHint = document.querySelector('#tab-overview section:nth-child(2) .section-hint');
+    if (ovModelHint) ovModelHint.textContent = T('点击模型筛选', 'Click to filter');
+
+    // Context tab headers
+    const ctxTitle = $('ctx-panel-title');
+    if (ctxTitle) ctxTitle.textContent = T('对话上下文窗口', 'Context Window');
+    const ctxBdHead = document.querySelector('#tab-context .ctx-bd-head .section-title');
+    if (ctxBdHead) ctxBdHead.textContent = T('10 类上下文构成占比', '10-Category Breakdown');
+    const ctxBdHint = document.querySelector('#tab-context .ctx-bd-head .section-hint');
+    if (ctxBdHint) ctxBdHint.textContent = T('静态基线(估算细分) + 活跃窗口(校准)', 'Static baseline (est.) + active window');
+    const ctxFTitle = document.querySelector('#tab-context section:nth-child(2) .section-title');
+    if (ctxFTitle) ctxFTitle.textContent = T('逐轮拆解 & 掉缓存诊断', 'Step Forensics & Cache Drops');
+    const ctxFHint = document.querySelector('#tab-context section:nth-child(2) .section-hint');
+    if (ctxFHint) ctxFHint.textContent = T('蓝=上下文 · 绿=缓存命中%', 'Blue=Ctx · Green=Hit%');
+
+    // Tools tab headers
+    const thTitle = document.querySelector('#tab-tools section:nth-child(1) .section-title');
+    if (thTitle) thTitle.textContent = T('思考 vs. 输出占比', 'Thinking vs. Output Share');
+    const thHint = document.querySelector('#tab-tools section:nth-child(1) .section-hint');
+    if (thHint) thHint.textContent = T('按模型输出拆解（思考 / 工具调用 / 正文）', 'Thinking / Tool Calls / Reply split');
+    const tlTitle = document.querySelector('#tab-tools section:nth-child(2) .section-title');
+    if (tlTitle) tlTitle.textContent = T('工具 & MCP 调用排行', 'Top Tools & MCP Calls');
+    const catLabels = { all: T('全部', 'All'), builtin: T('内置', 'Built-in'), mcp: 'MCP', subagent: T('子代理', 'Subagent') };
+    $('tool-cat-group')?.querySelectorAll('.text-tab').forEach((b) => {
+      if (catLabels[b.dataset.toolCat]) b.textContent = catLabels[b.dataset.toolCat];
+    });
+
+    // Workspaces & Sources headers
+    const sTitle = $('sources-title');
+    if (sTitle) sTitle.textContent = T('客户端 / 工具来源', 'Client & Agent Sources');
+    const sHint = $('sources-hint');
+    if (sHint) sHint.textContent = T('点击按客户端筛选', 'Click to filter by client');
+    const wTitle = $('ws-title');
+    if (wTitle) wTitle.textContent = T('工作区 / 项目归因', 'Workspaces / Projects');
+    const wHint = $('ws-hint');
+    if (wHint) wHint.textContent = T('点击项目筛选全盘', 'Click to filter');
+
+    // Sessions headers
+    const sessTitle = document.querySelector('#tab-sessions .section-title');
+    if (sessTitle) sessTitle.textContent = T('高消耗会话', 'Top Conversations');
+    const sessSearch = $('session-search');
+    if (sessSearch) {
+      sessSearch.placeholder = T(
+        '搜索会话标题、Subagent 角色或项目名…',
+        'Search conversation title, subagent role, or project…'
+      );
+    }
+    const smLabels = { tree: T('任务树', 'Task Tree'), flat: T('平铺', 'Flat') };
+    $('session-mode-group')?.querySelectorAll('.text-tab').forEach((b) => {
+      if (smLabels[b.dataset.sessMode]) b.textContent = smLabels[b.dataset.sessMode];
+    });
+
+    // Pricing modal
+    const prTitle = $('pricing-modal-title');
+    if (prTitle) prTitle.textContent = T('模型参考单价配置（USD / 1M Tokens）', 'Model Reference Pricing (USD / 1M Tokens)');
+    const prReset = $('btn-pricing-reset');
+    if (prReset) prReset.textContent = T('恢复默认', 'Reset Defaults');
+    const prSave = $('btn-pricing-save');
+    if (prSave) prSave.textContent = T('保存并生效', 'Save & Apply');
+    const prAdd = $('btn-pricing-add');
+    if (prAdd) prAdd.textContent = T('+ 添加自定义模型或关键词规则', '+ Add custom model or keyword rule');
+  }
 
   function syncThemeMode() {
     if (window.__TOKEN_TRACKER_MCP__?.isMcpApp) return;
@@ -299,12 +429,18 @@
   }
 
   function weekdayLabel(dateKey) {
-    return WEEKDAY_CN[parseLocalDate(dateKey).getDay()] || '';
+    const idx = parseLocalDate(dateKey).getDay();
+    return (state.lang === 'en' ? WEEKDAY_EN[idx] : WEEKDAY_CN[idx]) || '';
   }
 
   function fmtCnShortDate(dateKey, todayKey) {
     if (!dateKey) return '';
     const [, m, d] = dateKey.split('-');
+    if (state.lang === 'en') {
+      const base = `${Number(m)}/${Number(d)}`;
+      if (todayKey && dateKey === todayKey) return `${base} (Today)`;
+      return `${base} (${weekdayLabel(dateKey)})`;
+    }
     const base = `${Number(m)}月${Number(d)}日`;
     if (todayKey && dateKey === todayKey) return `${base}（今日）`;
     return `${base}（${weekdayLabel(dateKey)}）`;
@@ -316,6 +452,7 @@
     if (state.selectedDate) params.set('date', state.selectedDate);
     if (state.selectedModel) params.set('model', state.selectedModel);
     if (state.selectedWorkspace) params.set('workspace', state.selectedWorkspace);
+    if (state.selectedSource) params.set('source', state.selectedSource);
     if (state.searchQuery) params.set('search', state.searchQuery);
     if (includeEtag && state.etag) params.set('etag', state.etag);
     return `${path}?${params.toString()}`;
@@ -848,7 +985,12 @@
     }
     if (state.selectedWorkspace) {
       chips.push(
-        `<span class="filter-chip">项目 ${escapeHtml(state.selectedWorkspaceLabel || state.selectedWorkspace)} <button type="button" data-clear="workspace" aria-label="清除项目筛选">×</button></span>`
+        `<span class="filter-chip">${T('项目', 'Project')} ${escapeHtml(state.selectedWorkspaceLabel || state.selectedWorkspace)} <button type="button" data-clear="workspace" aria-label="清除项目筛选">×</button></span>`
+      );
+    }
+    if (state.selectedSource) {
+      chips.push(
+        `<span class="filter-chip">${T('来源', 'Client')} ${escapeHtml(state.selectedSourceLabel || state.selectedSource)} <button type="button" data-clear="source" aria-label="清除来源筛选">×</button></span>`
       );
     }
     if (chips.length === 0) {
@@ -865,6 +1007,10 @@
             state.selectedWorkspace = null;
             state.selectedWorkspaceLabel = null;
           }
+          if (btn.dataset.clear === 'source') {
+            state.selectedSource = null;
+            state.selectedSourceLabel = null;
+          }
           fetchStats({ force: true });
         });
       });
@@ -873,20 +1019,19 @@
 
   function renderHero(stats) {
     const t = stats.totals;
-    const { totalCost, freshCost, saved } = computeObjCost(t, stats.byModel);
+    const { totalCost, saved } = computeObjCost(t, stats.byModel);
     const scopeName = state.selectedDate
       ? fmtCnShortDate(state.selectedDate, stats.today)
-      : RANGE_LABELS[state.range] || '当前范围';
+      : (RANGE_LABELS[state.lang] || RANGE_LABELS.zh)[state.range] || T('当前范围', 'Range');
 
     const savingsEl = $('kpi-savings-pill');
     if (saved >= 1) {
-      savingsEl.textContent = `缓存省 ~${fmtUsd(saved)}`;
+      savingsEl.textContent = T(`缓存省 ~${fmtUsd(saved)}`, `Cache saved ~${fmtUsd(saved)}`);
       savingsEl.classList.remove('hidden');
     } else {
       savingsEl.classList.add('hidden');
     }
 
-    // Rolling 5h burn-rate pill (Feature 1)
     const burnEl = $('burn-5h-pill');
     if (burnEl) {
       let b5Tokens = stats.rolling5h?.totalTokens;
@@ -904,20 +1049,25 @@
         }
       }
       if (typeof b5Tokens === 'number' && b5Tokens > 0) {
-        burnEl.textContent = `近 5h ${fmtShortTok(b5Tokens)}（≈ ${fmtUsd(b5Cost)}）`;
+        burnEl.textContent = T(
+          `近 5h ${fmtShortTok(b5Tokens)}（≈ ${fmtUsd(b5Cost)}）`,
+          `5h ${fmtShortTok(b5Tokens)} (≈ ${fmtUsd(b5Cost)})`
+        );
         burnEl.classList.remove('hidden');
       } else {
         burnEl.classList.add('hidden');
       }
     }
 
-    // Main vs Subagent role split pill (P0-1)
     const splitEl = $('role-split-pill');
     if (stats.roleSplit && metricVal(t) > 0) {
       const subV = metricVal(stats.roleSplit.subagent);
       const subPct = Math.round((subV / metricVal(t)) * 100);
       if (subPct > 0) {
-        splitEl.textContent = `主对话 ${100 - subPct}% · Subagent ${subPct}%`;
+        splitEl.textContent = T(
+          `主对话 ${100 - subPct}% · Subagent ${subPct}%`,
+          `Main ${100 - subPct}% · Subagent ${subPct}%`
+        );
         splitEl.classList.remove('hidden');
       } else {
         splitEl.classList.add('hidden');
@@ -927,23 +1077,26 @@
     }
 
     const inlineCostEl = $('kpi-cost-inline');
-    $('kpi-primary-label').textContent = `${scopeName} · 总 Token（含缓存）`;
+    $('kpi-primary-label').textContent = `${scopeName} · ${T('总 Token（含缓存）', 'Total Tokens (incl. cache)')}`;
     $('kpi-primary-value').textContent = fmtShortTok(t.totalTokens);
     if (inlineCostEl) inlineCostEl.textContent = `≈ ${fmtUsd(totalCost)}`;
-    $('kpi-primary-sub').textContent = `不含缓存新增 ${fmtShortTok(t.freshTokens)} · ${fmtNum(t.conversations)} 个会话`;
+    $('kpi-primary-sub').textContent = T(
+      `不含缓存新增 ${fmtShortTok(t.freshTokens)} · ${fmtNum(t.conversations)} 个会话`,
+      `Fresh ${fmtShortTok(t.freshTokens)} · ${fmtNum(t.conversations)} sessions`
+    );
 
     $('kpi-input-value').textContent = fmtShortTok(t.inputTokens);
     $('kpi-input-sub').textContent = `${fmtNum(t.inputTokens)}`;
 
     $('kpi-cache-value').textContent = fmtShortTok(t.cacheReadTokens);
-    $('kpi-cache-sub').textContent = `命中率 ${fmtPct(t.cacheHitRate)}`;
+    $('kpi-cache-sub').textContent = `${T('命中率', 'Hit rate')} ${fmtPct(t.cacheHitRate)}`;
 
     $('kpi-output-value').textContent = fmtShortTok(t.outputTokens);
     const thinkSuffix =
       typeof t.thinkingShare === 'number' && t.outputTokens > 0
-        ? ` · 思考 ${fmtPct(t.thinkingShare)}`
+        ? ` · ${T('思考', 'Think')} ${fmtPct(t.thinkingShare)}`
         : '';
-    $('kpi-output-sub').textContent = `${fmtNum(t.calls)} 次${thinkSuffix}`;
+    $('kpi-output-sub').textContent = `${fmtNum(t.calls)}${T(' 次', ' calls')}${thinkSuffix}`;
   }
 
   // -------------------------------------------------------------------------
@@ -1278,12 +1431,13 @@
   // 3A2. Context Window Inspector & Step-by-Step Forensics
   // -------------------------------------------------------------------------
   const ANOMALY_META = {
-    cache_drop: { label: '缓存骤降', sev: 'sev-red' },
-    idle_ttl_miss: { label: '静默超时', sev: 'sev-amber' },
-    model_switch: { label: '中途切模型', sev: '' },
-    compaction: { label: '上下文压缩', sev: 'sev-amber' },
-    error: { label: '报错', sev: 'sev-red' },
+    cache_drop: { zh: '缓存骤降', en: 'Cache Drop', sev: 'sev-red' },
+    idle_ttl_miss: { zh: '静默超时', en: 'Idle TTL', sev: 'sev-amber' },
+    model_switch: { zh: '中途切模型', en: 'Model Switch', sev: '' },
+    compaction: { zh: '上下文压缩', en: 'Compaction', sev: 'sev-amber' },
+    error: { zh: '报错', en: 'Error', sev: 'sev-red' },
   };
+  const anomalyLabel = (k) => ANOMALY_META[k]?.[state.lang] || k;
 
   let contextFetchInFlight = false;
 
@@ -1457,19 +1611,19 @@
             <div class="tooltip-empty"><strong>${escapeHtml(s.note || s.type)}</strong></div>
           `;
         } else {
-          const anoms = (s.anomalies || []).map((a) => ANOMALY_META[a]?.label || a).join(' / ');
+          const anoms = (s.anomalies || []).map((a) => anomalyLabel(a)).join(' / ');
           tip.innerHTML = `
             <div class="tooltip-title">Step #${s.stepIndex} · ${escapeHtml(s.timeLabel || '')}</div>
             <div class="tooltip-hero">
               <span class="tooltip-hero-num">${fmtShortTok(s.contextTokens)}</span>
-              <span class="tooltip-hero-sub">上下文 · 命中 ${fmtPct(s.cacheHitRate)}</span>
+              <span class="tooltip-hero-sub">${T('上下文 · 命中', 'Ctx · Hit')} ${fmtPct(s.cacheHitRate)}</span>
             </div>
             <div class="tooltip-kv">
-              <div class="tooltip-row"><span>模型</span><span>${escapeHtml(s.modelDisplayName)}</span></div>
-              <div class="tooltip-row"><span>未缓存 / 缓存</span><span>${fmtShortTok(s.inputTokens)} / ${fmtShortTok(s.cacheReadTokens)}</span></div>
-              <div class="tooltip-row"><span>输出 (思考)</span><span>${fmtShortTok(s.outputTokens)} (${fmtShortTok(s.thinkingTokens)})</span></div>
-              ${s.tools?.length ? `<div class="tooltip-row"><span>工具</span><span>${escapeHtml(s.tools.slice(0, 3).join(', '))}</span></div>` : ''}
-              ${anoms ? `<div class="tooltip-row" style="color:#ef4444"><span>异常</span><strong>${escapeHtml(anoms)}</strong></div>` : ''}
+              <div class="tooltip-row"><span>${T('模型', 'Model')}</span><span>${escapeHtml(s.modelDisplayName)}</span></div>
+              <div class="tooltip-row"><span>${T('未缓存 / 缓存', 'Uncached / Cache')}</span><span>${fmtShortTok(s.inputTokens)} / ${fmtShortTok(s.cacheReadTokens)}</span></div>
+              <div class="tooltip-row"><span>${T('输出 (思考)', 'Output (Think)')}</span><span>${fmtShortTok(s.outputTokens)} (${fmtShortTok(s.thinkingTokens)})</span></div>
+              ${s.tools?.length ? `<div class="tooltip-row"><span>${T('工具', 'Tools')}</span><span>${escapeHtml(s.tools.slice(0, 3).join(', '))}</span></div>` : ''}
+              ${anoms ? `<div class="tooltip-row" style="color:#ef4444"><span>${T('异常', 'Alert')}</span><strong>${escapeHtml(anoms)}</strong></div>` : ''}
             </div>
           `;
         }
@@ -1491,14 +1645,14 @@
     const keys = ['cache_drop', 'idle_ttl_miss', 'model_switch', 'compaction', 'error'];
 
     const chips = [
-      `<button type="button" class="anom-chip${!state.contextAnomalyFilter ? ' active' : ''}" data-anom="">全部 ${steps.length}</button>`,
+      `<button type="button" class="anom-chip${!state.contextAnomalyFilter ? ' active' : ''}" data-anom="">${T('全部', 'All')} ${steps.length}</button>`,
     ];
     for (const k of keys) {
       if ((ac[k] || 0) > 0) {
         const m = ANOMALY_META[k];
         const act = state.contextAnomalyFilter === k ? ' active' : '';
         chips.push(
-          `<button type="button" class="anom-chip ${m.sev}${act}" data-anom="${k}">${m.label} ${ac[k]}</button>`
+          `<button type="button" class="anom-chip ${m.sev}${act}" data-anom="${k}">${anomalyLabel(k)} ${ac[k]}</button>`
         );
       }
     }
@@ -1517,7 +1671,7 @@
       : steps;
 
     if (filtered.length === 0) {
-      tableEl.innerHTML = '<div class="empty-state">无匹配的轮次记录</div>';
+      tableEl.innerHTML = `<div class="empty-state">${T('无匹配的轮次记录', 'No matching steps')}</div>`;
       return;
     }
 
@@ -1528,7 +1682,7 @@
         const hasAnom = Array.isArray(s.anomalies) && s.anomalies.length > 0;
         const rowCls = isCkpt ? ' is-ckpt' : hasAnom ? ' has-anom' : '';
         const anomBadges = (s.anomalies || [])
-          .map((a) => `<span class="anom-tag ${a}">${escapeHtml(ANOMALY_META[a]?.label || a)}</span>`)
+          .map((a) => `<span class="anom-tag ${a}">${escapeHtml(anomalyLabel(a))}</span>`)
           .join('');
         if (s.type === 'CHECKPOINT' || s.type === 'ERROR_MESSAGE') {
           return `
@@ -1620,17 +1774,17 @@
             <span class="ctx-gauge-val">${fmtShortTok(c.currentTokens)}</span>
             <span class="ctx-gauge-limit">/ ${fmtShortTok(c.effectiveLimit)} (${usedPct.toFixed(1)}%)</span>
           </div>
-          <span class="ctx-rem-pill${sevCls}">距自动压缩还剩 ${fmtShortTok(c.remainingToCompact)}</span>
+          <span class="ctx-rem-pill${sevCls}">${T(`距自动压缩还剩 ${fmtShortTok(c.remainingToCompact)}`, `${fmtShortTok(c.remainingToCompact)} left before compact`)}</span>
         </div>
         <div class="ctx-stacked-track" id="ctx-stacked-track">${segsHtml}</div>
         <div class="ctx-meta-strip">
-          <span>原生窗口 <strong>${fmtShortTok(c.apiWindow)}</strong></span>
+          <span>${T('原生窗口', 'Native')} <strong>${fmtShortTok(c.apiWindow)}</strong></span>
           <span>·</span>
-          <span>最新命中 <strong>${fmtPct(c.latestCacheHitRate)}</strong></span>
+          <span>${T('最新命中', 'Hit')} <strong>${fmtPct(c.latestCacheHitRate)}</strong></span>
           <span>·</span>
-          <span>已压缩 <strong>${c.compactionCount || 0}</strong> 次</span>
+          <span>${T('已压缩', 'Compacts')} <strong>${c.compactionCount || 0}</strong>${T(' 次', '')}</span>
           <span>·</span>
-          <span>历史峰值 <strong>${fmtShortTok(c.peakContextTokens)}</strong></span>
+          <span>${T('历史峰值', 'Peak')} <strong>${fmtShortTok(c.peakContextTokens)}</strong></span>
           ${data.workspaceName ? `<span>·</span><span>📁 ${escapeHtml(data.workspaceName)}</span>` : ''}
         </div>
       `;
@@ -1638,18 +1792,18 @@
       gaugeBlock.querySelectorAll('.ctx-stacked-seg[data-bkey]').forEach((seg) => {
         const item = (data.breakdown || []).find((b) => b.key === seg.dataset.bkey);
         if (!item) return;
+        const lbl = state.lang === 'en' ? CAT_LABELS_EN[item.key] || item.label : item.label;
         seg.addEventListener('mouseenter', (ev) => {
           const tip = $('tooltip');
           tip.innerHTML = `
-            <div class="tooltip-title">${escapeHtml(item.label)}${item.estimated ? '（估算）' : ''}</div>
+            <div class="tooltip-title">${escapeHtml(lbl)}${item.estimated ? T('（估算）', ' (est.)') : ''}</div>
             <div class="tooltip-hero">
               <span class="tooltip-hero-num">${fmtShortTok(item.tokens)}</span>
-              <span class="tooltip-hero-sub">占当前 ${fmtPct(item.shareOfContext)}</span>
+              <span class="tooltip-hero-sub">${T('占当前', 'Share')} ${fmtPct(item.shareOfContext)}</span>
             </div>
             <div class="tooltip-kv">
-              <div class="tooltip-row"><span>精确估算值</span><strong>${fmtNum(item.tokens)} tok</strong></div>
-              <div class="tooltip-row"><span>占压缩线比例</span><span>${fmtPct(item.shareOfLimit)}</span></div>
-              ${item.detail ? `<div class="tooltip-row"><span>说明</span><span>${escapeHtml(item.detail)}</span></div>` : ''}
+              <div class="tooltip-row"><span>${T('精确估算值', 'Tokens')}</span><strong>${fmtNum(item.tokens)} tok</strong></div>
+              <div class="tooltip-row"><span>${T('占压缩线比例', '% of Limit')}</span><span>${fmtPct(item.shareOfLimit)}</span></div>
             </div>
           `;
           tip.classList.remove('hidden');
@@ -1667,22 +1821,23 @@
       const topTools = Array.isArray(data.activeToolBreakdown) ? data.activeToolBreakdown : [];
       bdEl.innerHTML = items
         .map((b) => {
+          const lbl = state.lang === 'en' ? CAT_LABELS_EN[b.key] || b.label : b.label;
           let bloatHtml = '';
           if (b.key === 'tool_results' && topTools.length > 0) {
             bloatHtml = `<div class="ctx-tool-bloat">${topTools
               .slice(0, 8)
               .map(
                 (t) =>
-                  `<span class="ctx-tool-pill" title="${t.count} 次返回 · 占上下文 ${fmtPct(t.shareOfContext)}">${escapeHtml(t.name)} ${fmtShortTok(t.tokens)}</span>`
+                  `<span class="ctx-tool-pill" title="${t.count}x · ${fmtPct(t.shareOfContext)}">${escapeHtml(t.name)} ${fmtShortTok(t.tokens)}</span>`
               )
               .join('')}</div>`;
           }
           return `
-            <div class="ctx-bd-row" title="${escapeHtml(b.detail || '')}">
+            <div class="ctx-bd-row">
               <div class="ctx-bd-left">
                 <span class="swatch" style="background:${b.color}"></span>
-                <span class="ctx-bd-name">${escapeHtml(b.label)}</span>
-                ${b.estimated ? '<span class="ctx-est-badge">估算</span>' : ''}
+                <span class="ctx-bd-name">${escapeHtml(lbl)}</span>
+                ${b.estimated ? `<span class="ctx-est-badge">${T('估算', 'est.')}</span>` : ''}
               </div>
               <div class="ctx-bd-right">
                 <strong>${fmtShortTok(b.tokens)}</strong>
@@ -1850,7 +2005,60 @@
   // -------------------------------------------------------------------------
   // 3B. Workspaces / Projects Breakdown (P0-3)
   // -------------------------------------------------------------------------
+  function renderSources(stats) {
+    const pillsEl = $('source-pills');
+    const cardEl = $('sources-card');
+    if (!pillsEl || !cardEl) return;
+    const sources = Array.isArray(stats.bySource) ? stats.bySource : [];
+    const avail = Array.isArray(stats.availableSources) ? stats.availableSources : [];
+    if (sources.length === 0 && avail.length === 0) {
+      cardEl.classList.add('hidden');
+      return;
+    }
+    cardEl.classList.remove('hidden');
+    const byKey = new Map(sources.map((s) => [s.source, s]));
+    const list = avail.length > 0 ? avail : sources.map((s) => ({ source: s.source, label: s.label }));
+    pillsEl.innerHTML = list
+      .map((item) => {
+        const sObj = byKey.get(item.source);
+        const selCls = state.selectedSource === item.source ? ' selected' : '';
+        const tokStr = sObj ? fmtShortTok(sObj.totalTokens) : '0';
+        const usdStr = sObj ? fmtUsd(computeObjCost(sObj).cost) : '$0.00';
+        const col =
+          item.source === 'claude-code'
+            ? '#f59e0b'
+            : item.source === 'codex-cli'
+              ? '#10b981'
+              : item.source === 'antigravity-cli'
+                ? '#8b5cf6'
+                : '#2563eb';
+        return `
+          <button type="button" class="source-pill-card${selCls}" data-src="${escapeHtml(item.source)}" data-src-label="${escapeHtml(item.label)}">
+            <span class="swatch" style="background:${col}"></span>
+            <strong>${escapeHtml(item.label)}</strong>
+            <span class="source-pill-meta">${tokStr} · ${usdStr}</span>
+          </button>
+        `;
+      })
+      .join('');
+
+    pillsEl.querySelectorAll('button[data-src]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const src = btn.dataset.src;
+        if (state.selectedSource === src) {
+          state.selectedSource = null;
+          state.selectedSourceLabel = null;
+        } else {
+          state.selectedSource = src;
+          state.selectedSourceLabel = btn.dataset.srcLabel;
+        }
+        fetchStats({ force: true });
+      });
+    });
+  }
+
   function renderWorkspaces(stats) {
+    renderSources(stats);
     const spectrumEl = $('workspace-spectrum');
     const listEl = $('workspace-list');
     const countEl = $('count-workspaces');
@@ -2268,6 +2476,7 @@
   }
 
   function render() {
+    applyStaticI18n();
     const stats = state.stats;
     if (!stats) return;
     renderActiveFilters();
@@ -2279,6 +2488,7 @@
     renderWorkspaces(stats);
     renderDailyList(stats);
     renderSessions(stats);
+    if (state.contextData) renderContextInspector(state.contextData);
 
     const updated = new Date(stats.generatedAt).toLocaleTimeString();
     const overrideCnt = stats.pricing?.overrideCount || 0;
@@ -2286,12 +2496,14 @@
     if (pricingBtn) {
       pricingBtn.classList.toggle('has-override', overrideCnt > 0);
       pricingBtn.title = overrideCnt > 0
-        ? `已启用 ${overrideCnt} 条自定义模型单价 (${stats.pricing?.path || 'pricing.json'})`
-        : `查看或自定义模型单价 (${stats.pricing?.path || 'pricing.json'})`;
+        ? T(`已启用 ${overrideCnt} 条自定义模型单价`, `${overrideCnt} custom pricing override(s) active`)
+        : T('查看或自定义模型单价 (pricing.json)', 'View or customize model pricing (pricing.json)');
     }
-    const pricingSuffix = overrideCnt > 0 ? ` · 自定义定价 ${overrideCnt} 项` : '';
-    $('footer-meta').textContent =
-      `${stats.timezone} · 已扫描 ${stats.scannedFiles} 个会话${pricingSuffix} · 更新于 ${updated}`;
+    const pricingSuffix = overrideCnt > 0 ? T(` · 自定义定价 ${overrideCnt} 项`, ` · ${overrideCnt} custom rates`) : '';
+    $('footer-meta').textContent = T(
+      `${stats.timezone} · 已扫描 ${stats.scannedFiles} 个会话${pricingSuffix} · 更新于 ${updated}`,
+      `${stats.timezone} · ${stats.scannedFiles} sessions scanned${pricingSuffix} · Updated ${updated}`
+    );
   }
 
   // Pricing Configuration Modal
@@ -2545,9 +2757,75 @@
     fetchConversationContext({ force: true });
   });
 
+  $('btn-lang')?.addEventListener('click', () => {
+    state.userOverrodeLang = true;
+    state.lang = state.lang === 'zh' ? 'en' : 'zh';
+    render();
+  });
+
+  $('btn-copy-md')?.addEventListener('click', async () => {
+    const btn = $('btn-copy-md');
+    if (!btn || !window.__TOKEN_TRACKER_MCP__?.copyMarkdown) return;
+    const prev = btn.textContent;
+    btn.textContent = '…';
+    try {
+      const ok = await window.__TOKEN_TRACKER_MCP__.copyMarkdown({
+        mode: 'stats',
+        lang: state.lang,
+        range: state.range,
+        date: state.selectedDate || undefined,
+        model: state.selectedModel || undefined,
+        workspace: state.selectedWorkspace || undefined,
+        source: state.selectedSource || undefined,
+        search: state.searchQuery || undefined,
+      });
+      if (ok) {
+        btn.textContent = '✓';
+        setTimeout(() => {
+          btn.textContent = prev;
+        }, 1300);
+        return;
+      }
+    } finally {
+      if (btn.textContent === '…') btn.textContent = prev;
+    }
+  });
+
+  $('btn-ctx-copy-md')?.addEventListener('click', async () => {
+    const btn = $('btn-ctx-copy-md');
+    if (!btn || !window.__TOKEN_TRACKER_MCP__?.copyMarkdown) return;
+    const prev = btn.textContent;
+    btn.textContent = '…';
+    try {
+      const ok = await window.__TOKEN_TRACKER_MCP__.copyMarkdown({
+        mode: 'context',
+        lang: state.lang,
+        conversationId: state.contextData?.conversationId || state.contextConvId || undefined,
+      });
+      if (ok) {
+        btn.textContent = '✓';
+        setTimeout(() => {
+          btn.textContent = prev;
+        }, 1300);
+        return;
+      }
+    } finally {
+      if (btn.textContent === '…') btn.textContent = prev;
+    }
+  });
+
   $('btn-ctx-refresh')?.addEventListener('click', () => {
     state.contextEtag = null;
     fetchConversationContext({ force: true });
+  });
+
+  window.__TOKEN_TRACKER_MCP__?.onLocaleChange?.((loc) => {
+    if (state.userOverrodeLang) return;
+    const next = String(loc || '').toLowerCase().startsWith('zh') ? 'zh' : 'en';
+    if (next !== state.lang) {
+      state.lang = next;
+      render();
+    }
   });
 
   $('btn-refresh').addEventListener('click', () => {
@@ -2571,6 +2849,7 @@
           date: state.selectedDate || undefined,
           model: state.selectedModel || undefined,
           workspace: state.selectedWorkspace || undefined,
+          source: state.selectedSource || undefined,
           search: state.searchQuery || undefined,
         });
       } finally {

@@ -8,10 +8,11 @@
     <a href="./README.md">English</a> &nbsp;|&nbsp; <strong>简体中文</strong>
   </p>
   <p>
-    <img src="https://img.shields.io/badge/Antigravity-Plugin%20%2B%20MCP%20App-2563eb?style=flat-square" alt="Antigravity MCP App" />
+    <a href="https://github.com/xzha0637-design/token-tracker/actions/workflows/ci.yml"><img src="https://github.com/xzha0637-design/token-tracker/actions/workflows/ci.yml/badge.svg" alt="CI Status" /></a>
+    <a href="https://github.com/xzha0637-design/token-tracker/releases"><img src="https://img.shields.io/github/v/release/xzha0637-design/token-tracker?style=flat-square&color=2563eb" alt="Latest Release" /></a>
     <img src="https://img.shields.io/badge/Runtime-Zero%20npm%20install-10b981?style=flat-square" alt="Zero Runtime Deps" />
-    <img src="https://img.shields.io/badge/Privacy-100%25%20Local%20Read--Only-6366f1?style=flat-square" alt="100% Local Read-Only" />
-    <img src="https://img.shields.io/badge/Platform-macOS%20%7C%20Linux%20%7C%20Windows-64748b?style=flat-square" alt="Cross Platform" />
+    <img src="https://img.shields.io/badge/i18n-EN%20%7C%20%E4%B8%AD%E6%96%87-8b5cf6?style=flat-square" alt="中英双语" />
+    <img src="https://img.shields.io/badge/Privacy-100%25%20Local%20Read--Only-6366f1?style=flat-square" alt="100% 本地只读" />
   </p>
 </div>
 
@@ -81,8 +82,11 @@ git clone https://github.com/xzha0637-design/token-tracker.git ~/.gemini/config/
 - **Codex 风格 30 天 `Token 活动` 热力图**：支持 **每天点阵 / 每周柱状 / 30 天累计曲线** 三视图，点击任意日期下钻该日 24 小时每小时分布。
 - **主对话 + Subagent 任务树 & 工作区归因**：自动汇总后台 Subagent / Swarm 分片到所属主会话下，按工作区目录统计消耗与缓存命中率，点击任一项目、模型或日期柱条即可联动筛选。
 - **自定义模型参考单价（按模型族去重 & 价格降序）**：内置 Google AI Studio / Anthropic 官方标准参考价，点击顶栏 **「定价」** 即可可视化修改并热生效至 `${PLUGIN_DATA}/pricing.json`。
-- **高性能增量磁盘缓存 + O(1) 轮询**：持久化增量缓存至 `${PLUGIN_DATA}/transcript-cache-v2.json`，仅重扫变动文件；未变更时 5 秒轮询 `O(1)` 毫秒级返回。
-- **内置每日 9:00 早报 Automation & 零依赖 CLI**：自带定时任务 `Token Tracker 每日早报`、一键 CSV 导出与全功能 CLI（`--today` / `--days 7` / `--context` / `--daily-digest`）。
+- **自动中英双语界面（i18n）**：自动跟随宿主语言 `locale` 切换，并在顶栏提供 `EN / 中文` 一键切换，覆盖完整看板、Context Monitor、内联卡片与 `/context` 秒出 Hook。
+- **多端来源区分 & 跨 Agent 聚合**：支持按 **Antigravity App / IDE / CLI** 筛选，并自动只读聚合本机 **Claude Code**（`~/.claude/projects`）与 **OpenAI Codex CLI**（`~/.codex/sessions`）账本。
+- **一键复制 Markdown 复盘（`MD`）& 导出 CSV**：支持一键复制当前筛选看板或单会话上下文诊断的 Markdown 摘要，方便直接粘贴到日报、Notion 或飞书。
+- **高性能增量磁盘缓存 + O(1) 轮询**：持久化增量缓存至 `${PLUGIN_DATA}/transcript-cache-v3.json`，未变更时 5 秒轮询 `O(1)` 毫秒级返回。
+- **内置每日 9:00 早报 Automation & `agy` CLI `statusLine`**：自带定时早报任务，并提供 Antigravity CLI（`agy`）底部单行 24-bit 彩色状态栏。
 
 ---
 
@@ -122,23 +126,35 @@ git clone https://github.com/xzha0637-design/token-tracker.git ~/.gemini/config/
 
 ---
 
-## 💻 CLI 命令行用法
+## 💻 CLI 命令行用法与 `agy` 底部 `statusLine`
 
 ```bash
-# 查看今日各模型消耗
-node ~/.gemini/config/plugins/token-tracker/scripts/token_stats.mjs --today
+# Antigravity CLI (agy) 单行 24-bit 彩色状态条（支持 pill / bar / compact）
+node ~/.gemini/config/plugins/token-tracker/scripts/statusline.mjs --style pill
 
-# 查看最近 7 天（按日 × 模型明细）
-node ~/.gemini/config/plugins/token-tracker/scripts/token_stats.mjs --days 7
+# 查看当前会话上下文窗口与掉缓存诊断（支持 --lang zh|en）
+node ~/.gemini/config/plugins/token-tracker/scripts/token_stats.mjs --context
+
+# 查看今日各模型消耗（或按客户端/工具来源筛选）
+node ~/.gemini/config/plugins/token-tracker/scripts/token_stats.mjs --today
+node ~/.gemini/config/plugins/token-tracker/scripts/token_stats.mjs --days 7 --source codex-cli
 
 # 生成昨日日报（含环比前日变化与 Top 5 会话）
 node ~/.gemini/config/plugins/token-tracker/scripts/token_stats.mjs --daily-digest
 
-# 指定日期导出结构化 JSON
-node ~/.gemini/config/plugins/token-tracker/scripts/token_stats.mjs --date 2026-11-27 --json
-
 # 导出全部历史 CSV
 node ~/.gemini/config/plugins/token-tracker/scripts/token_stats.mjs --all --csv
+```
+
+在 **Antigravity CLI（`agy`）** 中开启底部常驻状态栏：将以下配置加入 `~/.gemini/antigravity-cli/settings.json`：
+
+```json
+{
+  "statusLine": {
+    "type": "command",
+    "command": "node ~/.gemini/config/plugins/token-tracker/scripts/statusline.mjs --style pill"
+  }
+}
 ```
 
 ---

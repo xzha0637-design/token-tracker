@@ -8,10 +8,11 @@
     <strong>English</strong> &nbsp;|&nbsp; <a href="./README.zh-CN.md">简体中文</a>
   </p>
   <p>
-    <img src="https://img.shields.io/badge/Antigravity-Plugin%20%2B%20MCP%20App-2563eb?style=flat-square" alt="Antigravity MCP App" />
+    <a href="https://github.com/xzha0637-design/token-tracker/actions/workflows/ci.yml"><img src="https://github.com/xzha0637-design/token-tracker/actions/workflows/ci.yml/badge.svg" alt="CI Status" /></a>
+    <a href="https://github.com/xzha0637-design/token-tracker/releases"><img src="https://img.shields.io/github/v/release/xzha0637-design/token-tracker?style=flat-square&color=2563eb" alt="Latest Release" /></a>
     <img src="https://img.shields.io/badge/Runtime-Zero%20npm%20install-10b981?style=flat-square" alt="Zero Runtime Deps" />
+    <img src="https://img.shields.io/badge/i18n-EN%20%7C%20%E4%B8%AD%E6%96%87-8b5cf6?style=flat-square" alt="Bilingual EN/ZH" />
     <img src="https://img.shields.io/badge/Privacy-100%25%20Local%20Read--Only-6366f1?style=flat-square" alt="100% Local Read-Only" />
-    <img src="https://img.shields.io/badge/Platform-macOS%20%7C%20Linux%20%7C%20Windows-64748b?style=flat-square" alt="Cross Platform" />
   </p>
 </div>
 
@@ -82,8 +83,11 @@ git clone https://github.com/xzha0637-design/token-tracker.git ~/.gemini/config/
 - **Adaptive Wide 2-Column Layout**: Automatically switches to a 2-column desktop analytics grid on wide viewports (`>= 1100px`) while folding gracefully into a compact single column in narrow side panels.
 - **Parent + Subagent Session Trees & Workspace Attribution**: Groups background subagent & Swarm shard transcripts under their root conversation and aggregates cost & cache hit rate by workspace directory.
 - **Configurable Model Pricing**: Single source of truth in `token_stats.mjs`, grouped by model family & sorted high-to-low in the in-app **定价 (Pricing)** editor, persisted to `${PLUGIN_DATA}/pricing.json` with live hot-reload.
-- **Fast Incremental Disk Cache + O(1) Polling**: Persists parsed summaries to `${PLUGIN_DATA}/transcript-cache-v2.json` and short-circuits unchanged polls in ~5 ms even with 1,200+ sessions.
-- **Built-in Daily 9:00 AM Automation & CLI**: Ships with a scheduled daily digest automation (`Token Tracker 每日早报`), CSV export, and zero-dependency CLI (`--today`, `--days 7`, `--context`, `--daily-digest`).
+- **Bilingual UI & Hook (`EN / 中文`)**: Automatically follows your Antigravity host `locale`, with an instant topbar toggle (`EN / 中文`) across the Dashboard, Context Monitor, Inline Cards, and `/context` hook.
+- **Client Source & Cross-Agent Aggregation**: Filters by **Antigravity App / IDE / CLI** and automatically aggregates local **Claude Code** (`~/.claude/projects`) and **OpenAI Codex CLI** (`~/.codex/sessions`) sessions in read-only mode when present.
+- **One-Click Markdown Copy (`MD`) & CSV Export**: Copy filtered Dashboard summaries or single-session Context Forensics Markdown straight to your clipboard, or export standard CSV.
+- **Fast Incremental Disk Cache + O(1) Polling**: Persists parsed summaries to `${PLUGIN_DATA}/transcript-cache-v3.json` and short-circuits unchanged polls in ~5 ms even with 1,200+ sessions.
+- **Built-in Daily 9:00 AM Automation & `agy` CLI `statusLine`**: Ships with a scheduled daily digest automation (`Token Tracker 每日早报`) and a single-line 24-bit ANSI status bar for Antigravity CLI (`agy`).
 
 ---
 
@@ -123,23 +127,35 @@ git clone https://github.com/xzha0637-design/token-tracker.git ~/.gemini/config/
 
 ---
 
-## 💻 CLI Usage
+## 💻 CLI Usage & `agy` `statusLine`
 
 ```bash
-# Today's usage by model
-node ~/.gemini/config/plugins/token-tracker/scripts/token_stats.mjs --today
+# Instant single-line 24-bit ANSI statusLine for Antigravity CLI (agy)
+node ~/.gemini/config/plugins/token-tracker/scripts/statusline.mjs --style pill
 
-# Last 7 days (daily × model breakdown)
-node ~/.gemini/config/plugins/token-tracker/scripts/token_stats.mjs --days 7
+# Active conversation context window & cache-drop forensics (EN or ZH)
+node ~/.gemini/config/plugins/token-tracker/scripts/token_stats.mjs --context --lang en
+
+# Today's usage by model (or filter by client source)
+node ~/.gemini/config/plugins/token-tracker/scripts/token_stats.mjs --today
+node ~/.gemini/config/plugins/token-tracker/scripts/token_stats.mjs --days 7 --source claude-code
 
 # Yesterday's digest (day-over-day delta + Top 5 sessions)
 node ~/.gemini/config/plugins/token-tracker/scripts/token_stats.mjs --daily-digest
 
-# Structured JSON for a specific date
-node ~/.gemini/config/plugins/token-tracker/scripts/token_stats.mjs --date 2026-11-27 --json
-
 # Export all history to CSV
 node ~/.gemini/config/plugins/token-tracker/scripts/token_stats.mjs --all --csv
+```
+
+To enable the persistent bottom status bar inside **Antigravity CLI (`agy`)**, add to `~/.gemini/antigravity-cli/settings.json`:
+
+```json
+{
+  "statusLine": {
+    "type": "command",
+    "command": "node ~/.gemini/config/plugins/token-tracker/scripts/statusline.mjs --style pill"
+  }
+}
 ```
 
 ---
