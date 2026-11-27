@@ -1489,3 +1489,146 @@ html, body {
   border-color: color-mix(in srgb, var(--tt-primary) 45%, transparent);
   color: var(--tt-primary);
 }
+
+/* -------------------------------------------------------------------------
+   5h / Weekly Quota Reference Bars & Calibrator Modal
+   ------------------------------------------------------------------------- */
+.quota-bars {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--tt-divider);
+  cursor: pointer;
+}
+
+@media (max-width: 440px) {
+  .quota-bars {
+    grid-template-columns: 1fr;
+  }
+}
+
+.quota-bar-item {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.quota-bar-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.quota-bar-label {
+  color: var(--tt-fg-muted);
+  white-space: nowrap;
+}
+
+.quota-bar-val {
+  font-weight: 600;
+  color: var(--tt-fg-2);
+  white-space: nowrap;
+}
+
+.quota-track {
+  width: 100%;
+  height: 5px;
+  border-radius: 999px;
+  background: var(--tt-subtle);
+  overflow: hidden;
+}
+
+.quota-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: var(--tt-primary);
+  transition: width 0.25s ease;
+}
+
+.quota-fill.warn {
+  background: #f59e0b;
+}
+
+.quota-fill.danger {
+  background: #ef4444;
+}
+
+.modal-card-sm {
+  max-width: 500px;
+}
+
+.quota-form-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.quota-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 11.5px;
+  color: var(--tt-fg-2);
+}
+
+.quota-field:last-child {
+  grid-column: 1 / -1;
+}
+
+.cal-box {
+  margin-top: 14px;
+  padding: 11px 12px;
+  border-radius: 10px;
+  background: var(--tt-subtle);
+  border: 1px solid var(--tt-divider);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.cal-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.cal-title {
+  font-size: 12px;
+  font-weight: 650;
+}
+
+.cal-hint {
+  font-size: 11px;
+  color: var(--tt-fg-muted);
+  line-height: 1.4;
+}
+
+.cal-row {
+  display: grid;
+  grid-template-columns: 48px repeat(3, minmax(0, 1fr));
+  gap: 6px;
+  align-items: center;
+}
+
+.cal-row-label {
+  font-size: 11.5px;
+  font-weight: 550;
+  color: var(--tt-fg-2);
+}
+
+.cal-result {
+  font-size: 11px;
+  color: var(--tt-primary);
+  line-height: 1.45;
+  font-variant-numeric: tabular-nums;
+}
+
+:root[data-theme="dark"] .cal-result {
+  color: #60a5fa;
+}

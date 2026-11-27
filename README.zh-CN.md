@@ -79,7 +79,8 @@ git clone https://github.com/xzha0637-design/token-tracker.git ~/.gemini/config/
 - **自适应宽屏双栏布局**：在左侧栏全屏或最大化面板（`>= 1100px`）自动切换为双栏分析布局，一屏纵览热力图、总览 KPI、趋势图与模型分布；在窄侧边栏自动折叠为单列。
 - **主对话 + Subagent 任务树归因**：自动把后台 Subagent / Swarm 分片汇总到所属主会话下，直观对比主对话与 Subagent 占比，支持按标题、角色、项目实时搜索。
 - **工作区 / 项目维度统计**：自动按项目目录汇总消耗，点击任一项目、模型或日期柱条即可联动筛选全盘数据。
-- **自定义模型参考单价（按价格从高到低排序）**：内置 Google AI Studio / Anthropic 官方标准参考价，点击顶栏 **「定价」** 即可可视化修改或新增模型规则，自动持久化至 `${PLUGIN_DATA}/pricing.json` 并立即重算。
+- **5h / 周参考额度进度条 + 自动反算校准器**：点击顶栏 **「额度」** 可配置每 5 小时与每周参考预算水位条，支持直接输入 Antigravity Settings 中的剩余 `%` 与刷新倒计时，自动结合本地流水反算 100% 满额并保存至 `${PLUGIN_DATA}/quota.json`。
+- **自定义模型参考单价（按模型系列去重、按价格从高到低排序）**：内置 Google AI Studio / Anthropic 官方标准参考价，点击顶栏 **「定价」** 即可可视化修改或新增模型规则，自动持久化至 `${PLUGIN_DATA}/pricing.json` 并立即重算。
 - **高性能增量磁盘缓存 + O(1) 轮询**：解析结果持久化缓存至 `${PLUGIN_DATA}/transcript-cache-v1.json`，仅增量解析变动文件；后台 5 秒同步在日志未变化时 `O(1)` 毫秒级返回。
 - **内置每日 9:00 早报 Automation**：自带定时任务 `Token Tracker 每日早报`（`CRON_TZ=Asia/Shanghai 0 9 * * *`），在 Antigravity 的 **Automations** 页面一键开启即可每天自动渲染昨日交互卡片与环比日报。
 - **一键导出 CSV & 零依赖 CLI**：支持按当前筛选导出标准 CSV，或在终端直接查询。

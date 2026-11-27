@@ -216,12 +216,39 @@ async function savePricing(models = {}) {
   return !result?.isError;
 }
 
+async function saveQuota(cfg = {}) {
+  const connected = await connectPromise;
+  if (!connected) return false;
+  const result = await app.callServerTool({
+    name: 'save_quota_config',
+    arguments: cfg,
+  });
+  return !result?.isError;
+}
+
+async function calibrateQuota(input = {}) {
+  const connected = await connectPromise;
+  if (!connected) return null;
+  const clean = {};
+  for (const [k, v] of Object.entries(input)) {
+    if (v !== undefined && v !== null && v !== '') clean[k] = v;
+  }
+  const result = await app.callServerTool({
+    name: 'calibrate_quota',
+    arguments: clean,
+  });
+  if (result?.isError) return null;
+  return result?.structuredContent || null;
+}
+
 window.__TOKEN_TRACKER_MCP__ = {
   isMcpApp: true,
   app,
   ready: connectPromise,
   exportCsv,
   savePricing,
+  saveQuota,
+  calibrateQuota,
   copyText,
   onInitialArgs(fn) {
     applyInitialArgsFn = fn;

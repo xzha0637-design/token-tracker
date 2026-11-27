@@ -935,6 +935,65 @@
 
     $('kpi-output-value').textContent = fmtShortTok(t.outputTokens);
     $('kpi-output-sub').textContent = `${fmtNum(t.calls)} 次调用`;
+
+    renderQuotaBars(stats);
+  }
+
+  function renderQuotaBars(stats) {
+    const el = $('quota-bars');
+    if (!el) return;
+    const q = stats.quota || {};
+    const l5 = Number(q.limit5hUsd) || 0;
+    const lw = Number(q.limitWeeklyUsd) || 0;
+    const qBtn = $('btn-quota');
+    if (qBtn) {
+      qBtn.classList.toggle('has-override', l5 > 0 || lw > 0);
+    }
+    if (l5 <= 0 && lw <= 0) {
+      el.classList.add('hidden');
+      el.innerHTML = '';
+      return;
+    }
+
+    const useGemini = q.pool !== 'all';
+    const b5 = useGemini ? stats.rolling5hGemini || stats.rolling5h : stats.rolling5h;
+    const b7 = useGemini ? stats.rolling7dGemini || stats.rolling7d : stats.rolling7d;
+    const spent5 = b5?.estCostUsd || 0;
+    const spent7 = b7?.estCostUsd || 0;
+    const poolTag = useGemini ? 'Gemini' : '全模型';
+
+    const buildBar = (label, spent, limit) => {
+      if (limit <= 0) return '';
+      const pct = Math.min(100, (spent / limit) * 100);
+      const rawPct = (spent / limit) * 100;
+      const cls = rawPct >= 90 ? ' danger' : rawPct >= 70 ? ' warn' : '';
+      return `
+        <div class="quota-bar-item">
+          <div class="quota-bar-head">
+            <span class="quota-bar-label">${escapeHtml(label)}</span>
+            <span class="quota-bar-val">${fmtUsd(spent)} / ${fmtUsd(limit)} (${rawPct.toFixed(1)}%)</span>
+          </div>
+          <div class="quota-track">
+            <div class="quota-fill${cls}" style="width:${Math.max(1.5, pct).toFixed(1)}%"></div>
+          </div>
+        </div>
+      `;
+    };
+
+    const html = [
+      buildBar(`5h 参考水位 (${poolTag})`, spent5, l5),
+      buildBar(`近 7 天水位 (${poolTag})`, spent7, lw),
+    ]
+      .filter(Boolean)
+      .join('');
+
+    if (!html) {
+      el.classList.add('hidden');
+      el.innerHTML = '';
+      return;
+    }
+    el.innerHTML = html;
+    el.classList.remove('hidden');
   }
 
   // -------------------------------------------------------------------------
@@ -1864,6 +1923,127 @@
       closePricingModal();
     } else if (statusEl) {
       statusEl.textContent = '保存失败';
+    }
+  });
+
+  // Quota Reference & Reverse-Calibrator Modal
+  function openQuotaModal() {
+    const modal = $('quota-modal');
+    if (!modal || !state.stats) return;
+    const q = state.stats.quota || {};
+    const pathEl = $('quota-path-hint');
+    if (pathEl && q.path) pathEl.textContent = `配置文件：${q.path}`;
+    $('quota-limit-5h').value = q.limit5hUsd > 0 ? String(q.limit5hUsd) : '';
+    $('quota-limit-weekly').value = q.limitWeeklyUsd > 0 ? String(q.limitWeeklyUsd) : '';
+    $('quota-pool').value = q.pool === 'all' ? 'all' : 'gemini';
+    $('quota-status').textContent = '';
+    const calRes = $('cal-result');
+    if (calRes) {
+      calRes.textContent = '';
+      calRes.classList.add('hidden');
+    }
+    modal.classList.remove('hidden');
+  }
+
+  function closeQuotaModal() {
+    $('quota-modal')?.classList.add('hidden');
+  }
+
+  $('btn-quota')?.addEventListener('click', openQuotaModal);
+  $('quota-bars')?.addEventListener('click', openQuotaModal);
+  $('btn-quota-close')?.addEventListener('click', closeQuotaModal);
+  $('quota-modal')?.addEventListener('click', (ev) => {
+    if (ev.target === $('quota-modal')) closeQuotaModal();
+  });
+
+  $('btn-quota-calibrate')?.addEventListener('click', async () => {
+    if (!window.__TOKEN_TRACKER_MCP__?.calibrateQuota) return;
+    const calRes = $('cal-result');
+    const pool = $('quota-pool').value === 'all' ? 'all' : 'gemini';
+    const payload = { pool };
+
+    const r5 = $('cal-5h-rem').value.trim();
+    const h5 = Number($('cal-5h-hrs').value || 0);
+    const m5 = Number($('cal-5h-min').value || 0);
+    if (r5 !== '') {
+      payload.remaining5hPct = Number(r5);
+      payload.refresh5hMinutes = h5 * 60 + m5;
+    }
+
+    const rw = $('cal-wk-rem').value.trim();
+    const dw = Number($('cal-wk-days').value || 0);
+    const hw = Number($('cal-wk-hrs').value || 0);
+    if (rw !== '') {
+      payload.remainingWeeklyPct = Number(rw);
+      payload.refreshWeeklyHours = dw * 24 + hw;
+    }
+
+    if (payload.remaining5hPct === undefined && payload.remainingWeeklyPct === undefined) {
+      if (calRes) {
+        calRes.textContent = '请至少填写 5h 或周窗口的剩余 % 与倒计时';
+        calRes.classList.remove('hidden');
+      }
+      return;
+    }
+
+    if (calRes) {
+      calRes.textContent = '正在按本地日志精确反算…';
+      calRes.classList.remove('hidden');
+    }
+
+    const res = await window.__TOKEN_TRACKER_MCP__.calibrateQuota(payload);
+    if (!res) {
+      if (calRes) calRes.textContent = '反算失败，请检查输入范围';
+      return;
+    }
+
+    const msgs = [];
+    if (res.estimate5h) {
+      $('quota-limit-5h').value = String(res.estimate5h.estimatedLimitUsd);
+      msgs.push(
+        `5h 窗口实耗 ${fmtUsd(res.estimate5h.spentUsd)} (占 ${res.estimate5h.usedPct}%) → 推算满额 ≈ ${fmtUsd(res.estimate5h.estimatedLimitUsd)}`
+      );
+    }
+    if (res.estimateWeekly) {
+      $('quota-limit-weekly').value = String(res.estimateWeekly.estimatedLimitUsd);
+      msgs.push(
+        `周窗口实耗 ${fmtUsd(res.estimateWeekly.spentUsd)} (占 ${res.estimateWeekly.usedPct}%) → 推算满额 ≈ ${fmtUsd(res.estimateWeekly.estimatedLimitUsd)}`
+      );
+    }
+    if (calRes) {
+      calRes.textContent =
+        msgs.length > 0 ? msgs.join('；') + '（已自动填入上方，点击保存生效）' : '对应时间窗口内暂无消耗记录，无法反算';
+    }
+  });
+
+  $('btn-quota-clear')?.addEventListener('click', async () => {
+    if (!window.__TOKEN_TRACKER_MCP__?.saveQuota) return;
+    $('quota-status').textContent = '正在隐藏…';
+    const ok = await window.__TOKEN_TRACKER_MCP__.saveQuota({
+      limit5hUsd: 0,
+      limitWeeklyUsd: 0,
+      pool: $('quota-pool').value === 'all' ? 'all' : 'gemini',
+    });
+    if (ok) {
+      await fetchStats({ force: true });
+      closeQuotaModal();
+    } else {
+      $('quota-status').textContent = '保存失败';
+    }
+  });
+
+  $('btn-quota-save')?.addEventListener('click', async () => {
+    if (!window.__TOKEN_TRACKER_MCP__?.saveQuota) return;
+    const limit5hUsd = Math.max(0, Number($('quota-limit-5h').value || 0));
+    const limitWeeklyUsd = Math.max(0, Number($('quota-limit-weekly').value || 0));
+    const pool = $('quota-pool').value === 'all' ? 'all' : 'gemini';
+    $('quota-status').textContent = '保存中…';
+    const ok = await window.__TOKEN_TRACKER_MCP__.saveQuota({ limit5hUsd, limitWeeklyUsd, pool });
+    if (ok) {
+      await fetchStats({ force: true });
+      closeQuotaModal();
+    } else {
+      $('quota-status').textContent = '保存失败';
     }
   });
 
