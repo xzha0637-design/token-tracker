@@ -1,0 +1,39 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        node-version: [20, 22]
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js ${{ matrix.node-version }}
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node-version }}
+          cache: npm
+          cache-dependency-path: mcp/package-lock.json
+
+      - name: Install MCP build dependencies & build bundles
+        working-directory: mcp
+        run: |
+          npm ci
+          npm run build
+
+      - name: Verify committed dist bundles are up to date
+        run: |
+          git diff --stat mcp/dist/
+          node --check mcp/dist/server.bundle.mjs
+
+      - name: Run full E2E verification suite
+        run: node scripts/verify_ci.mjs
