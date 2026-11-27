@@ -434,10 +434,15 @@ registerAppTool(
   async (args = {}) => {
     const statsMod = await getStatsModule();
     const ctx = await statsMod.analyzeConversationContext(args.conversationId || null);
-    // Keep persisted trajectory payload compact (<60 KB)
+    // Keep persisted trajectory payload compact (<60 KB) and model text brief for fast replies
     const compactSteps = Array.isArray(ctx.steps) ? ctx.steps.slice(-120) : [];
+    const c = ctx.context || {};
+    const topTool = ctx.activeToolBreakdown?.[0];
+    const conciseText = ctx.found
+      ? `Context Window (${ctx.modelDisplayName}): ${c.currentTokens.toLocaleString('en-US')} / ${c.effectiveLimit.toLocaleString('en-US')} (${(c.usedRatio * 100).toFixed(1)}%), remaining before compaction: ${c.remainingToCompact.toLocaleString('en-US')}, latest cache hit: ${(c.latestCacheHitRate * 100).toFixed(1)}%, compactions: ${c.compactionCount}.${topTool ? ` Top tool bloat: ${topTool.name} (${topTool.tokens.toLocaleString('en-US')} tok).` : ''} Interactive card rendered inline.`
+      : ctx.error || 'No transcript found.';
     return {
-      content: [{ type: 'text', text: statsMod.renderContextMarkdown(ctx) }],
+      content: [{ type: 'text', text: conciseText }],
       structuredContent: { ...ctx, steps: compactSteps, mode: 'inline' },
     };
   }

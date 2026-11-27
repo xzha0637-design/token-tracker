@@ -7,12 +7,21 @@ description: Inspect the active or specified Antigravity conversation's Context 
 
 Inspects local Antigravity transcripts (`transcript_full.jsonl` / `transcript.jsonl`) and local customization metadata in read-only mode to show exact context window usage, remaining capacity before auto-compaction, 10-category context proportions, active tool-result bloat, and step-by-step cache-drop diagnostics.
 
-## Preferred: Interactive Inline Card in Chat (MCP App)
+## Instant Mode vs. Interactive Card Mode
 
-When the `token-tracker_dashboard` MCP server is available in Antigravity:
+- **Instant Zero-Token Mode (`/context` or `/ctx`)**: Handled automatically by `hooks.json` (`PreInvocation`) in ~70 ms with **0 LLM calls and 0 tokens** — prints the visual progress bar, remaining tokens, 10-category table, top tool bloat, and anomaly summary right inside Chat.
+- **Interactive HTML/SVG Card Mode (`/context card`, `/context ui`, or natural-language questions)**: Call the MCP tool **immediately without reading any schema file first**:
 
-- Call **`show_context_window`** (optionally passing `{ conversationId: "<uuid-or-prefix>" }`, or omitting it to inspect the current active conversation) to render an **interactive Context Window & Forensics card directly inline inside chat** — complete with remaining capacity bar, 10-category color breakdown, top context-consuming tools, and cache-drop/compaction timeline.
-- If the user wants a **persistent live monitor right beside the chat** (without switching to the Plugins sidebar), call **`open_context_monitor`** or let them click the side-panel **`+`** button → **`Context Monitor`** (`aux_pane`).
+  ```json
+  call_mcp_tool(
+    ServerName="token-tracker_dashboard",
+    ToolName="show_context_window",
+    Arguments={}
+  )
+  ```
+  (Optionally pass `{"conversationId": "<uuid-or-prefix>"}` to inspect another conversation.)
+
+- **Always-On Side Panel (`aux_pane`)**: To pin a live auto-refreshing monitor beside Chat (0 LLM latency, refreshes every 4s), tell the user to click **`+` → `Context Monitor`** in the right-hand side panel (or call `open_context_monitor`).
 
 ## CLI Fallback
 
@@ -29,13 +38,7 @@ node ~/.gemini/config/plugins/token-tracker/scripts/token_stats.mjs --context 06
 node ~/.gemini/config/plugins/token-tracker/scripts/token_stats.mjs --context --json
 ```
 
-## Notes on Accuracy
+## Presenting Results (Keep It Fast!)
 
-- **Current context total (`input_tokens + cache_read_tokens`)**, **remaining tokens before auto-compaction (~512K for Gemini 4)**, and **Turn 1 static baseline total** are exact measurements from the transcript.
-- **Dynamic active-window categories** (Tool Results, Checkpoint Summary, Assistant Replies/Tool Calls, User Input, System/Subagent Messages, Errors) are computed from `transcript_full.jsonl` after the last `CHECKPOINT` and normalized strictly to exact total tokens.
-- **Static baseline sub-splits** (`Skills 索引`, `MCP 工具列表`, `User Rules`, remainder as `System Prompt & 内置工具`) are estimated from local installed configuration files and labeled as estimates.
-
-## Presenting Results
-
-1. When `show_context_window` has rendered the inline card, keep your text summary brief (current usage / remaining capacity, top 1–2 context drivers, and any notable cache drops or compactions).
-2. Mention that clicking **`+` → `Context Monitor`** in the Chat right-hand side panel pins this monitor side-by-side with live auto-refresh.
+1. **Skip reading the MCP schema file** — the exact arguments for `show_context_window` are `{}` or `{"conversationId": "..."}`. Call `call_mcp_tool` directly on your very first step!
+2. After `show_context_window` renders the interactive inline card, reply in **1–2 concise sentences only** (do NOT repeat the full breakdown table in prose).

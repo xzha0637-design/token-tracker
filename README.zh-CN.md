@@ -49,7 +49,7 @@
 | :--- | :--- | :--- |
 | **🖥️ 左侧栏全屏看板** (`global`) | 左侧栏 **Plugins → Token Tracker** | 双栏全屏查看热力图、趋势、上下文诊断、工具/思考占比与项目账单 |
 | **🧭 Chat 右侧同屏上下文监控** (`aux_pane`) | Chat 右侧面板 **`+` → Context Monitor**（可右键 **Pin Tab** 固定） | **不离开对话界面**，边聊边实时查看剩余上下文、10 类占比与掉缓存曲线 |
-| **💬 Chat 内嵌 `/context` 与 `/token-usage` 卡片** (`inline`) | 在对话框随手输入 **`/context`** 或 **`/token-usage`** | 直接在消息流内渲染交互式上下文占比卡片或 Token 统计卡片 |
+| **💬 Chat 秒出 `/context` & 交互卡片** (`hook` + `inline`) | 输入 **`/context`**（~70ms、0 模型调用、0 Token 秒出！）或 **`/context card`** / **`/token-usage`** | 无需等待模型思考即可在聊天流秒看剩余上下文与 10 类占比，需要交互折线图时随时呼出卡片 |
 
 ---
 

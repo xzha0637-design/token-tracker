@@ -1,0 +1,11 @@
+{
+  "instant-context": {
+    "PreInvocation": [
+      {
+        "type": "command",
+        "command": "node ./scripts/context_hook.mjs",
+        "timeout": 5
+      }
+    ]
+  }
+}

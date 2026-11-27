@@ -1730,101 +1730,158 @@ function formatTimeShort(iso) {
 export async function analyzeConversationContext(targetConvId = null, options = {}) {
   reloadPricingOverridesIfNeeded();
   const appDirs = findAntigravityAppDirs();
-  const convMeta = await loadConversationMetadata(appDirs);
-  const lineageCache = new Map();
-  const getLineage = (id) => {
-    if (!lineageCache.has(id)) {
-      lineageCache.set(id, resolveRootAndWorkspace(id, convMeta));
-    }
-    return lineageCache.get(id);
-  };
+  const reqId = typeof targetConvId === 'string' ? targetConvId.trim() : '';
+  const skipRecentList = Boolean(options.skipRecentList);
 
-  // Discover all transcript files (fast 1-statSync scan)
-  const candidates = [];
-  for (const appDir of appDirs) {
-    const product = basename(appDir);
-    const brainDir = join(appDir, 'brain');
-    let entries = [];
-    try {
-      entries = readdirSync(brainDir, { withFileTypes: true });
-    } catch {
-      continue;
+  let target = null;
+  let recentConversations = [];
+
+  // Ultra-fast O(1) path when exact conversationId (or transcriptPath) is known and we don't need the 35-item picker
+  if (skipRecentList && (options.transcriptPath || (reqId && reqId.length >= 16 && reqId !== 'latest' && reqId !== 'current'))) {
+    let logsDir = null;
+    let convId = reqId;
+    let product = 'antigravity';
+    if (options.transcriptPath && typeof options.transcriptPath === 'string') {
+      const tp = options.transcriptPath.trim();
+      if (existsSync(tp)) {
+        logsDir = join(tp, '..');
+        if (!convId) {
+          const m = /[/\\]brain[/\\]([^/\\]+)[/\\]/.exec(tp);
+          if (m) convId = m[1];
+        }
+      }
     }
-    for (const entry of entries) {
-      if (!entry.isDirectory()) continue;
-      const convId = entry.name;
-      const logsDir = join(brainDir, convId, '.system_generated', 'logs');
+    if (!logsDir && convId) {
+      for (const appDir of appDirs) {
+        const candidateLogs = join(appDir, 'brain', convId, '.system_generated', 'logs');
+        if (existsSync(join(candidateLogs, 'transcript.jsonl'))) {
+          logsDir = candidateLogs;
+          product = basename(appDir);
+          break;
+        }
+      }
+    }
+    if (logsDir) {
       const compactPath = join(logsDir, 'transcript.jsonl');
-      let st;
+      const fullPath = join(logsDir, 'transcript_full.jsonl');
+      let st = null;
+      let fullStat = null;
+      try { st = statSync(compactPath); } catch {}
+      try { fullStat = statSync(fullPath); } catch {}
+      if (st || fullStat) {
+        const wsPath = Array.isArray(options.workspacePaths) && options.workspacePaths[0] ? String(options.workspacePaths[0]) : '';
+        const wsName = wsPath ? basename(wsPath.replace(/[/\\]+$/, '')) : '';
+        target = {
+          convId: convId || 'current',
+          product,
+          compactPath: st ? compactPath : fullPath,
+          fullPath: fullStat ? fullPath : null,
+          mtimeMs: Math.max(st ? st.mtimeMs : 0, fullStat ? fullStat.mtimeMs : 0),
+          size: fullStat ? fullStat.size : st.size,
+          title: '',
+          isSubagent: false,
+          agentName: '',
+          parentId: '',
+          workspaceName: wsName,
+          workspacePath: wsPath,
+        };
+      }
+    }
+  }
+
+  if (!target) {
+    const convMeta = await loadConversationMetadata(appDirs);
+    const lineageCache = new Map();
+    const getLineage = (id) => {
+      if (!lineageCache.has(id)) {
+        lineageCache.set(id, resolveRootAndWorkspace(id, convMeta));
+      }
+      return lineageCache.get(id);
+    };
+
+    // Discover all transcript files (fast 1-statSync scan)
+    const candidates = [];
+    for (const appDir of appDirs) {
+      const product = basename(appDir);
+      const brainDir = join(appDir, 'brain');
+      let entries = [];
       try {
-        st = statSync(compactPath);
+        entries = readdirSync(brainDir, { withFileTypes: true });
       } catch {
         continue;
       }
-      const fullPath = join(logsDir, 'transcript_full.jsonl');
-      let fullStat = null;
-      try {
-        fullStat = statSync(fullPath);
-      } catch {}
-      const lineage = getLineage(convId);
-      const meta = convMeta.get(convId);
-      const isSubagent = lineage.isSubagent;
-      const title = isSubagent
-        ? meta?.title ||
-          (meta?.agentName ? `Subagent (${meta.agentName})` : '') ||
-          meta?.preview ||
-          `Subagent (${convId.slice(0, 8)})`
-        : meta?.title || meta?.preview || convId.slice(0, 12);
-      candidates.push({
-        convId,
-        product,
-        compactPath,
-        fullPath: fullStat ? fullPath : null,
-        mtimeMs: Math.max(st.mtimeMs, fullStat ? fullStat.mtimeMs : 0),
-        size: fullStat ? fullStat.size : st.size,
-        title,
-        isSubagent,
-        agentName: meta?.agentName || '',
-        parentId: meta?.parentId || '',
-        workspaceName: lineage.workspace?.name || '',
-        workspacePath: lineage.workspace?.path || '',
-      });
+      for (const entry of entries) {
+        if (!entry.isDirectory()) continue;
+        const convId = entry.name;
+        const logsDir = join(brainDir, convId, '.system_generated', 'logs');
+        const compactPath = join(logsDir, 'transcript.jsonl');
+        let st;
+        try {
+          st = statSync(compactPath);
+        } catch {
+          continue;
+        }
+        const fullPath = join(logsDir, 'transcript_full.jsonl');
+        let fullStat = null;
+        try {
+          fullStat = statSync(fullPath);
+        } catch {}
+        const lineage = getLineage(convId);
+        const meta = convMeta.get(convId);
+        const isSubagent = lineage.isSubagent;
+        const title = isSubagent
+          ? meta?.title ||
+            (meta?.agentName ? `Subagent (${meta.agentName})` : '') ||
+            meta?.preview ||
+            `Subagent (${convId.slice(0, 8)})`
+          : meta?.title || meta?.preview || convId.slice(0, 12);
+        candidates.push({
+          convId,
+          product,
+          compactPath,
+          fullPath: fullStat ? fullPath : null,
+          mtimeMs: Math.max(st.mtimeMs, fullStat ? fullStat.mtimeMs : 0),
+          size: fullStat ? fullStat.size : st.size,
+          title,
+          isSubagent,
+          agentName: meta?.agentName || '',
+          parentId: meta?.parentId || '',
+          workspaceName: lineage.workspace?.name || '',
+          workspacePath: lineage.workspace?.path || '',
+        });
+      }
     }
-  }
 
-  candidates.sort((a, b) => b.mtimeMs - a.mtimeMs);
-  const recentConversations = candidates.slice(0, 35).map((c) => ({
-    conversationId: c.convId,
-    title: c.title,
-    workspaceName: c.workspaceName,
-    isSubagent: c.isSubagent,
-    lastAt: new Date(c.mtimeMs).toISOString(),
-  }));
+    candidates.sort((a, b) => b.mtimeMs - a.mtimeMs);
+    recentConversations = candidates.slice(0, 35).map((c) => ({
+      conversationId: c.convId,
+      title: c.title,
+      workspaceName: c.workspaceName,
+      isSubagent: c.isSubagent,
+      lastAt: new Date(c.mtimeMs).toISOString(),
+    }));
 
-  if (candidates.length === 0) {
-    return {
-      found: false,
-      error: '未找到本地 Antigravity 对话日志',
-      recentConversations: [],
-    };
-  }
+    if (candidates.length === 0) {
+      return {
+        found: false,
+        error: '未找到本地 Antigravity 对话日志',
+        recentConversations: [],
+      };
+    }
 
-  const reqId = typeof targetConvId === 'string' ? targetConvId.trim() : '';
-  let target = null;
-  if (reqId && reqId !== 'latest' && reqId !== 'current') {
-    target =
-      candidates.find((c) => c.convId === reqId) ||
-      candidates.find((c) => c.convId.startsWith(reqId));
-  }
-  if (!target) {
-    // Default to the most recently updated main (non-subagent) conversation, falling back to latest overall
-    const latestMain = candidates.find((c) => !c.isSubagent);
-    const latestOverall = candidates[0];
-    // Prefer latestMain if it was updated within 6 hours of latestOverall (or always if no reqId)
-    target =
-      latestMain && latestOverall.mtimeMs - latestMain.mtimeMs < 6 * 3600 * 1000
-        ? latestMain
-        : latestOverall;
+    if (reqId && reqId !== 'latest' && reqId !== 'current') {
+      target =
+        candidates.find((c) => c.convId === reqId) ||
+        candidates.find((c) => c.convId.startsWith(reqId));
+    }
+    if (!target) {
+      const latestMain = candidates.find((c) => !c.isSubagent);
+      const latestOverall = candidates[0];
+      target =
+        latestMain && latestOverall.mtimeMs - latestMain.mtimeMs < 6 * 3600 * 1000
+          ? latestMain
+          : latestOverall;
+    }
   }
 
   const etag = `ctx1:${target.convId}:${Math.floor(target.mtimeMs)}:${target.size}:${Math.floor(pricingState.mtimeMs)}`;
@@ -2483,6 +2540,80 @@ export function renderContextMarkdown(ctx) {
       `缓存骤降 **${ac.cache_drop}** 次 · 静默超时 **${ac.idle_ttl_miss}** 次 · 切模型 **${ac.model_switch}** 次 · 上下文压缩 **${ac.compaction}** 次 · 报错 **${ac.error}** 次`
     );
   }
+  return lines.join('\n');
+}
+
+const CAT_ICONS = {
+  tool_results: '🔵',
+  assistant: '🟢',
+  system_tools: '🟣',
+  checkpoint: '🟠',
+  skills: '🔮',
+  user_input: '🩵',
+  mcp_catalog: '🩷',
+  system_subagent: '🟧',
+  user_rules: '🟩',
+  errors: '🔴',
+};
+
+export function renderInstantContextCard(ctx) {
+  if (!ctx || !ctx.found) {
+    return `> **Context Monitor** · ${ctx?.error || '当前会话尚无模型调用记录（发送第一条消息后再试）。'}`;
+  }
+  const c = ctx.context;
+  const pct = (c.usedRatio * 100).toFixed(1);
+  const barLen = 20;
+  const filled = Math.max(0, Math.min(barLen, Math.round(c.usedRatio * barLen)));
+  const bar = '█'.repeat(filled) + '░'.repeat(barLen - filled);
+  const statusIcon = c.usedRatio >= 0.85 ? '🔴' : c.usedRatio >= 0.7 ? '🟠' : '🟢';
+
+  const lines = [];
+  lines.push(
+    `### ${statusIcon} 上下文窗口 · \`${ctx.modelDisplayName}\`（\`${ctx.conversationId.slice(0, 8)}\`${ctx.workspaceName ? ` · 📁 ${ctx.workspaceName}` : ''}）`
+  );
+  lines.push('');
+  lines.push(
+    `\`${bar}\` **${fmtShort(c.currentTokens)}** / ${fmtShort(c.effectiveLimit)} (**${pct}%**) · 距自动压缩还剩 **${fmtShort(c.remainingToCompact)}**`
+  );
+  lines.push(
+    `原生窗口 \`${fmtShort(c.apiWindow)}\` · 最新缓存命中 **${fmtPct(c.latestCacheHitRate)}** · 已压缩 **${c.compactionCount}** 次 · 峰值 \`${fmtShort(c.peakContextTokens)}\``
+  );
+  lines.push('');
+  lines.push('| 分类 | Token | 占当前 | 占压缩线 | 说明 |');
+  lines.push('| :--- | ---: | ---: | ---: | :--- |');
+  for (const b of ctx.breakdown) {
+    if (b.tokens <= 0 && b.key !== 'user_rules') continue;
+    const icon = CAT_ICONS[b.key] || '▫️';
+    const est = b.estimated ? ' _(估算)_' : '';
+    lines.push(
+      `| ${icon} ${b.label}${est} | **${fmtShort(b.tokens)}** | ${fmtPct(b.shareOfContext)} | ${fmtPct(b.shareOfLimit)} | ${b.detail || '—'} |`
+    );
+  }
+  if (ctx.activeToolBreakdown.length > 0) {
+    const topStr = ctx.activeToolBreakdown
+      .slice(0, 5)
+      .map((t) => `\`${t.name}\` ${fmtShort(t.tokens)} (${fmtPct(t.shareOfContext)})`)
+      .join(' · ');
+    lines.push('');
+    lines.push(`**工具返回 Top**：${topStr}`);
+  }
+  const ac = ctx.anomalyCounts;
+  const totalAnom = ac.cache_drop + ac.idle_ttl_miss + ac.model_switch + ac.compaction + ac.error;
+  if (totalAnom > 0) {
+    const parts = [];
+    if (ac.cache_drop) parts.push(`🔴 缓存骤降 **${ac.cache_drop}**`);
+    if (ac.idle_ttl_miss) parts.push(`🟠 静默超时 **${ac.idle_ttl_miss}**`);
+    if (ac.model_switch) parts.push(`🟣 切模型 **${ac.model_switch}**`);
+    if (ac.compaction) parts.push(`🟡 压缩 **${ac.compaction}**`);
+    if (ac.error) parts.push(`⚠️ 报错 **${ac.error}**`);
+    lines.push(`**异常诊断**：${parts.join(' · ')}`);
+  } else {
+    lines.push('**异常诊断**：✓ 无掉缓存或报错异常');
+  }
+  lines.push('');
+  lines.push(
+    '_⚡ 本地 0 Token 秒出（未调用模型）· 输入 `/context card` 查看交互折线卡片，或右侧面板 `+` → `Context Monitor` 常驻同屏监控_'
+  );
   return lines.join('\n');
 }
 

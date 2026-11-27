@@ -49,7 +49,7 @@ When running multi-model workflows and parallel subagents in Antigravity, it's h
 | :--- | :--- | :--- |
 | **🖥️ Left Sidebar Full Page** (`global`) | Left sidebar → **Plugins → Token Tracker** | Wide 2-column analytics, Context Forensics, Tools & Thinking share, Workspaces |
 | **🧭 Chat Side Panel Context Monitor** (`aux_pane`) | Side panel **`+` → Context Monitor** (pin beside Chat) | Watching current conversation's remaining context, 10-category breakdown & cache drops live while chatting |
-| **💬 Inline `/context` & `/token-usage` Cards** (`inline`) | Type **`/context`** or **`/token-usage`** right in chat | Instant interactive Context Window breakdown or Token Usage summary card inside the chat stream |
+| **💬 Instant `/context` & Interactive Cards** (`hook` + `inline`) | Type **`/context`** (~70 ms, 0 LLM calls, 0 tokens!) or **`/context card`** / **`/token-usage`** right in chat | Instant local context breakdown without waiting for the model, or full interactive HTML chart cards on demand |
 
 ---
 
