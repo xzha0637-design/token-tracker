@@ -1,0 +1,19 @@
+{
+  "builtin": "schedule",
+  "args": [
+    "CRON_TZ=Asia/Shanghai 0 9 * * *",
+    "agentapi",
+    "new-conversation",
+    "--",
+    "生成昨天的 Antigravity 模型使用日报。请运行 `node ~/.gemini/config/plugins/token-tracker/scripts/token_stats.mjs --daily-digest` 获取昨天（Asia/Shanghai 时区）按模型拆分的完整 Token 读写统计（包含总 Token、不含缓存的新增 Token、新增输入、缓存读取及命中率、输出 Token、调用次数、环比前日变化，以及昨日高消耗会话 Top 5），并用清晰的中文 Markdown 日报格式呈现结果，同时简要提炼 2-3 条值得关注的使用洞察。如果昨日无使用记录，简短说明即可。"
+  ],
+  "restart_policy": "always",
+  "display_name": "Token Tracker 每日早报",
+  "description": "每天早上 9:00（Asia/Shanghai）自动统计昨日 Antigravity 各模型的 Token 消耗日报、环比变化与 Top 会话。",
+  "agent_permissions": {
+    "access_grants": [
+      "command(node ~/.gemini/config/plugins/token-tracker/scripts/token_stats.mjs)",
+      "read_file(~/.gemini/config/plugins/token-tracker/skills/token-usage/SKILL.md)"
+    ]
+  }
+}

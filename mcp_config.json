@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "dashboard": {
+      "command": "node",
+      "args": ["${PLUGIN_ROOT}/mcp/dist/server.bundle.mjs"]
+    }
+  }
+}

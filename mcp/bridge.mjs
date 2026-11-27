@@ -1,0 +1,228 @@
+/**
+ * MCP App client bridge for Token Tracker.
+ *
+ * Bundled with esbuild into dist/bridge.bundle.js and inlined before app.js
+ * inside the self-contained ui://token-tracker/dashboard.html resource.
+ */
+import {
+  App,
+  applyDocumentTheme,
+  applyHostStyleVariables,
+} from '@modelcontextprotocol/ext-apps';
+
+const app = new App({ name: 'Token Tracker', version: '1.0.0' }, {});
+
+let applyInitialArgsFn = null;
+let pendingInitialArgs = null;
+
+function applyHostCtx(ctx) {
+  if (!ctx) return;
+  if (ctx.theme === 'dark' || ctx.theme === 'light') {
+    applyDocumentTheme(ctx.theme);
+    document.documentElement.setAttribute('data-theme', ctx.theme);
+  }
+  if (ctx.styles?.variables) {
+    applyHostStyleVariables(ctx.styles.variables);
+  }
+}
+
+function handleInitialArgs(args) {
+  if (!args || typeof args !== 'object') return;
+  const hasFilter = Boolean(args.range || args.date || args.model);
+  if (!hasFilter) return;
+  if (typeof applyInitialArgsFn === 'function') {
+    applyInitialArgsFn(args);
+  } else {
+    pendingInitialArgs = args;
+  }
+}
+
+// Register handlers BEFORE calling app.connect() so no notification is missed.
+app.onhostcontextchanged = (ctx) => {
+  applyHostCtx(ctx);
+};
+
+app.ontoolinput = ({ arguments: args }) => {
+  handleInitialArgs(args);
+};
+
+app.ontoolresult = (result) => {
+  const sc = result?.structuredContent;
+  if (sc && typeof sc === 'object' && sc.initialArgs) {
+    handleInitialArgs(sc.initialArgs);
+  }
+};
+
+const connectPromise = app
+  .connect()
+  .then(() => {
+    const ctx = app.getHostContext();
+    applyHostCtx(ctx);
+    const caps = app.getHostCapabilities();
+    if (!caps?.message) {
+      document.documentElement.classList.add('mcp-global');
+    }
+    return true;
+  })
+  .catch((err) => {
+    console.error('[Token Tracker MCP App] connect failed:', err);
+    return false;
+  });
+
+function parseStatsArgs(urlStr) {
+  const u = new URL(urlStr, 'http://localhost');
+  const args = {};
+  for (const key of ['range', 'date', 'model', 'workspace', 'search', 'etag']) {
+    const val = u.searchParams.get(key);
+    if (val !== null && val !== '') {
+      args[key] = val;
+    }
+  }
+  return args;
+}
+
+async function mcpFetch(urlStr) {
+  const connected = await connectPromise;
+  if (!connected) {
+    return {
+      ok: false,
+      status: 503,
+      json: async () => ({ error: 'MCP App bridge not connected' }),
+    };
+  }
+
+  const u = new URL(urlStr, 'http://localhost');
+  if (u.pathname === '/api/stats') {
+    const args = parseStatsArgs(urlStr);
+    const result = await app.callServerTool({
+      name: 'get_token_stats',
+      arguments: args,
+    });
+    if (result?.isError) {
+      const msg = result.content?.[0]?.text || 'Failed to load token stats';
+      return {
+        ok: false,
+        status: 500,
+        json: async () => ({ error: msg }),
+      };
+    }
+    let payload = result?.structuredContent;
+    if (!payload) {
+      const text = result?.content?.find((c) => c.type === 'text')?.text;
+      if (text) payload = JSON.parse(text);
+    }
+    return {
+      ok: true,
+      status: 200,
+      json: async () => payload || {},
+    };
+  }
+
+  return {
+    ok: false,
+    status: 404,
+    json: async () => ({ error: `Unsupported endpoint: ${u.pathname}` }),
+  };
+}
+
+async function copyText(text) {
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch {
+    // Fall through to execCommand fallback
+  }
+  try {
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.style.position = 'fixed';
+    ta.style.opacity = '0';
+    document.body.appendChild(ta);
+    ta.focus();
+    ta.select();
+    const ok = document.execCommand('copy');
+    ta.remove();
+    return ok;
+  } catch {
+    return false;
+  }
+}
+
+async function exportCsv(opts = {}) {
+  const connected = await connectPromise;
+  if (!connected) return false;
+  const cleanArgs = {};
+  for (const [k, v] of Object.entries(opts)) {
+    if (v !== undefined && v !== null && v !== '') {
+      cleanArgs[k] = String(v);
+    }
+  }
+  const result = await app.callServerTool({
+    name: 'export_token_csv',
+    arguments: cleanArgs,
+  });
+  if (result?.isError) return false;
+  const sc = result?.structuredContent;
+  const csv = sc?.csv || result?.content?.find((c) => c.type === 'text')?.text || '';
+  const filename = sc?.filename || 'antigravity-tokens.csv';
+  if (!csv) return false;
+
+  // Prefer host-mediated downloadFile if advertised.
+  if (app.getHostCapabilities()?.downloadFile) {
+    try {
+      const dl = await app.downloadFile({
+        contents: [
+          {
+            type: 'resource',
+            resource: {
+              uri: `file:///${filename}`,
+              mimeType: 'text/csv',
+              text: csv,
+            },
+          },
+        ],
+      });
+      if (!dl?.isError) return true;
+    } catch {
+      // Fallback to Blob download below
+    }
+  }
+
+  try {
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
+    const blobUrl = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = blobUrl;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(blobUrl), 2000);
+    return true;
+  } catch {
+    return copyText(csv);
+  }
+}
+
+window.__TOKEN_TRACKER_MCP__ = {
+  isMcpApp: true,
+  app,
+  ready: connectPromise,
+  exportCsv,
+  copyText,
+  onInitialArgs(fn) {
+    applyInitialArgsFn = fn;
+    if (pendingInitialArgs) {
+      const args = pendingInitialArgs;
+      pendingInitialArgs = null;
+      fn(args);
+    }
+  },
+};
+
+// Expose the same fetch shim app.js already looks for on window.sidecar.
+window.sidecar = {
+  fetch: mcpFetch,
+};

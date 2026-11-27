@@ -1,0 +1,163 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Token Tracker</title>
+  <script src="/preload.js"></script>
+  <link rel="stylesheet" href="/styles.css?v=20261127_p0v5">
+</head>
+<body>
+  <div class="shell">
+    <!-- Minimalist Top Bar -->
+    <header class="topbar">
+      <div class="brand">
+        <span class="live-dot" id="live-dot" title="每 5 秒自动同步本地日志"></span>
+        <h1 class="brand-title">Token Tracker</h1>
+        <span class="live-label" id="live-text">Live</span>
+      </div>
+      <div class="topbar-right">
+        <button type="button" id="btn-refresh" class="icon-btn" title="刷新面板" aria-label="刷新">↻</button>
+        <button type="button" id="btn-export" class="icon-btn text-btn" title="导出当前筛选 CSV">CSV</button>
+      </div>
+    </header>
+
+    <main class="container">
+      <!-- 1. Standalone Codex-style Token Activity (Last 30 Days) -->
+      <section class="surface activity-section" id="activity-card" aria-label="最近 30 天 Token 活动">
+        <div class="section-bar">
+          <div class="section-title-group">
+            <h2 class="section-title">Token 活动</h2>
+            <span class="section-badge" id="activity-sub">近 30 天</span>
+          </div>
+          <div class="text-tabs" role="tablist" aria-label="活动视图" id="activity-mode-group">
+            <button type="button" role="tab" class="text-tab active" data-act-mode="daily" aria-selected="true">每天</button>
+            <button type="button" role="tab" class="text-tab" data-act-mode="weekly" aria-selected="false">每周</button>
+            <button type="button" role="tab" class="text-tab" data-act-mode="cumulative" aria-selected="false">累计总量</button>
+          </div>
+        </div>
+        <div id="activity-body" class="activity-canvas"></div>
+      </section>
+
+      <!-- 2. Unified Scope Toolbar + Hero Summary -->
+      <section class="surface hero-section">
+        <div class="scope-toolbar">
+          <div class="range-pills" role="group" aria-label="时间范围" id="range-group">
+            <button type="button" class="range-pill active" data-range="today">今日</button>
+            <button type="button" class="range-pill" data-range="7d">近 7 天</button>
+            <button type="button" class="range-pill" data-range="30d">近 30 天</button>
+            <button type="button" class="range-pill" data-range="all">全部</button>
+          </div>
+          <nav class="view-tabs" role="tablist" aria-label="分析视图">
+            <button type="button" role="tab" class="view-tab active" data-tab="overview" aria-selected="true">概览</button>
+            <button type="button" role="tab" class="view-tab" data-tab="workspaces" aria-selected="false">项目 <span class="count-pill" id="count-workspaces"></span></button>
+            <button type="button" role="tab" class="view-tab" data-tab="daily" aria-selected="false">按日 <span class="count-pill" id="count-daily"></span></button>
+            <button type="button" role="tab" class="view-tab" data-tab="sessions" aria-selected="false">会话 <span class="count-pill" id="count-sessions"></span></button>
+          </nav>
+        </div>
+
+        <div id="active-filters" class="filter-bar hidden"></div>
+
+        <div class="hero-body">
+          <div class="hero-main">
+            <div class="hero-caption-row">
+              <span class="hero-caption" id="kpi-primary-label">今日总消耗（含缓存）</span>
+              <div class="hero-pills-right">
+                <span class="burn-5h-pill hidden" id="burn-5h-pill" title="过去 5 小时滚动窗口消耗水位"></span>
+                <span class="role-split-pill hidden" id="role-split-pill"></span>
+              </div>
+            </div>
+            <div class="hero-number-row">
+              <span class="hero-number" id="kpi-primary-value">—</span>
+              <span class="hero-cost-inline" id="kpi-cost-inline"></span>
+              <span class="savings-pill hidden" id="kpi-savings-pill"></span>
+            </div>
+            <div class="hero-secondary-tag" id="kpi-primary-sub">加载中…</div>
+          </div>
+
+          <div class="hero-metrics">
+            <div class="metric-col">
+              <span class="metric-label">未缓存输入</span>
+              <span class="metric-val" id="kpi-input-value">—</span>
+              <span class="metric-sub" id="kpi-input-sub">Uncached</span>
+            </div>
+            <div class="metric-col">
+              <span class="metric-label">缓存读取</span>
+              <span class="metric-val" id="kpi-cache-value">—</span>
+              <span class="metric-sub" id="kpi-cache-sub">命中率 —</span>
+            </div>
+            <div class="metric-col">
+              <span class="metric-label">模型输出</span>
+              <span class="metric-val" id="kpi-output-value">—</span>
+              <span class="metric-sub" id="kpi-output-sub">— 次调用</span>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 3A. Overview Panel -->
+      <div id="tab-overview" class="tab-panel active">
+        <section class="surface">
+          <div class="section-bar">
+            <h2 class="section-title" id="chart-title">消耗趋势</h2>
+            <span class="section-hint" id="chart-hint">点击柱条筛选单日</span>
+          </div>
+          <div id="daily-chart" class="trend-chart"></div>
+        </section>
+
+        <section class="surface">
+          <div class="section-bar">
+            <h2 class="section-title">模型分布</h2>
+            <span class="section-hint">点击模型筛选</span>
+          </div>
+          <div id="model-spectrum" class="spectrum-bar"></div>
+          <div id="model-list" class="model-list"></div>
+        </section>
+      </div>
+
+      <!-- 3B. Workspaces / Projects Panel (P0-3) -->
+      <div id="tab-workspaces" class="tab-panel">
+        <section class="surface">
+          <div class="section-bar">
+            <h2 class="section-title">工作区 / 项目归因</h2>
+            <span class="section-hint">点击项目筛选全盘</span>
+          </div>
+          <div id="workspace-spectrum" class="spectrum-bar"></div>
+          <div id="workspace-list" class="model-list"></div>
+        </section>
+      </div>
+
+      <!-- 3C. Daily Panel -->
+      <div id="tab-daily" class="tab-panel">
+        <div id="daily-list" class="daily-stack"></div>
+      </div>
+
+      <!-- 3D. Top Sessions Panel (P0-1 Parent + Subagent Tree) -->
+      <div id="tab-sessions" class="tab-panel">
+        <section class="surface">
+          <div class="section-bar">
+            <div class="section-title-group">
+              <h2 class="section-title">高消耗会话</h2>
+              <span class="section-hint" id="sessions-hint">任务树聚合</span>
+            </div>
+            <div class="text-tabs" role="tablist" aria-label="会话聚合方式" id="session-mode-group">
+              <button type="button" role="tab" class="text-tab active" data-sess-mode="tree" aria-selected="true" title="将后台 Subagent 自动汇总到所属主会话下">任务树</button>
+              <button type="button" role="tab" class="text-tab" data-sess-mode="flat" aria-selected="false" title="平铺展示每一个独立会话与 Subagent">平铺</button>
+            </div>
+          </div>
+          <div class="session-search-bar">
+            <input type="search" id="session-search" class="session-search-input" placeholder="搜索会话标题、Subagent 角色或项目名…" autocomplete="off" />
+            <span class="session-search-summary hidden" id="session-search-summary"></span>
+          </div>
+          <div id="sessions-list" class="session-list"></div>
+        </section>
+      </div>
+
+      <footer class="footnote" id="footer-meta"></footer>
+    </main>
+  </div>
+
+  <div id="tooltip" class="tooltip hidden" role="tooltip"></div>
+  <script src="/app.js?v=20261127_p0v5"></script>
+</body>
+</html>
