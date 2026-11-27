@@ -16,7 +16,6 @@
         <span class="live-label" id="live-text">Live</span>
       </div>
       <div class="topbar-right">
-        <button type="button" id="btn-quota" class="icon-btn text-btn" title="设置或自动反算 5h / 周参考额度">额度</button>
         <button type="button" id="btn-pricing" class="icon-btn text-btn" title="查看或自定义模型单价 (pricing.json)">定价</button>
         <button type="button" id="btn-refresh" class="icon-btn" title="刷新面板" aria-label="刷新">↻</button>
         <button type="button" id="btn-export" class="icon-btn text-btn" title="导出当前筛选 CSV">CSV</button>
@@ -95,8 +94,6 @@
                 <span class="metric-sub" id="kpi-output-sub">— 次调用</span>
               </div>
             </div>
-
-            <div id="quota-bars" class="quota-bars hidden" title="点击配置或反算 5h / 周参考额度"></div>
           </div>
         </section>
       </div>
@@ -188,65 +185,6 @@
         <div class="modal-foot-right">
           <span class="modal-status" id="pricing-status"></span>
           <button type="button" id="btn-pricing-save" class="primary-btn">保存并生效</button>
-        </div>
-      </div>
-    </div>
-  </div>
-
-  <div id="quota-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="quota-modal-title">
-    <div class="modal-card modal-card-sm">
-      <div class="modal-head">
-        <div>
-          <h3 class="modal-title" id="quota-modal-title">5h / 周参考额度水位</h3>
-          <div class="modal-sub" id="quota-path-hint">按等效 API 价值估算滚动 5 小时与 7 天消耗占比，仅作本地参考</div>
-        </div>
-        <button type="button" id="btn-quota-close" class="icon-btn" aria-label="关闭">✕</button>
-      </div>
-      <div class="modal-body">
-        <div class="quota-form-grid">
-          <label class="quota-field">
-            <span>每 5 小时参考满额 (USD)</span>
-            <input type="number" step="1" min="0" id="quota-limit-5h" class="pricing-input" placeholder="如 565，填 0 隐藏" />
-          </label>
-          <label class="quota-field">
-            <span>每周参考满额 (USD)</span>
-            <input type="number" step="1" min="0" id="quota-limit-weekly" class="pricing-input" placeholder="如 1700，填 0 隐藏" />
-          </label>
-          <label class="quota-field">
-            <span>统计额度池</span>
-            <select id="quota-pool" class="pricing-input">
-              <option value="gemini">Gemini 共享池（排除 Claude）</option>
-              <option value="all">全部模型合计</option>
-            </select>
-          </label>
-        </div>
-
-        <div class="cal-box">
-          <div class="cal-head">
-            <span class="cal-title">从 Settings 剩余 % 自动反算满额</span>
-            <button type="button" id="btn-quota-calibrate" class="icon-btn text-btn">自动反算</button>
-          </div>
-          <div class="cal-hint">打开 Antigravity Settings → Models，填入当前剩余 % 与刷新倒计时，即按本地精确流水反算 100% 满额</div>
-          <div class="cal-row">
-            <span class="cal-row-label">5h 窗口</span>
-            <input type="number" step="1" min="0" max="99" id="cal-5h-rem" class="pricing-input" placeholder="剩余 %" />
-            <input type="number" step="1" min="0" max="5" id="cal-5h-hrs" class="pricing-input" placeholder="倒计时 h" />
-            <input type="number" step="1" min="0" max="59" id="cal-5h-min" class="pricing-input" placeholder="倒计时 m" />
-          </div>
-          <div class="cal-row">
-            <span class="cal-row-label">周窗口</span>
-            <input type="number" step="1" min="0" max="99" id="cal-wk-rem" class="pricing-input" placeholder="剩余 %" />
-            <input type="number" step="1" min="0" max="7" id="cal-wk-days" class="pricing-input" placeholder="倒计时 天" />
-            <input type="number" step="1" min="0" max="23" id="cal-wk-hrs" class="pricing-input" placeholder="倒计时 h" />
-          </div>
-          <div class="cal-result hidden" id="cal-result"></div>
-        </div>
-      </div>
-      <div class="modal-foot">
-        <button type="button" id="btn-quota-clear" class="icon-btn text-btn">隐藏进度条</button>
-        <div class="modal-foot-right">
-          <span class="modal-status" id="quota-status"></span>
-          <button type="button" id="btn-quota-save" class="primary-btn">保存并生效</button>
         </div>
       </div>
     </div>

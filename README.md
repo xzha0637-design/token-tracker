@@ -80,8 +80,7 @@ git clone https://github.com/xzha0637-design/token-tracker.git ~/.gemini/config/
 - **Parent + Subagent Session Trees**: Groups background subagent & Swarm shard transcripts under their root conversation, showing Main vs. Subagent token share and live search.
 - **Workspace / Project Attribution**: Aggregates token consumption by workspace folder; click any project, model, or date bar to cross-filter the entire dashboard.
 - **Rolling 5h Burn Rate & Cache Savings**: Displays rolling 5-hour consumption and estimates how much prompt caching saved at reference API rates.
-- **5h & Weekly Quota Meter with Reverse Calibrator**: Optional progress bars tracking rolling 5-hour and 7-day equivalent spend against your custom budget — includes a built-in reverse calibrator that estimates your 100% limits directly from Antigravity Settings' remaining `%` and refresh countdown (`${PLUGIN_DATA}/quota.json`).
-- **Configurable Model Pricing**: Grouped cleanly by model family (sorted high-to-low) in the in-app **定价 (Pricing)** editor and persisted to `${PLUGIN_DATA}/pricing.json` with live hot-reload.
+- **Configurable Model Pricing**: Single source of truth in `token_stats.mjs`, sorted high-to-low in the in-app **定价 (Pricing)** editor and persisted to `${PLUGIN_DATA}/pricing.json` with live hot-reload.
 - **Fast Incremental Disk Cache + O(1) Polling**: Persists parsed summaries to `${PLUGIN_DATA}/transcript-cache-v1.json` (only re-parsing changed files) and short-circuits unchanged 5-second polls in ~5 ms even with 1,200+ sessions.
 - **Built-in Daily 9:00 AM Automation**: Ships with a scheduled daily digest automation (`Token Tracker 每日早报`) that renders yesterday's inline interactive card alongside day-over-day comparisons and Top 5 sessions.
 - **CSV Export & Zero-Dependency CLI**: Export filtered datasets to CSV from the UI or query directly in any terminal.

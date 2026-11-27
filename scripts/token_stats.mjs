@@ -89,80 +89,8 @@ export function getPricingFilePath() {
   return join(getPluginDataDir(), 'pricing.json');
 }
 
-export function getQuotaFilePath() {
-  return join(getPluginDataDir(), 'quota.json');
-}
-
 function getDiskCachePath() {
   return join(getPluginDataDir(), 'transcript-cache-v1.json');
-}
-
-let quotaState = {
-  loadedPath: '',
-  mtimeMs: -1,
-  config: { limit5hUsd: 0, limitWeeklyUsd: 0, pool: 'gemini' },
-};
-
-function reloadQuotaConfigIfNeeded() {
-  const quotaPath = getQuotaFilePath();
-  let mtimeMs = 0;
-  try {
-    mtimeMs = statSync(quotaPath).mtimeMs;
-  } catch {
-    mtimeMs = 0;
-  }
-  if (quotaState.loadedPath === quotaPath && quotaState.mtimeMs === mtimeMs) {
-    return;
-  }
-  let config = { limit5hUsd: 0, limitWeeklyUsd: 0, pool: 'gemini' };
-  if (mtimeMs > 0) {
-    try {
-      const raw = JSON.parse(readFileSync(quotaPath, 'utf-8'));
-      const l5 = Number(raw?.limit5hUsd);
-      const lw = Number(raw?.limitWeeklyUsd);
-      const pool = raw?.pool === 'all' ? 'all' : 'gemini';
-      config = {
-        limit5hUsd: Number.isFinite(l5) && l5 > 0 ? Math.round(l5 * 100) / 100 : 0,
-        limitWeeklyUsd: Number.isFinite(lw) && lw > 0 ? Math.round(lw * 100) / 100 : 0,
-        pool,
-      };
-    } catch {
-      // Ignore malformed quota.json
-    }
-  }
-  quotaState = { loadedPath: quotaPath, mtimeMs, config };
-  aggCache.clear();
-}
-
-export function getQuotaConfig() {
-  reloadQuotaConfigIfNeeded();
-  return {
-    path: quotaState.loadedPath,
-    mtimeMs: quotaState.mtimeMs,
-    ...quotaState.config,
-  };
-}
-
-export function saveQuotaConfig(input = {}) {
-  const quotaPath = getQuotaFilePath();
-  const dataDir = getPluginDataDir();
-  const l5 = Number(input.limit5hUsd);
-  const lw = Number(input.limitWeeklyUsd);
-  const pool = input.pool === 'all' ? 'all' : 'gemini';
-  const payload = {
-    version: 1,
-    updatedAt: new Date().toISOString(),
-    limit5hUsd: Number.isFinite(l5) && l5 > 0 ? Math.round(l5 * 100) / 100 : 0,
-    limitWeeklyUsd: Number.isFinite(lw) && lw > 0 ? Math.round(lw * 100) / 100 : 0,
-    pool,
-  };
-  mkdirSync(dataDir, { recursive: true });
-  const tmpPath = `${quotaPath}.${process.pid}.tmp`;
-  writeFileSync(tmpPath, JSON.stringify(payload, null, 2) + '\n', 'utf-8');
-  renameSync(tmpPath, quotaPath);
-  quotaState.mtimeMs = -1;
-  reloadQuotaConfigIfNeeded();
-  return getQuotaConfig();
 }
 
 function sanitizePricingEntry(entry) {
@@ -851,7 +779,6 @@ export async function collectTokenStats(options = {}) {
   } = options;
 
   reloadPricingOverridesIfNeeded();
-  reloadQuotaConfigIfNeeded();
   const tzKey = getTimezoneKey();
   hydrateDiskCacheOnce(tzKey);
 
@@ -882,7 +809,6 @@ export async function collectTokenStats(options = {}) {
 
   const nowMs = Date.now();
   const fiveHoursAgoMs = nowMs - 5 * 3600 * 1000;
-  const sevenDaysAgoMs = nowMs - 7 * 86400 * 1000;
 
   // Phase 1: Ultra-fast stat scan & incremental parse (1 statSync per file; 0 reads for unchanged files)
   const seenFiles = new Set();
@@ -935,7 +861,7 @@ export async function collectTokenStats(options = {}) {
 
   // Phase 2: O(1) aggregation fast path when nothing changed since last query
   const rolling5hMinute = Math.floor(nowMs / 60_000);
-  const snapshotSig = `${totalTranscriptFiles}|${Math.floor(latestMtime)}|${totalBytes}|${cacheMutationSeq}|${today}|${metaCache.loadedAt}|${pricingState.mtimeMs}|${quotaState.mtimeMs}|${rolling5hMinute}`;
+  const snapshotSig = `${totalTranscriptFiles}|${Math.floor(latestMtime)}|${totalBytes}|${cacheMutationSeq}|${today}|${metaCache.loadedAt}|${pricingState.mtimeMs}|${rolling5hMinute}`;
   const aggKey = JSON.stringify([
     days ?? null,
     date ?? null,
@@ -950,9 +876,6 @@ export async function collectTokenStats(options = {}) {
   }
 
   const rolling5hBucket = emptyBucket();
-  const rolling5hGeminiBucket = emptyBucket();
-  const rolling7dBucket = emptyBucket();
-  const rolling7dGeminiBucket = emptyBucket();
   const allRecords = [];
   const calendarStartDate = shiftDateKey(today, -372);
   const calendarByDayMap = new Map(); // date -> { total: bucket, models: Map<model, bucket> }
@@ -971,22 +894,13 @@ export async function collectTokenStats(options = {}) {
 
     for (const r of recs) {
       allSeenModels.add(r.model);
-      const isClaude = String(r.model || '').toLowerCase().includes('claude');
-      const recTs = r.tsMs || Date.parse(r.createdAt) || 0;
-      if (recTs >= fiveHoursAgoMs && recTs <= nowMs + 60_000) {
-        if (!isClaude) addRecordToBucket(rolling5hGeminiBucket, r);
-      }
-      if (recTs >= sevenDaysAgoMs && recTs <= nowMs + 60_000) {
-        addRecordToBucket(rolling7dBucket, r);
-        if (!isClaude) addRecordToBucket(rolling7dGeminiBucket, r);
-      }
-
       if (modelFilter) {
         const disp = formatModelDisplayName(r.model).toLowerCase();
         if (!r.model.toLowerCase().includes(modelFilter) && !disp.includes(modelFilter)) {
           continue;
         }
       }
+      const recTs = r.tsMs || Date.parse(r.createdAt) || 0;
       if (recTs >= fiveHoursAgoMs && recTs <= nowMs + 60_000) {
         addRecordToBucket(rolling5hBucket, r);
       }
@@ -1339,9 +1253,6 @@ export async function collectTokenStats(options = {}) {
 
   const totals = finalizeBucket(totalsBucket);
   const rolling5h = finalizeBucket(rolling5hBucket);
-  const rolling5hGemini = finalizeBucket(rolling5hGeminiBucket);
-  const rolling7d = finalizeBucket(rolling7dBucket);
-  const rolling7dGemini = finalizeBucket(rolling7dGeminiBucket);
   const roleSplit = {
     main: finalizeBucket(mainRoleBucket),
     subagent: finalizeBucket(subagentRoleBucket),
@@ -1373,12 +1284,7 @@ export async function collectTokenStats(options = {}) {
     };
   }
 
-  const quota = {
-    path: getQuotaFilePath(),
-    ...quotaState.config,
-  };
-
-  const etag = `v5:${totalTranscriptFiles}:${Math.floor(latestMtime)}:${Math.floor(pricingState.mtimeMs)}:${Math.floor(quotaState.mtimeMs)}:${totals.totalTokens}:${rolling5h.totalTokens}:${rolling7d.totalTokens}:${calendarTotalTokens}:${totals.calls}:${startDate || ''}:${endDate || ''}:${modelFilter || ''}:${workspaceFilter || ''}:${searchFilter || ''}`;
+  const etag = `v4:${totalTranscriptFiles}:${Math.floor(latestMtime)}:${Math.floor(pricingState.mtimeMs)}:${totals.totalTokens}:${rolling5h.totalTokens}:${calendarTotalTokens}:${totals.calls}:${startDate || ''}:${endDate || ''}:${modelFilter || ''}:${workspaceFilter || ''}:${searchFilter || ''}`;
 
   const result = {
     generatedAt: new Date().toISOString(),
@@ -1394,12 +1300,8 @@ export async function collectTokenStats(options = {}) {
       overrides: { ...pricingState.models },
       models: pricingCatalog,
     },
-    quota,
     totals,
     rolling5h,
-    rolling5hGemini,
-    rolling7d,
-    rolling7dGemini,
     roleSplit,
     activityCalendar,
     byModel,
@@ -1418,79 +1320,6 @@ export async function collectTokenStats(options = {}) {
   aggCache.set(aggKey, { snapshotSig, stats: result });
 
   return result;
-}
-
-/**
- * Reverse-calculate estimated 100% 5-hour and weekly quota budgets (in USD)
- * from the remaining % and refresh countdown shown in Antigravity Settings.
- */
-export async function calibrateQuotaFromRemaining(input = {}) {
-  await collectTokenStats({ days: 1, topConversationsLimit: 1 });
-  const nowMs = Date.now();
-  const H5 = 5 * 3600 * 1000;
-  const D7 = 7 * 86400 * 1000;
-  const pool = input.pool === 'all' ? 'all' : 'gemini';
-
-  function sumCostBetween(startMs, endMs) {
-    let usd = 0;
-    let totalTokens = 0;
-    let calls = 0;
-    for (const entry of fileCache.values()) {
-      for (const r of entry.records) {
-        const ts = r.tsMs || Date.parse(r.createdAt) || 0;
-        if (ts < startMs || ts > endMs) continue;
-        const isClaude = String(r.model || '').toLowerCase().includes('claude');
-        if (pool === 'gemini' && isClaude) continue;
-        const { estCostUsd } = estimateCostUsd(r.model, r.inputTokens, r.cacheReadTokens, r.outputTokens);
-        usd += estCostUsd;
-        totalTokens += r.inputTokens + r.cacheReadTokens + r.outputTokens;
-        calls += 1;
-      }
-    }
-    return { usd: Number(usd.toFixed(2)), totalTokens, calls };
-  }
-
-  const out = { pool, estimate5h: null, estimateWeekly: null };
-
-  const rem5 = Number(input.remaining5hPct);
-  const ref5Min = Number(input.refresh5hMinutes);
-  if (Number.isFinite(rem5) && rem5 >= 0 && rem5 < 100 && Number.isFinite(ref5Min) && ref5Min >= 0 && ref5Min <= 300) {
-    const usedRatio = (100 - rem5) / 100;
-    const elapsedMs = H5 - ref5Min * 60 * 1000;
-    const startMs = nowMs - Math.max(60 * 1000, elapsedMs);
-    const spent = sumCostBetween(startMs, nowMs);
-    if (spent.usd > 0 && usedRatio > 0) {
-      out.estimate5h = {
-        windowStart: new Date(startMs).toISOString(),
-        spentUsd: spent.usd,
-        spentTokens: spent.totalTokens,
-        calls: spent.calls,
-        usedPct: Number((usedRatio * 100).toFixed(1)),
-        estimatedLimitUsd: Math.round(spent.usd / usedRatio),
-      };
-    }
-  }
-
-  const remW = Number(input.remainingWeeklyPct);
-  const refWHrs = Number(input.refreshWeeklyHours);
-  if (Number.isFinite(remW) && remW >= 0 && remW < 100 && Number.isFinite(refWHrs) && refWHrs >= 0 && refWHrs <= 168) {
-    const usedRatio = (100 - remW) / 100;
-    const elapsedMs = D7 - refWHrs * 3600 * 1000;
-    const startMs = nowMs - Math.max(60 * 1000, elapsedMs);
-    const spent = sumCostBetween(startMs, nowMs);
-    if (spent.usd > 0 && usedRatio > 0) {
-      out.estimateWeekly = {
-        windowStart: new Date(startMs).toISOString(),
-        spentUsd: spent.usd,
-        spentTokens: spent.totalTokens,
-        calls: spent.calls,
-        usedPct: Number((usedRatio * 100).toFixed(1)),
-        estimatedLimitUsd: Math.round(spent.usd / usedRatio),
-      };
-    }
-  }
-
-  return out;
 }
 
 // ---------------------------------------------------------------------------

@@ -425,55 +425,5 @@ registerAppTool(
   }
 );
 
-// 7. App-only quota reference config tool (writes ${PLUGIN_DATA}/quota.json atomically).
-registerAppTool(
-  server,
-  'save_quota_config',
-  {
-    title: 'Save Quota Reference Limits',
-    description: 'Internal app-only tool to save 5-hour and weekly reference quota budgets.',
-    inputSchema: {
-      limit5hUsd: z.number().min(0).default(0),
-      limitWeeklyUsd: z.number().min(0).default(0),
-      pool: z.enum(['gemini', 'all']).default('gemini'),
-    },
-    _meta: { ui: { visibility: ['app'] } },
-  },
-  async (args = {}) => {
-    const { saveQuotaConfig } = await getStatsModule();
-    const saved = saveQuotaConfig(args);
-    return {
-      content: [{ type: 'text', text: `Saved quota config to ${saved.path}` }],
-      structuredContent: { ok: true, ...saved },
-    };
-  }
-);
-
-// 8. App-only reverse quota calibrator tool (estimates 100% limits from remaining % + countdown).
-registerAppTool(
-  server,
-  'calibrate_quota',
-  {
-    title: 'Calibrate Quota Limits',
-    description: 'Internal app-only tool to reverse-calculate 5h and weekly limits from remaining % and refresh time.',
-    inputSchema: {
-      remaining5hPct: z.number().min(0).max(99.9).optional(),
-      refresh5hMinutes: z.number().min(0).max(300).optional(),
-      remainingWeeklyPct: z.number().min(0).max(99.9).optional(),
-      refreshWeeklyHours: z.number().min(0).max(168).optional(),
-      pool: z.enum(['gemini', 'all']).default('gemini'),
-    },
-    _meta: { ui: { visibility: ['app'] } },
-  },
-  async (args = {}) => {
-    const { calibrateQuotaFromRemaining } = await getStatsModule();
-    const res = await calibrateQuotaFromRemaining(args);
-    return {
-      content: [{ type: 'text', text: 'calibrated' }],
-      structuredContent: { ok: true, ...res },
-    };
-  }
-);
-
 const transport = new StdioServerTransport();
 await server.connect(transport);
