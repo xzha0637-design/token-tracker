@@ -2,7 +2,7 @@
   <img src="./assets/logo.svg" alt="Token Tracker Logo" width="84" height="84" />
   <h1>Token Tracker for Antigravity</h1>
   <p>
-    <strong>Real-time local analytics for Antigravity — track exact per-model token usage, prompt cache hit rates, equivalent API value, and subagent session trees.</strong>
+    <strong>Real-time local Token &amp; Context analytics + One-Click OpenAI Codex → Antigravity Migration Workbench — 100% local read-only, zero <code>npm install</code>.</strong>
   </p>
   <p>
     <strong>English</strong> &nbsp;|&nbsp; <a href="./README.zh-CN.md">简体中文</a>
@@ -10,6 +10,7 @@
   <p>
     <a href="https://github.com/xzha0637-design/token-tracker/actions/workflows/ci.yml"><img src="https://github.com/xzha0637-design/token-tracker/actions/workflows/ci.yml/badge.svg" alt="CI Status" /></a>
     <a href="https://github.com/xzha0637-design/token-tracker/releases"><img src="https://img.shields.io/github/v/release/xzha0637-design/token-tracker?style=flat-square&color=2563eb" alt="Latest Release" /></a>
+    <img src="https://img.shields.io/badge/Codex%20%E2%86%92%20Antigravity-One--Click%20Migrate-0ea5e9?style=flat-square" alt="Codex to Antigravity Migration" />
     <img src="https://img.shields.io/badge/Runtime-Zero%20npm%20install-10b981?style=flat-square" alt="Zero Runtime Deps" />
     <img src="https://img.shields.io/badge/i18n-EN%20%7C%20%E4%B8%AD%E6%96%87-8b5cf6?style=flat-square" alt="Bilingual EN/ZH" />
     <img src="https://img.shields.io/badge/Privacy-100%25%20Local%20Read--Only-6366f1?style=flat-square" alt="100% Local Read-Only" />
@@ -20,7 +21,13 @@
 
 ## 📸 Product Preview
 
-### Full-Page Wide Dashboard (Auto Light / Dark Theme)
+### 🔄 OpenAI Codex → Antigravity Migration Workbench (`Codex Migrate` / `/codex`)
+
+<p align="center">
+  <img src="./assets/preview-codex-workbench.png" alt="OpenAI Codex to Antigravity Migration Workbench" width="100%" />
+</p>
+
+### 🖥️ Full-Page Wide Token & Context Dashboard (Auto Light / Dark Theme)
 
 <p align="center">
   <picture>
@@ -38,25 +45,9 @@
 
 ---
 
-## ✨ Why Token Tracker?
-
-When running multi-model workflows and parallel subagents in Antigravity, it's hard to see where your quota and context window actually go.
-
-**Token Tracker** scans Antigravity's local transcript logs (`~/.gemini/*/brain/*/.system_generated/logs/transcript.jsonl`) in **100% local read-only mode** and integrates natively into all 3 Antigravity surfaces through a single zero-dependency **MCP App** — **no `npm install`, no manual sidecar config, no CDP/DOM injection, no restart required**.
-
-### Native Surfaces Out of the Box
-
-| Surface | How to Open | Best For |
-| :--- | :--- | :--- |
-| **🖥️ Left Sidebar Full Page** (`global`) | Left sidebar → **Plugins → Token Tracker** | Wide 2-column analytics, Context Forensics, Startup Bloat Audit, Tools & Thinking share, Workspaces |
-| **🧭 Chat Side Panel Context Monitor** (`aux_pane`) | Side panel **`+` → Context Monitor** (pin beside Chat) | Live remaining context, Prompt Cache TTL countdown, clickable Turn-0 bloat audit, and 1-click Session Handoff |
-| **💬 Instant 0-LLM Commands & Codex Handoff** (`hook` + `inline`) | Type **`/context`**, **`/context audit`**, **`/context handoff`**, **`/token-usage [7d]`**, or **`/codex [1]`** (~45 ms, 0 LLM calls!) — or **`/codex resume 1`** to pull a Codex session straight into Antigravity | Instant zero-token local analytics, seamless Codex → Antigravity task continuation, or interactive HTML cards (`card`) |
-
----
-
 ## 🚀 Quick Install (Zero `npm install`)
 
-Pre-bundled pure JavaScript runtime (iframe bridges **8–21 KB**, zero external deps) works immediately on **macOS, Linux, and Windows**:
+Pre-bundled pure JavaScript runtime (iframe bridges **9.8–24.8 KB**, zero external deps) works immediately on **macOS, Linux, and Windows**:
 
 ### Option 1: One-Line Terminal Installer (No Clone Needed)
 
@@ -82,23 +73,67 @@ agy plugin install https://github.com/xzha0637-design/token-tracker
 git clone https://github.com/xzha0637-design/token-tracker.git ~/.gemini/config/plugins/token-tracker
 ```
 
-> Or download [`token-tracker-v1.8.0.zip`](https://github.com/xzha0637-design/token-tracker/releases/latest) (~365 KB) and extract it to `~/.gemini/config/plugins/token-tracker`. Antigravity automatically discovers global plugins under `~/.gemini/config/plugins/` — open **Plugins → Token Tracker** in the left sidebar!
+> Or download [`token-tracker-v1.8.0.zip`](https://github.com/xzha0637-design/token-tracker/releases/latest) (~385 KB) and extract it to `~/.gemini/config/plugins/token-tracker`. Antigravity automatically discovers global plugins under `~/.gemini/config/plugins/` — open **Plugins → Token Tracker** in the left sidebar!
 
 ---
 
-## 🎯 Key Features
+## 🔄 Highlight: Seamless OpenAI Codex → Antigravity Migration
+
+Switching active multi-hour tasks from **OpenAI Codex** (Desktop App or Codex CLI) into **Antigravity** shouldn't require manually summarizing 50-turn threads or copy-pasting file lists.
+
+Token Tracker reads local `~/.codex/` storage in **100% read-only mode** — supporting both modern Codex SQLite (`state_*.sqlite` + `thread_history_*.sqlite` via built-in Node `node:sqlite`) and classic Codex CLI JSONL rollouts (`~/.codex/sessions/**/*.jsonl`) — and gives you **three frictionless ways to migrate**:
+
+### 1. Visual Codex Migration Workbench (Click `Codex Migrate` in the Top Bar)
+
+- **Workspace Auto-Matching & Batch Launch**: Matches each Codex chat's `cwd` to your existing Antigravity workspace (`projectId` from `conversation_summaries.db`), shows green `✓ 📁 <workspace>` badges, and launches new Antigravity conversations in the exact matching workspace via the official `ConversationService/CreateConversation` API (idempotently deduplicated so re-running never creates duplicates).
+- **Multi-Turn Fidelity + Shell-Touched File Detection**: Extracts up to **5 multi-turn Q&A milestones** so long coding sessions preserve intermediate architecture decisions — and automatically captures files edited via shell commands (`cat >>`, `>`, `tee`, `sed -i`, `Path(...)`, `writeFileSync`, `open(..., 'w')`) alongside Codex `fileChange` items, with automatic secret redaction.
+- **Explicit Controls Before You Migrate**:
+  - **Start Model Picker**: Choose the exact Antigravity model (`Gemini 4 Neon / Carbon / Hydrogen`, `Claude Opus 5.5`, or recent models & tier aliases).
+  - **Mode (`Warm-up only` vs `Continue work`)**: Default **Warm-up only** sends a strict read-only onboarding brief instructing the agent to understand your Codex history and **NOT edit files or start work yet** until you give the next instruction.
+  - **Context Depth (`Deep Multi-Turn` vs `Compact`)**: Switch between full multi-turn milestone timelines and concise 1-turn handoff briefs (`0.74 ms` LRU-cached instant switching).
+  - **Fast Filtering**: Filter by `3d / 7d / 14d / 30d / All`, clickable **Workspace Pills** (`📁 api-gateway (14)`), exact turn count + **`≥3 turns` short-chat filter**, `Unmigrated`, and `Hide /tmp`.
+- **Read-Only Skills & `AGENTS.md` Sync Audit**: Displays a live `✓ Skills 12/12` (or unsynced count) pill in the Workbench header comparing `~/.codex/skills` & `~/.codex/AGENTS.md` against Antigravity installed skills/rules — 100% read-only, never modifies your files.
+
+### 2. Zero-Copy Slash Commands Right Inside Chat (`/codex`)
+
+| Command | LLM Cost | What It Does |
+| :--- | :---: | :--- |
+| **`/codex`** | **0 tokens** (~36 ms) | Instant local hook listing your latest 10 Codex sessions (`#1..#10`) with workspace, model, and turn counts |
+| **`/codex 1`** | **0 tokens** | Prints a secret-masked handoff brief (goal, milestones, modified files, commands, errors) directly in chat |
+| **`/codex resume 1`** | 1 turn | Pulls Codex session `#1` straight into your **current** Antigravity conversation with **zero copy-paste** |
+| **`/codex migrate --days 3 --model gemini-4-neon-medium`** | Warm-up only | Batch-migrates active Codex chats from the last 3 days into their matched Antigravity workspaces (`--workspace`, `--min-turns 3`, `--depth deep\|compact`, `--intent warmup\|resume`) |
+
+### 3. Inspect Codex Sessions Inside Context Monitor
+
+Recent `[Codex]` sessions also appear directly under the **Codex** group in the Context Monitor & Dashboard `Context` dropdowns — so you can inspect context proportions, file changes, and copy a 0-LLM handoff brief anytime.
+
+---
+
+## ✨ Native Surfaces Out of the Box
+
+All 3 Antigravity surfaces work via a single zero-dependency **MCP App** — **no `npm install`, no manual sidecar config, no CDP/DOM injection, no restart required**:
+
+| Surface | How to Open | Best For |
+| :--- | :--- | :--- |
+| **🖥️ Left Sidebar Full Page** (`global`) | Left sidebar → **Plugins → Token Tracker** | Full-screen **Codex Migration Workbench**, wide 2-column analytics, Context Forensics, Top Context Spikes, Tools & Thinking share, Workspaces |
+| **🧭 Chat Side Panel Context Monitor** (`aux_pane`) | Side panel **`+` → Context Monitor** (pin beside Chat) | Live remaining context, Prompt Cache TTL countdown, clickable Turn-0 bloat audit, Top Spikes, and 1-click Session Handoff |
+| **💬 Instant 0-LLM Commands** (`hook` + `inline`) | Type **`/context`**, **`/context audit`**, **`/context handoff`**, **`/token-usage [7d]`**, or **`/codex [1]`** (~36–67 ms, 0 LLM calls!) | Zero-token instant answers in chat; append `card` for interactive HTML cards or use `/codex resume` / `/codex migrate` |
+
+---
+
+## 🎯 Full Feature Overview
 
 - **Live Context Window Monitor (`aux_pane` & `/context`)**: Tracks exact current context usage vs. auto-compaction threshold (`~512K` for Gemini 4, `1M` native window), remaining capacity, **live Prompt Cache TTL countdown** (`5m` / `15m`), and a **10-category breakdown** (Tool Results with per-tool bloat chips, System Prompt & Built-in Tools, Skills index, MCP catalog, User Rules, Checkpoint summary, Assistant output, User messages, System/Subagent messages, Errors).
-- **Turn-0 Startup Context Bloat Audit (`--audit` & Clickable Breakdown)**: Click `Skills Index`, `MCP Tool Catalog`, or `User Rules / GEMINI.md` in the Context panel (or run `--audit`) to see per-item startup token rankings and identify bloated plugins/skills.
-- **One-Click Session & Codex → Antigravity Handoff (`Handoff` / `/codex` / `--codex-handoff`)**: Local 0-LLM extraction of your original goal, modified files, recent commands, errors (with automatic secret masking), and latest progress from both Antigravity transcripts and local **OpenAI Codex** sessions (`~/.codex/state_*.sqlite` + `thread_history_*.sqlite` & JSONL rollouts). Type `/codex` to list recent Codex chats, `/codex 1` to print a brief, or `/codex resume 1` to hand off directly into Antigravity without copy-paste.
-- **Step-by-Step Session Forensics & Cache-Drop Diagnostics**: Click any conversation to inspect its turn-by-turn context growth and cache-hit curve, with automatic anomaly chips highlighting **cache drops (`>65% → <30%`)**, **idle TTL misses**, **model switches**, **`CHECKPOINT` compactions**, and **errors**.
-- **Tools & Thinking Share Breakdown**: Ranks top built-in, MCP, and subagent tools by call frequency and associated cost, and splits model output into **Thinking / Tool Calls / Reply** both globally and per model.
-- **30-Day Activity Heatmap & Adaptive Wide 2-Column Layout**: Dot-matrix calendar with **Daily / Weekly / Cumulative** views, hover tooltips, 24-hour drill-down, and responsive wide desktop layout (`>= 1100px`).
-- **Parent + Subagent Trees, Batch Folding & Role Filters**: Groups subagent & Swarm shard transcripts under their root conversation, automatically folds identical-prefix headless batch/eval runs into expandable `Batch ×N` cards, and adds `All | Main | Sub / Batch` filtering.
-- **Configurable Model Pricing**: Single source of truth in `token_stats.mjs`, grouped by model family & sorted high-to-low in the in-app **Pricing** editor, persisted to `${PLUGIN_DATA}/pricing.json` with live hot-reload.
-- **Bilingual UI & Hook (`EN / 中文`) + Cross-Agent Aggregation**: Follows host `locale` with instant topbar switching (`EN / 中文`), and aggregates **Antigravity App / IDE / CLI** alongside read-only **Claude Code** (`~/.claude/projects`) and **OpenAI Codex CLI** (`~/.codex/sessions`) logs.
-- **v5 10× Lossless Rollup Engine & ~20 ms Zero-Import `statusLine`**: Compacts completed (>6h) sessions into lossless `(date, hour, model)` rollups (`transcript-cache-v5.json`), skips `statSync` on frozen cold archives for `O(active)` scaling (`42 ms` cold / `0.46 ms` warm on 1,250+ sessions), minifies Dashboard UI assets (`app.min.js` + `styles.min.css`), and powers a **~20 ms** 24-bit ANSI terminal `statusLine` via a zero-import `live-status.json` fast path.
-- **One-Click Markdown Copy (`MD`), CSV Export & Daily 9:00 AM Digest**: Export filtered summaries or context forensics straight to clipboard/CSV, plus built-in scheduled morning digest automation.
+- **Top Single-Step Context Spikes ("单步膨胀元凶 Top")**: Automatically attributes the biggest single-step context jumps to substantive tool calls and primary arguments (e.g. `#510 read_file(app.js) ×2 +40.4K`), rendered as clickable jump-to-step chips in Dashboard `Context`, Context Monitor, and `/context` 0-LLM cards.
+- **Turn-0 Startup Context Bloat Audit (`--audit` & Clickable Breakdown)**: Click `Skills Index`, `MCP Tool Catalog`, or `User Rules / GEMINI.md` in the Context panel (or run `--audit`) to inspect per-item startup token rankings + read-only Codex Skills sync status.
+- **Step-by-Step Session Forensics & Cache-Drop Diagnostics**: Inspect turn-by-turn context growth and cache-hit curves with anomaly chips for **cache drops (`>65% → <30%`)**, **idle TTL misses**, **model switches**, **`CHECKPOINT` compactions**, and **errors**.
+- **Tools & Thinking Share Breakdown**: Ranks top built-in, MCP, and subagent tools by call frequency and cost, splitting output into **Thinking / Tool Calls / Reply** globally and per model.
+- **30-Day Activity Heatmap & Parent + Subagent Trees**: Dot-matrix calendar (**Daily / Weekly / Cumulative**) with 24-hour drill-down, root + subagent/Swarm task trees, automatic `Batch ×N` folding for repeated eval runs, and `All | Main | Sub / Batch` filtering.
+- **Configurable Model Pricing & Cross-Agent Ledger**: Single-source reference pricing editable in-app (`${PLUGIN_DATA}/pricing.json`), bilingual `EN / 中文` UI, and cross-agent aggregation across **Antigravity App / IDE / CLI**, **Claude Code** (`~/.claude/projects`), and **OpenAI Codex** (`~/.codex/`).
+- **Engineered for Speed (`v5` Rollups + SQLite WAL/LRU Caches + Lean IPC)**:
+  - Completed (>6h) sessions compact into lossless v5 rollups (`42 ms` cold / `0.3 ms` warm on 1,250+ sessions).
+  - Codex SQLite `.sqlite + -wal` mtime caching & 16-entry detail LRU (`0.52 ms` filter switches, `0.74 ms` 74-turn detail toggles, `0.01 ms` sync audit).
+  - Lean MCP IPC payloads (`4.5–21 KB` inline card, `0.12 KB` idle 5s `etag` poll, paused background polling inside the Codex Workbench) & **~26 ms** zero-import 24-bit ANSI terminal `statusLine`.
 
 ---
 
@@ -124,43 +159,38 @@ git clone https://github.com/xzha0637-design/token-tracker.git ~/.gemini/config/
 | **Gemini 3.8 Flash** | $0.75 | $0.075 | $3.75 |
 | **Gemini 3.5 Flash-Lite** | $0.30 | $0.03 | $2.50 |
 
-> \* Gemini 4 Carbon & Argon standard rates apply starting Dec 1, 2026 (introductory rate `$2.00 / $0.10 / $10.00` through Nov 30, 2026). Click **定价** in the dashboard top bar or edit `~/.gemini/antigravity/plugin_data/token-tracker/pricing.json` to customize any model rate at any time:
-
-```json
-{
-  "version": 1,
-  "models": {
-    "gemini-4-carbon": { "input": 2.0, "cacheRead": 0.1, "output": 10.0 },
-    "my-custom-model": { "input": 1.0, "cacheRead": 0.1, "output": 4.0 }
-  }
-}
-```
+> \* Gemini 4 Carbon & Argon standard rates apply starting Dec 1, 2026 (introductory rate `$2.00 / $0.10 / $10.00` through Nov 30, 2026). Click **Pricing** in the dashboard top bar or edit `~/.gemini/antigravity/plugin_data/token-tracker/pricing.json` to override any rate with live hot-reload.
 
 ---
 
 ## 💻 CLI Usage & `agy` `statusLine`
 
 ```bash
+# List recent local OpenAI Codex sessions (SQLite + JSONL)
+node ~/.gemini/config/plugins/token-tracker/scripts/token_stats.mjs --codex-list --lang en
+
+# Extract a 0-LLM secret-masked Codex handoff brief (#1 or session ID prefix)
+node ~/.gemini/config/plugins/token-tracker/scripts/token_stats.mjs --codex-handoff 1 --lang en
+
+# Batch-migrate active Codex sessions to matched Antigravity workspaces (supports --dry-run)
+node ~/.gemini/config/plugins/token-tracker/scripts/token_stats.mjs --codex-migrate \
+  --days 3 --model gemini-4-neon-medium --depth deep --intent warmup --min-turns 3
+
 # Instant single-line 24-bit ANSI statusLine for Antigravity CLI (agy)
 node ~/.gemini/config/plugins/token-tracker/scripts/statusline.mjs --style pill
 
-# Active conversation context window & cache-drop forensics (EN or ZH)
+# Active conversation context window, Top Context Spikes & cache-drop forensics
 node ~/.gemini/config/plugins/token-tracker/scripts/token_stats.mjs --context --lang en
 
-# Audit Turn-0 startup context overhead (Skills, MCP servers, Rules)
+# Audit Turn-0 startup overhead (Skills, MCP servers, Rules + Codex Skills sync status)
 node ~/.gemini/config/plugins/token-tracker/scripts/token_stats.mjs --audit --lang en
 
-# Generate a 0-LLM secret-masked Session Handoff Brief for a fresh chat
+# Generate a 0-LLM secret-masked Antigravity Session Handoff Brief
 node ~/.gemini/config/plugins/token-tracker/scripts/token_stats.mjs --handoff --lang en
 
-# Today's usage by model (or filter by client source)
+# Today's usage by model (or filter by client source / export CSV)
 node ~/.gemini/config/plugins/token-tracker/scripts/token_stats.mjs --today
 node ~/.gemini/config/plugins/token-tracker/scripts/token_stats.mjs --days 7 --source claude-code
-
-# Yesterday's digest (day-over-day delta + Top 5 sessions)
-node ~/.gemini/config/plugins/token-tracker/scripts/token_stats.mjs --daily-digest
-
-# Export all history to CSV
 node ~/.gemini/config/plugins/token-tracker/scripts/token_stats.mjs --all --csv
 ```
 
@@ -182,34 +212,45 @@ To enable the persistent bottom status bar inside **Antigravity CLI (`agy`)**, a
 ```text
 token-tracker/
 ├── plugin.json                     # Antigravity plugin manifest
+├── hooks.json                      # 0-LLM PreInvocation hooks (/context, /token-usage, /codex)
 ├── mcp_config.json                 # MCP App server entry (points to pre-bundled JS)
 ├── assets/                         # Logo & README screenshots
-├── ui/                             # Dashboard & inline chat card frontend
-│   ├── index.html                  # Full-page & side-panel dashboard
-│   ├── styles.css                  # Light/Dark theming & wide 2-column grid
-│   ├── app.js                      # Interactive charts, filters & pricing editor
+├── ui/                             # Dashboard, Codex Workbench, Context Monitor & inline card
+│   ├── index.html                  # Full-page dashboard + dedicated Codex Migration Workbench
+│   ├── styles.css                  # Light/Dark theming & responsive 2-column grids
+│   ├── app.js                      # Interactive charts, Codex Workbench, Top Spikes & pricing editor
+│   ├── context-card.html           # Side-panel Context Monitor template
 │   └── inline-card.html            # Inline chat summary card template
-├── mcp/                            # MCP App server & SDK client bridges
-│   ├── server.mjs                  # MCP Server (tools + ui:// resources)
-│   ├── bridge.mjs                  # Full dashboard MCP Apps SDK bridge
+├── mcp/                            # MCP App server & zero-dep iframe bridges
+│   ├── server.mjs                  # MCP Server (11 tools + 3 ui:// resources)
+│   ├── mcp-app-lite.mjs            # Zero-dependency MCP Apps client bridge
+│   ├── bridge.mjs                  # Full dashboard & Codex Workbench bridge
+│   ├── context-card-bridge.mjs     # Side-panel Context Monitor bridge
 │   ├── inline-bridge.mjs           # Inline chat card client
 │   └── dist/                       # Pre-bundled zero-dependency runtime bundles
-├── scripts/token_stats.mjs         # Read-only log parser, disk cache & pricing engine
-├── skills/token-usage/SKILL.md     # /token-usage chat skill
+├── scripts/
+│   ├── token_stats.mjs             # Analytics engine, Codex SQLite/JSONL reader & migrator
+│   ├── context_hook.mjs            # 0-LLM instant slash command hook
+│   ├── statusline.mjs              # ~26 ms zero-import terminal statusLine
+│   └── verify_ci.mjs               # Isolated end-to-end CI verification suite
+├── skills/
+│   ├── codex-handoff/SKILL.md      # /codex resume & /codex migrate skill
+│   ├── context/SKILL.md            # /context forensics skill
+│   └── token-usage/SKILL.md        # /token-usage chat skill
 └── sidecars/daily_token_report/    # Built-in 9:00 AM daily automation
 ```
 
-Rebuild pre-bundled files after modifying `mcp/` source:
+Rebuild pre-bundled assets and run the full isolated CI verification suite after editing source:
 
 ```bash
-cd mcp
-npm install
-npm run build
+cd mcp && npm install && npm run build && cd ..
+node scripts/verify_ci.mjs
 ```
 
 ---
 
-## 🔒 Privacy
+## 🔒 Privacy & Safety
 
-- **100% Local**: Zero network requests; no conversation content or telemetry ever leaves your machine.
-- **Read-Only Log Access**: Only reads local Antigravity transcripts and summary databases; writes only incremental parse cache and optional `pricing.json` inside `${PLUGIN_DATA}`.
+- **100% Local**: Zero outbound network requests; no conversation content or telemetry ever leaves your machine.
+- **Strictly Read-Only Log & Codex Inspection**: Never modifies `~/.codex/`, Antigravity binaries, or existing transcripts. Batch migration strictly uses Antigravity's official local `ConversationService` API with automatic API key/token redaction (`sk-...`, `Bearer ...`, `ghp_...`).
+- **Isolated Plugin Cache**: Writes only incremental parse caches and optional `pricing.json` inside `${PLUGIN_DATA}`.
