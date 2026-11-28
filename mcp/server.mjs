@@ -248,6 +248,44 @@ function buildContextCardHtml() {
   return html;
 }
 
+function compactContextPayload(ctx, maxSteps = 120) {
+  if (!ctx || !ctx.found || !Array.isArray(ctx.steps)) return ctx;
+  const all = ctx.steps;
+  let selected;
+  if (all.length <= maxSteps) {
+    selected = all;
+  } else {
+    // Always retain EVERY anomaly step + the most recent `maxSteps` steps in chronological order
+    const tailStart = all.length - maxSteps;
+    selected = [];
+    for (let i = 0; i < all.length; i++) {
+      const s = all[i];
+      if (i >= tailStart || (Array.isArray(s.anomalies) && s.anomalies.length > 0)) {
+        selected.push(s);
+      }
+    }
+  }
+  const leanSteps = selected.map((s) => {
+    const o = {
+      stepIndex: s.stepIndex,
+      type: s.type,
+      timeLabel: s.timeLabel,
+    };
+    if (s.type === 'PLANNER_RESPONSE') {
+      o.modelDisplayName = s.modelDisplayName;
+      o.contextTokens = s.contextTokens;
+      o.outputTokens = s.outputTokens;
+      o.cacheHitRate = s.cacheHitRate;
+    }
+    if (s.gapSec >= 60) o.gapSec = s.gapSec;
+    if (Array.isArray(s.tools) && s.tools.length > 0) o.tools = s.tools.slice(0, 3);
+    if (Array.isArray(s.anomalies) && s.anomalies.length > 0) o.anomalies = s.anomalies;
+    if (s.note) o.note = s.note;
+    return o;
+  });
+  return { ...ctx, steps: leanSteps };
+}
+
 const server = new McpServer({
   name: 'token-tracker-dashboard',
   version: '1.4.0',
@@ -359,7 +397,7 @@ registerAppTool(
   async (args = {}) => {
     const statsMod = await getStatsModule();
     const opts = parseQueryOptions(args, statsMod);
-    const stats = await statsMod.collectTokenStats({ ...opts, topConversationsLimit: 5 });
+    const stats = await statsMod.collectTokenStats({ ...opts, lightweight: true, topConversationsLimit: 5 });
     const t = stats.totals;
     const hitPct = ((t.cacheHitRate || 0) * 100).toFixed(1);
     const summaryText = [
@@ -418,9 +456,9 @@ registerAppTool(
   async (args = {}) => {
     const statsMod = await getStatsModule();
     const opts = parseQueryOptions(args, statsMod);
-    const stats = await statsMod.collectTokenStats({ ...opts, topConversationsLimit: 5 });
+    const stats = await statsMod.collectTokenStats({ ...opts, lightweight: true, topConversationsLimit: 5 });
 
-    // Keep persisted inline structuredContent lean (<50 KB, well below 1 MiB trajectory cap).
+    // Keep persisted inline structuredContent lean (<25 KB, well below 1 MiB trajectory cap).
     const compactPayload = {
       generatedAt: stats.generatedAt,
       today: stats.today,
@@ -466,10 +504,9 @@ registerAppTool(
   async (args = {}) => {
     const statsMod = await getStatsModule();
     const ctx = await statsMod.analyzeConversationContext(args.conversationId || null);
-    const compactSteps = Array.isArray(ctx.steps) ? ctx.steps.slice(-140) : [];
     return {
       content: [{ type: 'text', text: statsMod.renderContextMarkdown(ctx) }],
-      structuredContent: { ...ctx, steps: compactSteps, mode: 'aux_pane' },
+      structuredContent: { ...compactContextPayload(ctx, 120), mode: 'aux_pane' },
     };
   }
 );
@@ -495,8 +532,7 @@ registerAppTool(
   async (args = {}) => {
     const statsMod = await getStatsModule();
     const ctx = await statsMod.analyzeConversationContext(args.conversationId || null);
-    // Keep persisted trajectory payload compact (<60 KB) and model text brief for fast replies
-    const compactSteps = Array.isArray(ctx.steps) ? ctx.steps.slice(-120) : [];
+    // Keep persisted trajectory payload compact (<25 KB) and model text brief for fast replies
     const c = ctx.context || {};
     const topTool = ctx.activeToolBreakdown?.[0];
     const conciseText = ctx.found
@@ -504,7 +540,7 @@ registerAppTool(
       : ctx.error || 'No transcript found.';
     return {
       content: [{ type: 'text', text: conciseText }],
-      structuredContent: { ...ctx, steps: compactSteps, mode: 'inline' },
+      structuredContent: { ...compactContextPayload(ctx, 100), mode: 'inline' },
     };
   }
 );
@@ -520,6 +556,7 @@ registerAppTool(
     inputSchema: {
       conversationId: z.string().optional(),
       etag: z.string().optional(),
+      compact: z.boolean().optional(),
     },
     _meta: { ui: { visibility: ['app'] } },
   },
@@ -534,9 +571,10 @@ registerAppTool(
         structuredContent: ctx,
       };
     }
+    const payload = compactContextPayload(ctx, args.compact ? 120 : 240);
     return {
       content: [{ type: 'text', text: ctx.found ? `ok (${ctx.totalSteps} steps)` : 'not_found' }],
-      structuredContent: ctx,
+      structuredContent: payload,
     };
   }
 );
@@ -556,17 +594,39 @@ registerAppTool(
       source: z.string().optional(),
       search: z.string().optional(),
       etag: z.string().optional(),
+      lightweight: z.boolean().optional(),
     },
     _meta: { ui: { visibility: ['app'] } },
   },
   async (args = {}) => {
     const statsMod = await getStatsModule();
     const opts = parseQueryOptions(args, statsMod);
+    if (args.lightweight) opts.lightweight = true;
     const stats = await statsMod.collectTokenStats(opts);
     if (args.etag && args.etag === stats.etag) {
       return {
         content: [{ type: 'text', text: 'unchanged' }],
         structuredContent: { unchanged: true, etag: stats.etag },
+      };
+    }
+    if (args.lightweight) {
+      const compactPayload = {
+        generatedAt: stats.generatedAt,
+        today: stats.today,
+        timezone: stats.timezone,
+        tzOffset: stats.tzOffset,
+        filter: stats.filter,
+        scannedFiles: stats.scannedFiles,
+        etag: stats.etag,
+        totals: stats.totals,
+        rolling5h: stats.rolling5h,
+        byModel: stats.byModel,
+        byDay: (stats.byDay || []).slice(0, 30),
+        hourly: stats.hourly,
+      };
+      return {
+        content: [{ type: 'text', text: `ok (${stats.totals.calls} calls)` }],
+        structuredContent: compactPayload,
       };
     }
     return {
@@ -596,7 +656,7 @@ registerAppTool(
   async (args = {}) => {
     const statsMod = await getStatsModule();
     const opts = parseQueryOptions(args, statsMod);
-    const stats = await statsMod.collectTokenStats(opts);
+    const stats = await statsMod.collectTokenStats({ ...opts, lightweight: true });
     const csv = statsMod.renderCsv(stats);
     const filename = `antigravity-tokens-${stats.today}.csv`;
     return {

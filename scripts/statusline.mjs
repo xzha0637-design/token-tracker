@@ -12,11 +12,7 @@
  * and CLI flags: --style pill|bar|compact, --lang zh|en, --no-color, --json.
  */
 import { readFileSync } from 'node:fs';
-import {
-  analyzeConversationContext,
-  collectTokenStats,
-  renderStatusLine,
-} from './token_stats.mjs';
+import { collectStatusLineData, renderStatusLine } from './token_stats.mjs';
 
 const args = process.argv.slice(2);
 let style = 'pill';
@@ -46,13 +42,10 @@ const targetConv = convId || stdinPayload?.conversationId || stdinPayload?.sessi
 const transcriptPath = stdinPayload?.transcriptPath || stdinPayload?.transcript_path || null;
 const resolvedLang = lang || stdinPayload?.locale || null;
 
-const [ctx, todayStats] = await Promise.all([
-  analyzeConversationContext(targetConv, {
-    skipRecentList: true,
-    transcriptPath,
-  }),
-  collectTokenStats({ days: 1, topConversationsLimit: 1 }),
-]);
+const { ctx, todayStats } = await collectStatusLineData({
+  convId: targetConv,
+  transcriptPath,
+});
 
 if (jsonOut) {
   process.stdout.write(

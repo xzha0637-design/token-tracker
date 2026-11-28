@@ -8,7 +8,7 @@ import {
   App,
   applyDocumentTheme,
   applyHostStyleVariables,
-} from '@modelcontextprotocol/ext-apps';
+} from './mcp-app-lite.mjs';
 
 const ANOMALY_META = {
   cache_drop: { zh: '缓存骤降', en: 'Cache Drop', sev: 'sev-red' },
@@ -552,7 +552,7 @@ async function fetchContext({ force = false } = {}) {
   try {
     const ok = await connectPromise;
     if (!ok) return;
-    const args = {};
+    const args = { compact: true };
     if (state.pinnedConvId) args.conversationId = state.pinnedConvId;
     if (!force && state.etag) args.etag = state.etag;
     const res = await app.callServerTool({

@@ -8,7 +8,7 @@ import {
   App,
   applyDocumentTheme,
   applyHostStyleVariables,
-} from '@modelcontextprotocol/ext-apps';
+} from './mcp-app-lite.mjs';
 
 const PALETTE = [
   '#2563eb',
@@ -420,7 +420,7 @@ async function reloadRange(range) {
   try {
     const ok = await connectPromise;
     if (!ok) return;
-    const args = { range };
+    const args = { range, lightweight: true };
     if (state.model) args.model = state.model;
     const res = await app.callServerTool({ name: 'get_token_stats', arguments: args });
     if (!res?.isError && res?.structuredContent?.totals) {

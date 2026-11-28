@@ -30,12 +30,22 @@ for (const rel of [
   'scripts/verify_ci.mjs',
   'ui/app.js',
   'mcp/server.mjs',
+  'mcp/mcp-app-lite.mjs',
   'mcp/bridge.mjs',
   'mcp/inline-bridge.mjs',
   'mcp/context-card-bridge.mjs',
   'mcp/dist/server.bundle.mjs',
 ]) {
   execFileSync('node', ['--check', join(ROOT, rel)], { stdio: 'inherit' });
+}
+// Guard against accidentally re-bundling heavy validators (e.g. zod) into iframe bridges
+for (const bRel of [
+  'mcp/dist/bridge.bundle.js',
+  'mcp/dist/inline-bridge.bundle.js',
+  'mcp/dist/context-card-bridge.bundle.js',
+]) {
+  const bytes = readFileSync(join(ROOT, bRel)).length;
+  assert.ok(bytes < 32 * 1024, `Expected lean iframe bundle (<32 KB) for ${bRel}, got ${(bytes / 1024).toFixed(1)} KB`);
 }
 console.log('  ✓ All JS/MJS files passed node --check');
 
@@ -390,13 +400,20 @@ try {
 
   const ctx1 = await call('tools/call', {
     name: 'get_conversation_context',
-    arguments: { conversationId: convId },
+    arguments: { conversationId: convId, compact: true },
   });
   const ctx2 = await call('tools/call', {
     name: 'get_conversation_context',
-    arguments: { conversationId: convId, etag: ctx1.result.structuredContent.etag },
+    arguments: { conversationId: convId, compact: true, etag: ctx1.result.structuredContent.etag },
   });
   assert.equal(ctx2.result.structuredContent.unchanged, true);
+
+  const liteStats = await call('tools/call', {
+    name: 'get_token_stats',
+    arguments: { range: 'today', lightweight: true },
+  });
+  assert.ok(liteStats.result.structuredContent.totals.calls > 0, 'Expected lightweight get_token_stats calls');
+  assert.equal(liteStats.result.structuredContent.topConversationTrees, undefined, 'Lightweight stats must omit topConversationTrees');
 
   proc.kill();
   console.log(`  ✓ MCP Server (${toolNames.length} tools, 3 UI HTML apps compiled via vm.Script) passed`);

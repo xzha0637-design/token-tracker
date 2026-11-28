@@ -8,7 +8,7 @@ import {
   App,
   applyDocumentTheme,
   applyHostStyleVariables,
-} from '@modelcontextprotocol/ext-apps';
+} from './mcp-app-lite.mjs';
 
 const app = new App({ name: 'Token Tracker', version: '1.4.0' }, {});
 
