@@ -5121,6 +5121,576 @@ export async function generateCodexHandoffBrief(target = '1', langOpt = null) {
   };
 }
 
+function normalizeLocalFsPath(rawPath) {
+  if (!rawPath || typeof rawPath !== 'string') return '';
+  let s = rawPath.trim();
+  if (s.startsWith('file://')) {
+    try {
+      s = decodeURIComponent(s.replace(/^file:\/\//, ''));
+    } catch {
+      s = s.replace(/^file:\/\//, '');
+    }
+  }
+  return s.replace(/[/\\]+$/, '');
+}
+
+function isTempWorkspacePath(p) {
+  const s = normalizeLocalFsPath(p).toLowerCase();
+  if (!s) return false;
+  return (
+    s.startsWith('/tmp/') ||
+    s === '/tmp' ||
+    s.startsWith('/private/tmp/') ||
+    s.startsWith('/var/folders/') ||
+    s.startsWith('/private/var/folders/') ||
+    s.includes('\\appdata\\local\\temp\\')
+  );
+}
+
+async function loadAntigravityProjectMap() {
+  const byPath = new Map(); // normalized path -> { projectId, path, name }
+  const migratedByTitle = new Map(); // cleaned lower title -> conversationId
+  const DatabaseSync = await getNodeSqliteSync();
+  if (!DatabaseSync) return { byPath, migratedByTitle };
+
+  for (const appDir of findAntigravityAppDirs()) {
+    const dbPath = join(appDir, 'conversation_summaries.db');
+    if (!existsSync(dbPath)) continue;
+    let db = null;
+    try {
+      db = new DatabaseSync(dbPath, { readOnly: true });
+      const projRows = db
+        .prepare(
+          `SELECT DISTINCT project_id, workspace_uris FROM conversation_summaries
+           WHERE project_id IS NOT NULL AND project_id != '' AND project_id != 'outside-of-project'
+             AND workspace_uris IS NOT NULL AND workspace_uris != ''`
+        )
+        .all();
+      for (const r of projRows) {
+        let uris = [];
+        try {
+          const parsed = JSON.parse(r.workspace_uris);
+          uris = Array.isArray(parsed) ? parsed : [String(parsed)];
+        } catch {
+          uris = [String(r.workspace_uris)];
+        }
+        for (const u of uris) {
+          const np = normalizeLocalFsPath(u);
+          if (np && !byPath.has(np)) {
+            byPath.set(np, {
+              projectId: String(r.project_id),
+              path: np,
+              name: basename(np) || np,
+            });
+          }
+        }
+      }
+      const migRows = db
+        .prepare(
+          `SELECT conversation_id, title FROM conversation_summaries
+           WHERE title LIKE '[Codex]%' ORDER BY last_modified_time DESC LIMIT 200`
+        )
+        .all();
+      for (const r of migRows) {
+        const clean = String(r.title || '').replace(/^\[Codex\]\s*/i, '').trim().toLowerCase();
+        if (clean && !migratedByTitle.has(clean)) {
+          migratedByTitle.set(clean, String(r.conversation_id));
+        }
+      }
+    } catch {
+      // Non-fatal: DB may be absent or schema differs
+    } finally {
+      try {
+        db?.close();
+      } catch {}
+    }
+  }
+  return { byPath, migratedByTitle };
+}
+
+function matchAntigravityProject(workspacePath, projectByPath) {
+  const norm = normalizeLocalFsPath(workspacePath);
+  if (!norm || !projectByPath || projectByPath.size === 0) return null;
+  if (projectByPath.has(norm)) return projectByPath.get(norm);
+  // Longest parent directory prefix match (e.g. ~/Desktop/code/subrepo -> ~/Desktop/code)
+  let best = null;
+  let bestLen = 0;
+  for (const [pPath, info] of projectByPath.entries()) {
+    if ((norm.startsWith(pPath + '/') || norm.startsWith(pPath + '\\')) && pPath.length > bestLen) {
+      best = info;
+      bestLen = pPath.length;
+    }
+  }
+  return best;
+}
+
+export async function listCodexSessionsRich({
+  days = null,
+  search = '',
+  includeTmp = false,
+  limit = 120,
+} = {}) {
+  const [rawList, projMap] = await Promise.all([
+    listCodexSessions({ limit: Math.max(limit, 200), includeArchived: true }),
+    loadAntigravityProjectMap(),
+  ]);
+  const now = Date.now();
+  const q = String(search || '').trim().toLowerCase();
+
+  const enrichedAll = rawList.map((s) => {
+    const tmp = isTempWorkspacePath(s.workspacePath);
+    const matched = matchAntigravityProject(s.workspacePath, projMap.byPath);
+    const titleKey = String(s.title || '').trim().toLowerCase();
+    const migratedConvId = projMap.migratedByTitle.get(titleKey) || null;
+    const ageMs = s.updatedAtMs ? Math.max(0, now - s.updatedAtMs) : Infinity;
+    const daysAgo = Number.isFinite(ageMs) ? Math.floor(ageMs / 86400_000) : 999;
+    return {
+      ...s,
+      isTempDir: tmp,
+      matchedProjectId: matched?.projectId || null,
+      matchedProjectPath: matched?.path || null,
+      matchedProjectName: matched?.name || null,
+      migratedConvId,
+      daysAgo,
+    };
+  });
+
+  const nonTmp = includeTmp ? enrichedAll : enrichedAll.filter((s) => !s.isTempDir);
+  const counts = {
+    d3: nonTmp.filter((s) => s.updatedAtMs >= now - 3 * 86400_000).length,
+    d7: nonTmp.filter((s) => s.updatedAtMs >= now - 7 * 86400_000).length,
+    d14: nonTmp.filter((s) => s.updatedAtMs >= now - 14 * 86400_000).length,
+    d30: nonTmp.filter((s) => s.updatedAtMs >= now - 30 * 86400_000).length,
+    all: nonTmp.length,
+    hiddenTmp: enrichedAll.length - enrichedAll.filter((s) => !s.isTempDir).length,
+  };
+
+  let filtered = nonTmp;
+  if (Number.isFinite(days) && days > 0) {
+    const cutoff = now - days * 86400_000;
+    filtered = filtered.filter((s) => s.updatedAtMs >= cutoff);
+  }
+  if (q) {
+    filtered = filtered.filter(
+      (s) =>
+        (s.title || '').toLowerCase().includes(q) ||
+        (s.workspacePath || '').toLowerCase().includes(q) ||
+        (s.workspaceName || '').toLowerCase().includes(q) ||
+        (s.rawId || '').toLowerCase().includes(q) ||
+        (s.modelDisplayName || '').toLowerCase().includes(q)
+    );
+  }
+
+  return {
+    generatedAt: new Date().toISOString(),
+    counts,
+    totalMatched: filtered.length,
+    projectsCount: projMap.byPath.size,
+    sessions: filtered.slice(0, limit),
+  };
+}
+
+export function buildCodexWarmupPrompt(detail, langOpt = null) {
+  const lang = resolveLang(langOpt);
+  const { meta, userRequests, modifiedFiles, recentCommands, recentErrors, latestReply, compactionCount } = detail;
+  const firstGoal = userRequests[0] || meta.title;
+  const tailReqs = userRequests.length > 1 ? userRequests.slice(-4) : [];
+  const filesList = modifiedFiles.slice(-20);
+  const cmdsList = recentCommands.slice(-6);
+  const errsList = recentErrors.slice(-3);
+
+  const lines = [];
+  if (lang === 'en') {
+    lines.push(
+      `Please read the following session history migrated from local **Codex** (\`${meta.rawId.slice(0, 8)}\`) to familiarize yourself with what was done in workspace \`${meta.workspacePath || '(global)'}\`.`
+    );
+    lines.push('');
+    lines.push(
+      '> **Important constraint (context warm-up only — do NOT start working)**: Simply review this history and reply in **3–5 concise bullets** confirming you understand what was done, which files were modified, and the current stopping point. **Do NOT edit any files, run commands, or execute any concrete work yet** — wait for my next instruction.'
+    );
+    lines.push('');
+    lines.push('## Codex Session Snapshot');
+    lines.push(
+      `- **Title**: ${meta.title}`
+    );
+    lines.push(
+      `- **Workspace**: \`${meta.workspacePath || '(global)'}\`${meta.gitBranch ? ` (branch: \`${meta.gitBranch}\`)` : ''}`
+    );
+    lines.push(
+      `- **Source Model**: ${meta.modelDisplayName} · **Cumulative Tokens**: ${fmtShort(meta.tokensUsed)} · **Turns**: ${detail.turnCount}${compactionCount ? ` · **Compactions**: ${compactionCount}` : ''}`
+    );
+    lines.push(`- **Original Goal**: ${firstGoal}`);
+    if (tailReqs.length > 0) {
+      lines.push('');
+      lines.push('## Recent User Requests in Codex');
+      for (const r of tailReqs) lines.push(`- ${r}`);
+    }
+    if (filesList.length > 0) {
+      lines.push('');
+      lines.push('## Files Created / Modified in Codex');
+      for (const f of filesList) lines.push(`- \`[${f.kind}]\` \`${f.path}\``);
+    }
+    if (cmdsList.length > 0) {
+      lines.push('');
+      lines.push('## Recent Commands Run in Codex');
+      for (const c of cmdsList) {
+        const ec = c.exitCode !== null && c.exitCode !== 0 ? ` _(exit ${c.exitCode})_` : '';
+        lines.push(`- \`${c.cmd}\`${ec}`);
+      }
+    }
+    if (errsList.length > 0) {
+      lines.push('');
+      lines.push('## Recent Errors / Watchpoints');
+      for (const e of errsList) lines.push(`- ${e}`);
+    }
+    if (latestReply) {
+      lines.push('');
+      lines.push('## Latest Progress Recorded in Codex');
+      lines.push(latestReply.length > 1000 ? latestReply.slice(0, 1000) + '…' : latestReply);
+    }
+  } else {
+    lines.push(
+      `请先阅读以下从本地 **Codex**（\`${meta.rawId.slice(0, 8)}\`）迁移过来的历史对话记录，熟悉我们在工作区 \`${meta.workspacePath || '全局'}\` 中过去做过什么、改过哪些文件以及当前的断点进展。`
+    );
+    lines.push('');
+    lines.push(
+      '> **重要约束（仅熟悉背景，暂不开展具体工作）**：你现在只需要阅读并熟悉这份上下文，用 **3–5 条简明要点** 回复确认你已掌握历史内容、关键变更与当前断点即可；**请不要修改任何文件、不要运行命令、不要开始具体工作**，等待我下一条指示。'
+    );
+    lines.push('');
+    lines.push('## Codex 会话快照');
+    lines.push(`- **原标题**：${meta.title}`);
+    lines.push(
+      `- **工作目录**：\`${meta.workspacePath || '全局'}\`${meta.gitBranch ? `（分支：\`${meta.gitBranch}\`）` : ''}`
+    );
+    lines.push(
+      `- **原模型**：${meta.modelDisplayName} · **累计 Token**：${fmtShort(meta.tokensUsed)} · **轮次**：${detail.turnCount}${compactionCount ? ` · **压缩**：${compactionCount} 次` : ''}`
+    );
+    lines.push(`- **初始目标**：${firstGoal}`);
+    if (tailReqs.length > 0) {
+      lines.push('');
+      lines.push('## Codex 中最近的指令');
+      for (const r of tailReqs) lines.push(`- ${r}`);
+    }
+    if (filesList.length > 0) {
+      lines.push('');
+      lines.push('## Codex 中修改 / 创建的关键文件');
+      for (const f of filesList) lines.push(`- \`[${f.kind}]\` \`${f.path}\``);
+    }
+    if (cmdsList.length > 0) {
+      lines.push('');
+      lines.push('## Codex 中最近执行的命令');
+      for (const c of cmdsList) {
+        const ec = c.exitCode !== null && c.exitCode !== 0 ? ` _（退出码 ${c.exitCode}）_` : '';
+        lines.push(`- \`${c.cmd}\`${ec}`);
+      }
+    }
+    if (errsList.length > 0) {
+      lines.push('');
+      lines.push('## 近期需关注的报错');
+      for (const e of errsList) lines.push(`- ${e}`);
+    }
+    if (latestReply) {
+      lines.push('');
+      lines.push('## Codex 上一轮最新进展');
+      lines.push(latestReply.length > 1000 ? latestReply.slice(0, 1000) + '…' : latestReply);
+    }
+  }
+  return lines.join('\n');
+}
+
+export async function getCodexSessionPreview(target = '1', langOpt = null) {
+  const [detail, projMap] = await Promise.all([
+    readCodexSessionDetail(target),
+    loadAntigravityProjectMap(),
+  ]);
+  if (!detail) {
+    return { found: false, error: `Codex session not found: ${target}` };
+  }
+  const matched = matchAntigravityProject(detail.meta.workspacePath, projMap.byPath);
+  const titleKey = String(detail.meta.title || '').trim().toLowerCase();
+  const migratedConvId = projMap.migratedByTitle.get(titleKey) || null;
+  const warmupPrompt = buildCodexWarmupPrompt(detail, langOpt);
+  return {
+    found: true,
+    meta: {
+      ...detail.meta,
+      turnCount: detail.turnCount,
+      compactionCount: detail.compactionCount,
+      matchedProjectId: matched?.projectId || null,
+      matchedProjectPath: matched?.path || null,
+      matchedProjectName: matched?.name || null,
+      migratedConvId,
+    },
+    originalGoal: detail.userRequests[0] || detail.meta.title,
+    recentRequests: detail.userRequests.slice(-5),
+    modifiedFiles: detail.modifiedFiles.slice(-25),
+    recentCommands: detail.recentCommands.slice(-8),
+    recentErrors: detail.recentErrors.slice(-5),
+    mcpTools: detail.mcpTools.slice(0, 8),
+    latestReply: detail.latestReply ? detail.latestReply.slice(0, 1600) : '',
+    warmupPrompt,
+  };
+}
+
+export async function migrateCodexSessionsToAntigravity({
+  days = 3,
+  ids = null,
+  model = 'flash',
+  includeTmp = false,
+  force = false,
+  dryRun = false,
+  lang = null,
+} = {}) {
+  const resolvedLang = resolveLang(lang);
+  const rich = await listCodexSessionsRich({
+    days: Array.isArray(ids) && ids.length > 0 ? null : days,
+    includeTmp,
+    limit: 200,
+  });
+
+  let targets = rich.sessions;
+  if (Array.isArray(ids) && ids.length > 0) {
+    const cleanIds = ids.map((x) => String(x || '').trim().replace(/^codex:/i, '').toLowerCase()).filter(Boolean);
+    targets = [];
+    for (const q of cleanIds) {
+      if (/^\d+$/.test(q)) {
+        const idx = parseInt(q, 10) - 1;
+        if (idx >= 0 && idx < rich.sessions.length) targets.push(rich.sessions[idx]);
+      } else {
+        const hit =
+          rich.sessions.find((s) => s.rawId.toLowerCase() === q) ||
+          rich.sessions.find((s) => s.rawId.toLowerCase().startsWith(q));
+        if (hit) targets.push(hit);
+      }
+    }
+    // Deduplicate targets
+    const seen = new Set();
+    targets = targets.filter((s) => {
+      if (seen.has(s.rawId)) return false;
+      seen.add(s.rawId);
+      return true;
+    });
+  }
+
+  if (targets.length === 0) {
+    return {
+      ok: true,
+      dryRun,
+      days,
+      counts: rich.counts,
+      created: [],
+      skipped: [],
+      errors: [],
+      message:
+        resolvedLang === 'en'
+          ? `No Codex sessions matched (${ids?.length ? 'selected IDs' : `last ${days} days`}). Available windows: 7d=${rich.counts.d7}, 14d=${rich.counts.d14}, 30d=${rich.counts.d30}, all=${rich.counts.all}.`
+          : `未找到符合条件的 Codex 会话（${ids?.length ? '指定 ID' : `近 ${days} 天`}）。当前各窗口数量：近 7 天 ${rich.counts.d7} 条 · 近 14 天 ${rich.counts.d14} 条 · 近 30 天 ${rich.counts.d30} 条 · 全部 ${rich.counts.all} 条。`,
+    };
+  }
+
+  const lsAddr = process.env.ANTIGRAVITY_LS_ADDRESS || '';
+  const csrf = process.env.ANTIGRAVITY_CSRF_TOKEN || '';
+  if (!dryRun && (!lsAddr || !csrf)) {
+    return {
+      ok: false,
+      dryRun,
+      days,
+      counts: rich.counts,
+      created: [],
+      skipped: [],
+      errors: [{ error: 'Missing ANTIGRAVITY_LS_ADDRESS or ANTIGRAVITY_CSRF_TOKEN (run from an Antigravity agent shell or `/codex migrate` in chat).' }],
+      message:
+        resolvedLang === 'en'
+          ? 'Missing ANTIGRAVITY_LS_ADDRESS / ANTIGRAVITY_CSRF_TOKEN. Run `/codex migrate` inside an Antigravity chat to invoke ConversationService.'
+          : '当前环境未注入 ANTIGRAVITY_LS_ADDRESS / ANTIGRAVITY_CSRF_TOKEN，请在 Antigravity 对话中发送 `/codex migrate` 由官方 ConversationService 执行一键建窗。',
+    };
+  }
+
+  const apiBase = `http://${lsAddr}/product.v1.ConversationService`;
+  const headers = {
+    'Content-Type': 'application/json',
+    'Connect-Protocol-Version': '1',
+    'x-antigravity-csrf-token': csrf,
+  };
+
+  // Query already-migrated conversations tagged `codex-migrated` for idempotent deduplication
+  const existingByCodexId = new Map();
+  if (!dryRun && !force) {
+    try {
+      const res = await fetch(`${apiBase}/ListConversations`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ tags: ['codex-migrated'], pageSize: 100, includeArchived: true }),
+      });
+      if (res.ok) {
+        const data = await res.json();
+        for (const c of data?.conversations || []) {
+          const tags = [...(c.metadata?.tags || []), ...(c.annotations?.tags || [])];
+          for (const t of tags) {
+            if (typeof t === 'string' && t.startsWith('codex:')) {
+              existingByCodexId.set(t.slice(6).toLowerCase(), c.id);
+            }
+          }
+        }
+      }
+    } catch {
+      // Non-fatal: proceed even if ListConversations fails
+    }
+  }
+
+  const created = [];
+  const skipped = [];
+  const errors = [];
+
+  for (const s of targets) {
+    const existingConvId = existingByCodexId.get(s.rawId.toLowerCase());
+    if (existingConvId && !force) {
+      skipped.push({
+        rawId: s.rawId,
+        title: s.title,
+        workspaceName: s.workspaceName,
+        antigravityConvId: existingConvId,
+        reason: 'already_migrated',
+      });
+      continue;
+    }
+
+    const detail = await readCodexSessionDetail(s.rawId);
+    if (!detail) {
+      errors.push({ rawId: s.rawId, title: s.title, error: 'Failed to read Codex detail' });
+      continue;
+    }
+    const warmupPrompt = buildCodexWarmupPrompt(detail, resolvedLang);
+    const body = {
+      title: `[Codex] ${s.title}`.slice(0, 120),
+      model: model || 'flash',
+      tags: ['codex-migrated', `codex:${s.rawId}`],
+      prompt: [{ text: warmupPrompt }],
+    };
+    if (s.matchedProjectId) {
+      body.projectId = s.matchedProjectId;
+    }
+
+    if (dryRun) {
+      created.push({
+        rawId: s.rawId,
+        title: body.title,
+        workspacePath: s.workspacePath,
+        workspaceName: s.workspaceName,
+        matchedProjectId: s.matchedProjectId,
+        matchedProjectName: s.matchedProjectName,
+        antigravityConvId: null,
+        dryRun: true,
+      });
+      continue;
+    }
+
+    try {
+      const res = await fetch(`${apiBase}/CreateConversation`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify(body),
+      });
+      const text = await res.text();
+      if (!res.ok) {
+        errors.push({ rawId: s.rawId, title: s.title, error: `HTTP ${res.status}: ${text.slice(0, 180)}` });
+        continue;
+      }
+      const parsed = JSON.parse(text);
+      const convId = parsed?.conversation?.id || '';
+      created.push({
+        rawId: s.rawId,
+        title: body.title,
+        workspacePath: s.workspacePath,
+        workspaceName: s.workspaceName,
+        matchedProjectId: s.matchedProjectId,
+        matchedProjectName: s.matchedProjectName,
+        antigravityConvId: convId,
+      });
+    } catch (err) {
+      errors.push({ rawId: s.rawId, title: s.title, error: String(err?.message || err) });
+    }
+  }
+
+  return {
+    ok: errors.length === 0,
+    dryRun,
+    days,
+    counts: rich.counts,
+    created,
+    skipped,
+    errors,
+  };
+}
+
+export function renderCodexMigrationReport(res, langOpt = null) {
+  const lang = resolveLang(langOpt);
+  if (res.message && res.created.length === 0 && res.skipped.length === 0 && res.errors.length === 0) {
+    return res.message;
+  }
+  const lines = [];
+  if (lang === 'en') {
+    lines.push(`# Codex → Antigravity Migration ${res.dryRun ? '(Dry Run)' : 'Summary'}`);
+    lines.push(
+      `Created: **${res.created.length}** · Skipped (already migrated): **${res.skipped.length}** · Errors: **${res.errors.length}**`
+    );
+    if (res.created.length > 0) {
+      lines.push('');
+      lines.push('## Migrated Conversations (Warm-Up Sent — Context Only, No Work Started)');
+      for (const c of res.created) {
+        const link = c.antigravityConvId ? `[${c.title}](conversation://${c.antigravityConvId})` : c.title;
+        const ws = c.matchedProjectName
+          ? `Project \`${c.matchedProjectName}\``
+          : `Workspace \`${c.workspaceName || '(global)'}\` _(no Antigravity project matched)_`;
+        lines.push(`- ${link} — ${ws}`);
+      }
+    }
+    if (res.skipped.length > 0) {
+      lines.push('');
+      lines.push('## Already Migrated (Skipped)');
+      for (const s of res.skipped) {
+        const link = s.antigravityConvId ? `[${s.title}](conversation://${s.antigravityConvId})` : s.title;
+        lines.push(`- ${link}`);
+      }
+    }
+    if (res.errors.length > 0) {
+      lines.push('');
+      lines.push('## Errors');
+      for (const e of res.errors) lines.push(`- \`${e.rawId || '-'}\`: ${e.error}`);
+    }
+  } else {
+    lines.push(`# Codex → Antigravity 一键迁移${res.dryRun ? '（演练预览）' : '结果'}`);
+    lines.push(
+      `已创建：**${res.created.length}** 条 · 已去重跳过：**${res.skipped.length}** 条 · 失败：**${res.errors.length}** 条`
+    );
+    if (res.created.length > 0) {
+      lines.push('');
+      lines.push('## 已接手会话（已发送“仅熟悉背景、暂不干活”预热消息）');
+      for (const c of res.created) {
+        const link = c.antigravityConvId ? `[${c.title}](conversation://${c.antigravityConvId})` : c.title;
+        const ws = c.matchedProjectName
+          ? `已关联工作区 \`${c.matchedProjectName}\``
+          : `目录 \`${c.workspaceName || '全局'}\` _（未匹配到已有 Antigravity 项目）_`;
+        lines.push(`- ${link} — ${ws}`);
+      }
+    }
+    if (res.skipped.length > 0) {
+      lines.push('');
+      lines.push('## 已迁移过的会话（自动去重跳过）');
+      for (const s of res.skipped) {
+        const link = s.antigravityConvId ? `[${s.title}](conversation://${s.antigravityConvId})` : s.title;
+        lines.push(`- ${link}`);
+      }
+    }
+    if (res.errors.length > 0) {
+      lines.push('');
+      lines.push('## 失败明细');
+      for (const e of res.errors) lines.push(`- \`${e.rawId || '-'}\`：${e.error}`);
+    }
+  }
+  return lines.join('\n');
+}
+
 export function renderContextMarkdown(ctx, langOpt = null) {
   const lang = resolveLang(langOpt);
   if (!ctx || !ctx.found) {
@@ -5789,6 +6359,16 @@ async function main() {
       if (args[i + 1] && !args[i + 1].startsWith('-')) {
         opts.codexTarget = args[++i];
       }
+    } else if (a === '--codex-migrate') {
+      opts.codexMigrateMode = true;
+    } else if (a === '--ids' && args[i + 1]) {
+      opts.codexIds = args[++i].split(',').map((s) => s.trim()).filter(Boolean);
+    } else if (a === '--include-tmp') {
+      opts.includeTmp = true;
+    } else if (a === '--force') {
+      opts.force = true;
+    } else if (a === '--dry-run') {
+      opts.dryRun = true;
     } else if (a === '--all') {
       opts.days = null;
       opts.date = null;
@@ -5817,6 +6397,9 @@ Options:
   --handoff [id]          Generate a 0-LLM secret-masked Session Handoff Brief for a new chat
   --codex-list            List recent local OpenAI Codex sessions (~/.codex SQLite + JSONL)
   --codex-handoff [1|id]  Pack a local Codex session into a handoff brief for Antigravity
+  --codex-migrate         Auto-create Antigravity workspace chats for recent Codex sessions (default --days 3, warm-up only)
+  --ids <id1,id2>         Specific Codex session IDs or #indices for --codex-migrate
+  --dry-run               Preview --codex-migrate targets without creating conversations
   --statusline            Output single-line ANSI statusLine for Antigravity CLI (agy)
   --style pill|bar|compact Status line visual preset (default: pill)
   --no-color              Disable ANSI color codes in --statusline
@@ -5879,6 +6462,24 @@ Options:
       console.log(JSON.stringify(sessions, null, 2));
     } else {
       console.log(renderCodexSessionListMarkdown(sessions, opts.lang));
+    }
+    return;
+  }
+
+  if (opts.codexMigrateMode) {
+    const res = await migrateCodexSessionsToAntigravity({
+      days: opts.days || 3,
+      ids: opts.codexIds || null,
+      model: opts.model || 'flash',
+      includeTmp: Boolean(opts.includeTmp),
+      force: Boolean(opts.force),
+      dryRun: Boolean(opts.dryRun),
+      lang: opts.lang,
+    });
+    if (opts.format === 'json') {
+      console.log(JSON.stringify(res, null, 2));
+    } else {
+      console.log(renderCodexMigrationReport(res, opts.lang));
     }
     return;
   }

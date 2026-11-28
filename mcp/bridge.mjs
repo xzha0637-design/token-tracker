@@ -10,7 +10,7 @@ import {
   applyHostStyleVariables,
 } from './mcp-app-lite.mjs';
 
-const app = new App({ name: 'Token Tracker', version: '1.6.0' }, {});
+const app = new App({ name: 'Token Tracker', version: '1.7.0' }, {});
 
 let applyInitialArgsFn = null;
 let pendingInitialArgs = null;
@@ -152,6 +152,37 @@ async function mcpFetch(urlStr) {
     };
   }
 
+  if (u.pathname === '/api/codex/sessions') {
+    const args = {};
+    const daysRaw = u.searchParams.get('days');
+    if (daysRaw && Number(daysRaw) > 0) args.days = Number(daysRaw);
+    const search = u.searchParams.get('search');
+    if (search) args.search = search;
+    if (u.searchParams.get('includeTmp') === '1') args.includeTmp = true;
+    const result = await app.callServerTool({
+      name: 'get_codex_sessions',
+      arguments: args,
+    });
+    if (result?.isError) {
+      return { ok: false, status: 500, json: async () => ({ error: result.content?.[0]?.text || 'Failed' }) };
+    }
+    return { ok: true, status: 200, json: async () => result?.structuredContent || {} };
+  }
+
+  if (u.pathname === '/api/codex/detail') {
+    const id = u.searchParams.get('id') || '1';
+    const lang = u.searchParams.get('lang') || undefined;
+    const args = lang ? { id, lang } : { id };
+    const result = await app.callServerTool({
+      name: 'get_codex_detail',
+      arguments: args,
+    });
+    if (result?.isError) {
+      return { ok: false, status: 500, json: async () => ({ error: result.content?.[0]?.text || 'Failed' }) };
+    }
+    return { ok: true, status: 200, json: async () => result?.structuredContent || {} };
+  }
+
   return {
     ok: false,
     status: 404,
@@ -272,6 +303,33 @@ async function savePricing(models = {}) {
   return !result?.isError;
 }
 
+async function sendChatMessage(text) {
+  const connected = await connectPromise;
+  if (!connected || !text) return false;
+  if (!app.getHostCapabilities()?.message) return false;
+  try {
+    const res = await app.sendMessage({
+      role: 'user',
+      content: [{ type: 'text', text: String(text) }],
+    });
+    return !res?.isError;
+  } catch {
+    return false;
+  }
+}
+
+async function openConversationLink(convId) {
+  const connected = await connectPromise;
+  if (!connected || !convId) return false;
+  if (!app.getHostCapabilities()?.openLinks) return false;
+  try {
+    const res = await app.openLink({ url: `conversation://${convId}` });
+    return !res?.isError;
+  } catch {
+    return false;
+  }
+}
+
 window.__TOKEN_TRACKER_MCP__ = {
   isMcpApp: true,
   app,
@@ -280,6 +338,11 @@ window.__TOKEN_TRACKER_MCP__ = {
   copyMarkdown,
   savePricing,
   copyText,
+  sendChatMessage,
+  openConversationLink,
+  canSendMessage() {
+    return Boolean(app.getHostCapabilities()?.message);
+  },
   onLocaleChange(fn) {
     localeChangeFn = fn;
     if (lastHostLocale) fn(lastHostLocale);

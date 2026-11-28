@@ -59,6 +59,7 @@
               <button type="button" role="tab" class="view-tab" data-tab="workspaces" aria-selected="false">项目 <span class="count-pill" id="count-workspaces"></span></button>
               <button type="button" role="tab" class="view-tab" data-tab="daily" aria-selected="false">按日 <span class="count-pill" id="count-daily"></span></button>
               <button type="button" role="tab" class="view-tab" data-tab="sessions" aria-selected="false">会话 <span class="count-pill" id="count-sessions"></span></button>
+              <button type="button" role="tab" class="view-tab" data-tab="codex" aria-selected="false">Codex <span class="count-pill" id="count-codex"></span></button>
             </nav>
           </div>
 
@@ -243,6 +244,69 @@
           </div>
           <div id="sessions-list" class="session-list"></div>
         </section>
+      </div>
+
+      <!-- 3E. Dedicated Codex Migration Workbench Panel -->
+      <div id="tab-codex" class="tab-panel">
+        <section class="surface codex-banner">
+          <div class="codex-banner-left">
+            <div class="section-title-group">
+              <h2 class="section-title" id="codex-wb-title">Codex 对话迁移工作台</h2>
+              <span class="section-badge" id="codex-wb-badge">—</span>
+            </div>
+            <div class="codex-banner-sub" id="codex-wb-sub">自动匹配 Antigravity 对应工作区并建窗，仅发送「熟悉历史进展、暂不开展具体工作」预热提示</div>
+          </div>
+          <div class="codex-banner-actions">
+            <select id="codex-model-select" class="codex-model-sel" aria-label="预热模型">
+              <option value="flash" selected>Warmup: Flash</option>
+              <option value="pro">Warmup: Pro</option>
+              <option value="flash_lite">Warmup: Flash-Lite</option>
+            </select>
+            <button type="button" id="btn-codex-migrate-batch" class="primary-btn codex-cta-btn">⚡ 一键迁移近 3 天活跃对话</button>
+            <button type="button" id="btn-codex-refresh" class="icon-btn" title="刷新本地 Codex 会话">↻</button>
+          </div>
+          <div id="codex-action-toast" class="codex-toast hidden"></div>
+        </section>
+
+        <div class="codex-grid">
+          <section class="surface codex-list-card">
+            <div class="codex-filter-bar">
+              <div class="text-tabs" role="tablist" id="codex-window-group">
+                <button type="button" role="tab" class="text-tab active" data-cx-days="3" aria-selected="true">近 3 天</button>
+                <button type="button" role="tab" class="text-tab" data-cx-days="7" aria-selected="false">近 7 天</button>
+                <button type="button" role="tab" class="text-tab" data-cx-days="14" aria-selected="false">近 14 天</button>
+                <button type="button" role="tab" class="text-tab" data-cx-days="30" aria-selected="false">近 30 天</button>
+                <button type="button" role="tab" class="text-tab" data-cx-days="all" aria-selected="false">全部</button>
+              </div>
+            </div>
+            <div class="codex-search-row">
+              <input type="search" id="codex-search" class="session-search-input" placeholder="搜索 Codex 标题、工作区路径或模型…" autocomplete="off" />
+              <label class="codex-chk-label" title="隐藏 /tmp 与 /var/folders 临时探针会话">
+                <input type="checkbox" id="codex-hide-tmp" checked />
+                <span id="codex-hide-tmp-lbl">隐藏临时目录</span>
+              </label>
+              <button type="button" id="btn-codex-select-all" class="icon-btn text-btn">全选</button>
+            </div>
+            <div id="codex-session-list" class="codex-session-list">
+              <div class="empty-state">加载本地 Codex 会话…</div>
+            </div>
+          </section>
+
+          <section class="surface codex-detail-card">
+            <div class="section-bar">
+              <div class="section-title-group" style="min-width:0;flex:1">
+                <h2 class="section-title" id="codex-detail-title" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">选择左侧 Codex 会话预览</h2>
+              </div>
+              <div style="display:flex;gap:6px;flex-shrink:0">
+                <button type="button" id="btn-codex-migrate-one" class="primary-btn codex-mini-cta" disabled>⚡ 迁移此会话</button>
+                <button type="button" id="btn-codex-copy-warmup" class="icon-btn text-btn" disabled>复制预热词</button>
+              </div>
+            </div>
+            <div id="codex-detail-body" class="codex-detail-body">
+              <div class="empty-state">点击左侧任意 Codex 对话查看修改文件、命令、报错与最新进展</div>
+            </div>
+          </section>
+        </div>
       </div>
 
       <footer class="footnote" id="footer-meta"></footer>

@@ -42,8 +42,16 @@
     searchQuery: '',
     searchDebounce: null,
     expandedTrees: new Set(),
-    dirtyTabs: new Set(['overview', 'context', 'tools', 'workspaces', 'daily', 'sessions']),
+    dirtyTabs: new Set(['overview', 'context', 'tools', 'workspaces', 'daily', 'sessions', 'codex']),
     tab: 'overview',
+    codexDays: 3, // 3 | 7 | 14 | 30 | null (all)
+    codexSearch: '',
+    codexHideTmp: true,
+    codexData: null,
+    codexSelectedId: null,
+    codexDetail: null,
+    codexCheckedIds: new Set(),
+    codexModel: 'flash',
     selectedDate: null,
     selectedModel: null,
     selectedWorkspace: null,
@@ -108,6 +116,7 @@
       workspaces: T('项目', 'Projects'),
       daily: T('按日', 'Daily'),
       sessions: T('会话', 'Sessions'),
+      codex: 'Codex',
     };
     document.querySelectorAll('.view-tab').forEach((b) => {
       const lbl = tabMap[b.dataset.tab];
@@ -1494,6 +1503,8 @@
       renderSessions(stats);
     } else if (tabName === 'context') {
       if (state.contextData) renderContextInspector(state.contextData);
+    } else if (tabName === 'codex') {
+      if (state.codexData) renderCodexWorkbench();
     }
     state.dirtyTabs.delete(tabName);
   }
@@ -1532,6 +1543,8 @@
         state.dirtyTabs.delete('context');
       }
       fetchConversationContext({ force: !state.contextData });
+    } else if (tabName === 'codex') {
+      fetchCodexSessions({ force: !state.codexData });
     } else if (state.stats && state.dirtyTabs.has(tabName)) {
       renderTabPanel(tabName, state.stats);
     }
@@ -2643,6 +2656,7 @@
     state.dirtyTabs.add('workspaces');
     state.dirtyTabs.add('daily');
     state.dirtyTabs.add('sessions');
+    state.dirtyTabs.add('codex');
     renderTabPanel(state.tab, stats);
 
     const updated = new Date(stats.generatedAt).toLocaleTimeString();
@@ -3069,10 +3083,458 @@
     if (args.model) state.selectedModel = args.model;
     if (args.conversationId) {
       inspectConversation(args.conversationId);
-    } else if (args.tab && ['overview', 'context', 'tools', 'workspaces', 'daily', 'sessions'].includes(args.tab)) {
+    } else if (args.tab && ['overview', 'context', 'tools', 'workspaces', 'daily', 'sessions', 'codex'].includes(args.tab)) {
       switchTab(args.tab);
     }
     fetchStats({ force: true });
+  });
+
+  // -------------------------------------------------------------------------
+  // 3E. Dedicated Codex Migration Workbench
+  // -------------------------------------------------------------------------
+  let codexFetchInFlight = false;
+  let codexToastTimer = null;
+
+  function showCodexToast(msg, isOk = false) {
+    const el = $('codex-action-toast');
+    if (!el) return;
+    el.textContent = msg;
+    el.classList.remove('hidden', 'ok');
+    if (isOk) el.classList.add('ok');
+    clearTimeout(codexToastTimer);
+    codexToastTimer = setTimeout(() => el.classList.add('hidden'), 6500);
+  }
+
+  function fmtRelAge(ms) {
+    if (!ms) return '-';
+    const diff = Math.max(0, Date.now() - ms);
+    const mins = Math.floor(diff / 60_000);
+    if (mins < 60) return T(`${Math.max(1, mins)} 分钟前`, `${Math.max(1, mins)}m ago`);
+    const hrs = Math.floor(mins / 60);
+    if (hrs < 24) return T(`${hrs} 小时前`, `${hrs}h ago`);
+    const days = Math.floor(hrs / 24);
+    return T(`${days} 天前`, `${days}d ago`);
+  }
+
+  async function fetchCodexSessions({ force = false } = {}) {
+    if (!force && codexFetchInFlight) return;
+    codexFetchInFlight = true;
+    try {
+      const fetcher = window.sidecar?.fetch || fetch;
+      const params = new URLSearchParams();
+      if (state.codexDays && Number.isFinite(state.codexDays)) params.set('days', String(state.codexDays));
+      if (state.codexSearch.trim()) params.set('search', state.codexSearch.trim());
+      if (!state.codexHideTmp) params.set('includeTmp', '1');
+      const res = await fetcher(`/api/codex/sessions?${params.toString()}`, { method: 'GET' });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data = await res.json();
+      state.codexData = data;
+      // Auto-select first session if current selection isn't visible
+      const list = data.sessions || [];
+      if (list.length > 0 && !list.some((s) => s.rawId === state.codexSelectedId)) {
+        state.codexSelectedId = list[0].rawId;
+        fetchCodexDetail(state.codexSelectedId);
+      } else if (list.length === 0) {
+        state.codexSelectedId = null;
+        state.codexDetail = null;
+      }
+      renderCodexWorkbench();
+    } catch (err) {
+      const listEl = $('codex-session-list');
+      if (listEl) listEl.innerHTML = `<div class="empty-state">${escapeHtml(String(err?.message || err))}</div>`;
+    } finally {
+      codexFetchInFlight = false;
+    }
+  }
+
+  async function fetchCodexDetail(rawId) {
+    if (!rawId) return;
+    const bodyEl = $('codex-detail-body');
+    if (bodyEl) bodyEl.innerHTML = `<div class="empty-state">${T('加载会话详情…', 'Loading Codex session…')}</div>`;
+    try {
+      const fetcher = window.sidecar?.fetch || fetch;
+      const params = new URLSearchParams({ id: rawId, lang: state.lang });
+      const res = await fetcher(`/api/codex/detail?${params.toString()}`, { method: 'GET' });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const detail = await res.json();
+      if (state.codexSelectedId === rawId) {
+        state.codexDetail = detail;
+        renderCodexDetail();
+      }
+    } catch (err) {
+      if (bodyEl) bodyEl.innerHTML = `<div class="empty-state">${escapeHtml(String(err?.message || err))}</div>`;
+    }
+  }
+
+  async function triggerCodexMigration({ ids = null, days = null } = {}) {
+    const model = state.codexModel || 'flash';
+    const cmd =
+      Array.isArray(ids) && ids.length > 0
+        ? `/codex migrate --ids ${ids.join(',')} --model ${model}`
+        : `/codex migrate --days ${days || state.codexDays || 3} --model ${model}`;
+
+    if (window.__TOKEN_TRACKER_MCP__?.sendChatMessage) {
+      const sent = await window.__TOKEN_TRACKER_MCP__.sendChatMessage(cmd);
+      if (sent) {
+        showCodexToast(
+          T(
+            `✓ 已自动发送指令「${cmd}」到当前对话，Antigravity 正在按对应工作区建窗并预热上下文（不执行具体工作）…`,
+            `✓ Sent "${cmd}" to chat — Antigravity is creating matched workspace conversations with context warm-up only…`
+          ),
+          true
+        );
+        return;
+      }
+    }
+    if (window.__TOKEN_TRACKER_MCP__?.copyText) {
+      const copied = await window.__TOKEN_TRACKER_MCP__.copyText(cmd);
+      if (copied) {
+        showCodexToast(
+          T(
+            `✓ 已复制一键迁移指令「${cmd}」— 直接粘贴到任意 Antigravity 对话发送，即可自动在对应工作区建窗并熟悉历史进展（暂不干活）！`,
+            `✓ Copied "${cmd}" — paste into any Antigravity chat to auto-create matched workspace conversations (warm-up only)!`
+          ),
+          true
+        );
+        return;
+      }
+    }
+    showCodexToast(cmd, false);
+  }
+
+  function updateCodexBatchCta() {
+    const btn = $('btn-codex-migrate-batch');
+    if (!btn) return;
+    const checkedCnt = state.codexCheckedIds.size;
+    const listCnt = state.codexData?.sessions?.length || 0;
+    if (checkedCnt > 0) {
+      btn.disabled = false;
+      btn.textContent = T(`⚡ 一键迁移已选 ${checkedCnt} 条对话`, `⚡ Migrate ${checkedCnt} Selected`);
+      return;
+    }
+    const d = state.codexDays;
+    if (listCnt === 0) {
+      btn.disabled = true;
+      btn.textContent = d
+        ? T(`近 ${d} 天无活跃对话（可切 7/14 天）`, `0 active in ${d}d (try 7d/14d)`)
+        : T('暂无可迁移 Codex 会话', 'No Codex sessions');
+      return;
+    }
+    btn.disabled = false;
+    btn.textContent = d
+      ? T(`⚡ 一键迁移近 ${d} 天 (${listCnt} 条)`, `⚡ Migrate Last ${d}d (${listCnt})`)
+      : T(`⚡ 一键迁移当前列表 (${Math.min(listCnt, 20)} 条)`, `⚡ Migrate Listed (${Math.min(listCnt, 20)})`);
+  }
+
+  function renderCodexWorkbench() {
+    const data = state.codexData;
+    const titleEl = $('codex-wb-title');
+    if (titleEl) titleEl.textContent = T('Codex 对话迁移工作台', 'Codex Migration Workbench');
+    const subEl = $('codex-wb-sub');
+    if (subEl) {
+      subEl.textContent = T(
+        '自动匹配 Antigravity 对应工作区并建窗，发送「仅熟悉历史对话、暂不开展具体工作」预热消息',
+        'Matches Antigravity workspaces via ConversationService & sends a read-only warm-up prompt (no work started)'
+      );
+    }
+    const hideLbl = $('codex-hide-tmp-lbl');
+    if (hideLbl) hideLbl.textContent = T('隐藏临时目录', 'Hide /tmp');
+    const selAllBtn = $('btn-codex-select-all');
+    if (selAllBtn) selAllBtn.textContent = state.codexCheckedIds.size > 0 ? T('清空勾选', 'Clear') : T('全选', 'Select all');
+    const searchEl = $('codex-search');
+    if (searchEl) searchEl.placeholder = T('搜索 Codex 标题、工作区路径或模型…', 'Search Codex title, workspace, or model…');
+
+    const counts = data?.counts || { d3: 0, d7: 0, d14: 0, d30: 0, all: 0 };
+    const countBadge = $('count-codex');
+    if (countBadge) countBadge.textContent = counts.all > 0 ? String(counts.all) : '';
+    const wbBadge = $('codex-wb-badge');
+    if (wbBadge) {
+      wbBadge.textContent = T(
+        `本地 ${counts.all} 条 · 已识别 ${data?.projectsCount || 0} 个 Antigravity 工作区`,
+        `${counts.all} local · ${data?.projectsCount || 0} Antigravity workspaces`
+      );
+    }
+
+    const winLabels = {
+      '3': T(`近 3 天 (${counts.d3})`, `3d (${counts.d3})`),
+      '7': T(`近 7 天 (${counts.d7})`, `7d (${counts.d7})`),
+      '14': T(`近 14 天 (${counts.d14})`, `14d (${counts.d14})`),
+      '30': T(`近 30 天 (${counts.d30})`, `30d (${counts.d30})`),
+      all: T(`全部 (${counts.all})`, `All (${counts.all})`),
+    };
+    $('codex-window-group')?.querySelectorAll('.text-tab').forEach((b) => {
+      const key = b.dataset.cxDays;
+      const isAct = (key === 'all' && !state.codexDays) || String(state.codexDays) === key;
+      b.classList.toggle('active', isAct);
+      b.setAttribute('aria-selected', String(isAct));
+      if (winLabels[key]) b.textContent = winLabels[key];
+    });
+
+    updateCodexBatchCta();
+
+    const listEl = $('codex-session-list');
+    if (!listEl) return;
+    const sessions = data?.sessions || [];
+    if (sessions.length === 0) {
+      const quickBtns = [];
+      if (state.codexDays === 3 && counts.d7 > 0) {
+        quickBtns.push(`<button type="button" class="inspect-btn" data-cx-jump="7">${T(`查看近 7 天 (${counts.d7})`, `View 7d (${counts.d7})`)}</button>`);
+      }
+      if ((state.codexDays === 3 || state.codexDays === 7) && counts.d14 > 0) {
+        quickBtns.push(`<button type="button" class="inspect-btn" data-cx-jump="14">${T(`查看近 14 天 (${counts.d14})`, `View 14d (${counts.d14})`)}</button>`);
+      }
+      if (counts.all > 0) {
+        quickBtns.push(`<button type="button" class="inspect-btn" data-cx-jump="all">${T(`查看全部 (${counts.all})`, `View All (${counts.all})`)}</button>`);
+      }
+      listEl.innerHTML = `<div class="empty-state" style="display:flex;flex-direction:column;gap:8px;align-items:center">
+        <div>${
+          state.codexDays
+            ? T(`最近 ${state.codexDays} 天没有活跃的 Codex 对话`, `No active Codex chats in last ${state.codexDays}d`)
+            : T('未在 ~/.codex/ 找到本地 Codex 对话', 'No local Codex sessions found in ~/.codex/')
+        }</div>
+        ${quickBtns.length ? `<div style="display:flex;gap:6px;flex-wrap:wrap;justify-content:center">${quickBtns.join('')}</div>` : ''}
+      </div>`;
+      listEl.querySelectorAll('[data-cx-jump]').forEach((b) => {
+        b.addEventListener('click', () => {
+          const v = b.dataset.cxJump;
+          state.codexDays = v === 'all' ? null : Number(v);
+          fetchCodexSessions({ force: true });
+        });
+      });
+      renderCodexDetail();
+      return;
+    }
+
+    listEl.innerHTML = sessions
+      .map((s) => {
+        const isSel = state.codexSelectedId === s.rawId;
+        const isChk = state.codexCheckedIds.has(s.rawId);
+        const wsPill = s.matchedProjectId
+          ? `<span class="codex-pill matched" title="${escapeHtml(s.matchedProjectPath || '')}">✓ 📁 ${escapeHtml(s.matchedProjectName || s.workspaceName)}</span>`
+          : s.workspaceName
+            ? `<span class="codex-pill" title="${escapeHtml(s.workspacePath || '')}">📁 ${escapeHtml(s.workspaceName)}</span>`
+            : '';
+        const migPill = s.migratedConvId
+          ? `<span class="codex-pill migrated" data-open-ag="${escapeHtml(s.migratedConvId)}">${T('已迁移 ↗', 'Migrated ↗')}</span>`
+          : '';
+        return `
+          <div class="codex-row${isSel ? ' selected' : ''}" data-cx-id="${escapeHtml(s.rawId)}">
+            <input type="checkbox" class="codex-row-chk" data-cx-chk="${escapeHtml(s.rawId)}"${isChk ? ' checked' : ''} />
+            <div class="codex-row-main">
+              <div class="codex-row-title" title="${escapeHtml(s.title)}">${escapeHtml(s.title)}</div>
+              <div class="codex-row-meta">
+                ${wsPill}
+                ${migPill}
+                <span>${escapeHtml(s.modelDisplayName || s.model)}</span>
+                <span>·</span>
+                <span>${fmtShortTok(s.tokensUsed || 0)}</span>
+                <span>·</span>
+                <span>${fmtRelAge(s.updatedAtMs)}</span>
+              </div>
+            </div>
+          </div>`;
+      })
+      .join('');
+
+    listEl.querySelectorAll('.codex-row').forEach((row) => {
+      row.addEventListener('click', (ev) => {
+        if (ev.target.closest('input[type="checkbox"]')) return;
+        const openEl = ev.target.closest('[data-open-ag]');
+        if (openEl) {
+          ev.stopPropagation();
+          const cid = openEl.dataset.openAg;
+          if (cid) window.__TOKEN_TRACKER_MCP__?.openConversationLink?.(cid);
+          return;
+        }
+        const id = row.dataset.cxId;
+        if (id && id !== state.codexSelectedId) {
+          state.codexSelectedId = id;
+          renderCodexWorkbench();
+          fetchCodexDetail(id);
+        }
+      });
+    });
+
+    listEl.querySelectorAll('.codex-row-chk').forEach((chk) => {
+      chk.addEventListener('change', (ev) => {
+        ev.stopPropagation();
+        const id = chk.dataset.cxChk;
+        if (chk.checked) state.codexCheckedIds.add(id);
+        else state.codexCheckedIds.delete(id);
+        updateCodexBatchCta();
+        const b = $('btn-codex-select-all');
+        if (b) b.textContent = state.codexCheckedIds.size > 0 ? T('清空勾选', 'Clear') : T('全选', 'Select all');
+      });
+    });
+
+    renderCodexDetail();
+  }
+
+  function renderCodexDetail() {
+    const titleEl = $('codex-detail-title');
+    const bodyEl = $('codex-detail-body');
+    const migBtn = $('btn-codex-migrate-one');
+    const copyBtn = $('btn-codex-copy-warmup');
+    const d = state.codexDetail;
+
+    if (!d || !d.found) {
+      if (titleEl) titleEl.textContent = T('选择左侧 Codex 会话预览', 'Select a Codex session to preview');
+      if (migBtn) migBtn.disabled = true;
+      if (copyBtn) copyBtn.disabled = true;
+      if (bodyEl && !state.codexSelectedId) {
+        bodyEl.innerHTML = `<div class="empty-state">${T(
+          '点击左侧任意 Codex 对话查看目标、修改文件、命令报错与最新进展',
+          'Pick any Codex conversation to preview goal, changed files, commands, errors, and progress'
+        )}</div>`;
+      }
+      return;
+    }
+
+    const m = d.meta;
+    if (titleEl) titleEl.textContent = m.title;
+    if (migBtn) {
+      migBtn.disabled = false;
+      migBtn.textContent = T('⚡ 迁移此会话', '⚡ Migrate Chat');
+    }
+    if (copyBtn) {
+      copyBtn.disabled = false;
+      copyBtn.textContent = T('复制预热词', 'Copy Warm-up');
+    }
+
+    const wsStatus = m.matchedProjectId
+      ? `<span class="codex-pill matched">✓ ${T(`将自动启动 Antigravity 工作区「${m.matchedProjectName}」`, `Matches Antigravity workspace "${m.matchedProjectName}"`)}</span>`
+      : `<span class="codex-pill">${T('未匹配已有项目（将以全局对话启动并附目录路径）', 'No matching project (starts as global chat with cwd)')}</span>`;
+
+    const filesHtml =
+      (d.modifiedFiles || []).length > 0
+        ? `<div class="codex-detail-sec">
+            <h4>${T(`修改 / 创建的文件 (${d.modifiedFiles.length})`, `Files Changed (${d.modifiedFiles.length})`)}</h4>
+            <div class="codex-file-chips">
+              ${d.modifiedFiles
+                .map((f) => `<span class="codex-file-chip"><span class="k-${escapeHtml(f.kind)}">[${escapeHtml(f.kind)}]</span> ${escapeHtml(f.path)}</span>`)
+                .join('')}
+            </div>
+          </div>`
+        : '';
+
+    const cmdsHtml =
+      (d.recentCommands || []).length > 0
+        ? `<div class="codex-detail-sec">
+            <h4>${T(`最近执行命令 (${d.recentCommands.length})`, `Recent Commands (${d.recentCommands.length})`)}</h4>
+            <div class="codex-cmd-list">
+              ${d.recentCommands
+                .map((c) => {
+                  const isErr = c.exitCode !== null && c.exitCode !== 0;
+                  return `<div class="codex-cmd-item${isErr ? ' err' : ''}" title="${escapeHtml(c.cmd)}">${isErr ? `[exit ${c.exitCode}] ` : '$ '}${escapeHtml(c.cmd)}</div>`;
+                })
+                .join('')}
+            </div>
+          </div>`
+        : '';
+
+    const errsHtml =
+      (d.recentErrors || []).length > 0
+        ? `<div class="codex-detail-sec">
+            <h4>${T('近期报错', 'Recent Errors')}</h4>
+            <div class="codex-cmd-list">
+              ${d.recentErrors.map((e) => `<div class="codex-cmd-item err">${escapeHtml(e)}</div>`).join('')}
+            </div>
+          </div>`
+        : '';
+
+    const replyHtml = d.latestReply
+      ? `<div class="codex-detail-sec">
+          <h4>${T('Codex 最新进展摘要', 'Latest Codex Progress')}</h4>
+          <div class="codex-quote-box">${escapeHtml(d.latestReply)}</div>
+        </div>`
+      : '';
+
+    if (bodyEl) {
+      bodyEl.innerHTML = `
+        <div class="codex-detail-meta">
+          ${wsStatus}
+          <span>📁 ${escapeHtml(m.workspacePath || '(global)')}</span>
+          ${m.gitBranch ? `<span>🌿 ${escapeHtml(m.gitBranch)}</span>` : ''}
+          <span>${escapeHtml(m.modelDisplayName || m.model)} · ${fmtShortTok(m.tokensUsed || 0)} · ${m.turnCount || 0} ${T('轮', 'turns')}</span>
+        </div>
+        <div class="codex-detail-sec">
+          <h4>${T('初始目标', 'Original Goal')}</h4>
+          <div class="codex-quote-box">${escapeHtml(d.originalGoal || m.title)}</div>
+        </div>
+        ${filesHtml}
+        ${cmdsHtml}
+        ${errsHtml}
+        ${replyHtml}
+      `;
+    }
+  }
+
+  $('codex-window-group')?.addEventListener('click', (ev) => {
+    const btn = ev.target.closest('.text-tab');
+    if (!btn) return;
+    const raw = btn.dataset.cxDays;
+    state.codexDays = raw === 'all' ? null : Number(raw);
+    state.codexCheckedIds.clear();
+    fetchCodexSessions({ force: true });
+  });
+
+  $('codex-search')?.addEventListener('input', (ev) => {
+    state.codexSearch = ev.target.value || '';
+    clearTimeout(state.searchDebounce);
+    state.searchDebounce = setTimeout(() => fetchCodexSessions({ force: true }), 180);
+  });
+
+  $('codex-hide-tmp')?.addEventListener('change', (ev) => {
+    state.codexHideTmp = Boolean(ev.target.checked);
+    fetchCodexSessions({ force: true });
+  });
+
+  $('codex-model-select')?.addEventListener('change', (ev) => {
+    state.codexModel = ev.target.value || 'flash';
+  });
+
+  $('btn-codex-select-all')?.addEventListener('click', () => {
+    const list = state.codexData?.sessions || [];
+    if (state.codexCheckedIds.size > 0) {
+      state.codexCheckedIds.clear();
+    } else {
+      for (const s of list.slice(0, 20)) state.codexCheckedIds.add(s.rawId);
+    }
+    renderCodexWorkbench();
+  });
+
+  $('btn-codex-refresh')?.addEventListener('click', () => {
+    fetchCodexSessions({ force: true });
+  });
+
+  $('btn-codex-migrate-batch')?.addEventListener('click', () => {
+    const checked = [...state.codexCheckedIds];
+    if (checked.length > 0) {
+      triggerCodexMigration({ ids: checked });
+    } else if (state.codexDays) {
+      triggerCodexMigration({ days: state.codexDays });
+    } else {
+      const topIds = (state.codexData?.sessions || []).slice(0, 20).map((s) => s.rawId);
+      if (topIds.length > 0) triggerCodexMigration({ ids: topIds });
+    }
+  });
+
+  $('btn-codex-migrate-one')?.addEventListener('click', () => {
+    if (state.codexSelectedId) {
+      triggerCodexMigration({ ids: [state.codexSelectedId] });
+    }
+  });
+
+  $('btn-codex-copy-warmup')?.addEventListener('click', async () => {
+    const prompt = state.codexDetail?.warmupPrompt;
+    if (!prompt || !window.__TOKEN_TRACKER_MCP__?.copyText) return;
+    const ok = await window.__TOKEN_TRACKER_MCP__.copyText(prompt);
+    if (ok) {
+      showCodexToast(
+        T('✓ 已复制「仅熟悉背景、暂不干活」预热 Prompt，可粘贴到任意新对话！', '✓ Copied read-only warm-up prompt to clipboard!'),
+        true
+      );
+    }
   });
 
   fetchStats({ force: true });

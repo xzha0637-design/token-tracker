@@ -299,7 +299,7 @@ function compactContextPayload(ctx, maxSteps = 120) {
 
 const server = new McpServer({
   name: 'token-tracker-dashboard',
-  version: '1.6.0',
+  version: '1.7.0',
 });
 
 // 1A. Full Dashboard UI Resource (`global` + `aux_pane`)
@@ -387,9 +387,9 @@ registerAppTool(
         .describe('Optional specific date YYYY-MM-DD in local timezone.'),
       model: z.string().optional().describe('Optional model filter substring.'),
       tab: z
-        .enum(['overview', 'context', 'tools', 'workspaces', 'daily', 'sessions'])
+        .enum(['overview', 'context', 'tools', 'workspaces', 'daily', 'sessions', 'codex'])
         .optional()
-        .describe('Optional initial dashboard tab.'),
+        .describe('Optional initial dashboard tab (use "codex" to open the Codex Migration Workbench directly).'),
       conversationId: z
         .string()
         .optional()
@@ -728,6 +728,55 @@ registerAppTool(
 );
 
 // 6. App-only custom pricing save tool (writes ${PLUGIN_DATA}/pricing.json atomically).
+registerAppTool(
+  server,
+  'get_codex_sessions',
+  {
+    title: 'List Local Codex Sessions',
+    description: 'Internal app-only tool to list local OpenAI Codex sessions with Antigravity workspace project matching.',
+    inputSchema: {
+      days: z.number().int().min(1).max(3650).optional(),
+      search: z.string().optional(),
+      includeTmp: z.boolean().optional(),
+    },
+    _meta: { ui: { visibility: ['app'] } },
+  },
+  async (args = {}) => {
+    const statsMod = await getStatsModule();
+    const res = await statsMod.listCodexSessionsRich({
+      days: args.days ?? null,
+      search: args.search || '',
+      includeTmp: Boolean(args.includeTmp),
+    });
+    return {
+      content: [{ type: 'text', text: `ok (${res.totalMatched} codex sessions)` }],
+      structuredContent: res,
+    };
+  }
+);
+
+registerAppTool(
+  server,
+  'get_codex_detail',
+  {
+    title: 'Get Local Codex Session Preview',
+    description: 'Internal app-only tool to inspect a single Codex session preview and warm-up handoff prompt.',
+    inputSchema: {
+      id: z.string(),
+      lang: z.enum(['zh', 'en']).optional(),
+    },
+    _meta: { ui: { visibility: ['app'] } },
+  },
+  async (args = {}) => {
+    const statsMod = await getStatsModule();
+    const res = await statsMod.getCodexSessionPreview(args.id || '1', args.lang || null);
+    return {
+      content: [{ type: 'text', text: res.found ? `ok (${res.meta?.rawId?.slice(0, 8)})` : 'not_found' }],
+      structuredContent: res,
+    };
+  }
+);
+
 registerAppTool(
   server,
   'save_pricing_config',

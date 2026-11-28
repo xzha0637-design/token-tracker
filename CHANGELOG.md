@@ -2,6 +2,14 @@
 
 All notable changes to **Token Tracker for Antigravity** are documented in this file.
 
+## [1.7.0] - 2026-11-28
+
+### Added
+- **Dedicated `Codex` Migration Workbench Tab (`open_token_tracker({ tab: 'codex' })`)**:
+  - Clean 2-column master-detail workspace inside Token Tracker showing all local OpenAI Codex sessions with `3d / 7d / 14d / 30d / All` window pills, live search, `/tmp` probe filtering, multi-select checkboxes, Antigravity workspace auto-match badges (`✓ 📁 <project>`), and structured preview (original goal, `[A]/[M]/[D]` file changes, commands & exit codes, errors, latest progress).
+  - **One-Click Batch Workspace Migration (`--codex-migrate` / `/codex migrate`)**: Uses Antigravity's official `ConversationService/CreateConversation` API to automatically launch matched Antigravity workspace conversations (`projectId` resolved from `conversation_summaries.db`), idempotently deduplicated via `codex-migrated` tags, and sends a strict **context warm-up prompt** instructing the agent to familiarize itself with past Codex work and **NOT edit files or start concrete work yet**.
+- **Cleaner Context Selector**: Excluded subagents and repeated automated batch worker runs from the Context Monitor & Dashboard `Context` dropdowns, cleanly grouped under `Antigravity` and `Codex`.
+
 ## [1.6.0] - 2026-11-28
 
 ### Added

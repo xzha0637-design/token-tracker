@@ -48,8 +48,8 @@ for (const bRel of [
   const bytes = readFileSync(join(ROOT, bRel)).length;
   assert.ok(bytes < 32 * 1024, `Expected lean iframe bundle (<32 KB) for ${bRel}, got ${(bytes / 1024).toFixed(1)} KB`);
 }
-assert.ok(readFileSync(join(ROOT, 'mcp/dist/app.min.js')).length < 95 * 1024, 'Expected minified app.min.js < 95 KB');
-assert.ok(readFileSync(join(ROOT, 'mcp/dist/styles.min.css')).length < 34 * 1024, 'Expected minified styles.min.css < 34 KB');
+assert.ok(readFileSync(join(ROOT, 'mcp/dist/app.min.js')).length < 115 * 1024, 'Expected minified app.min.js < 115 KB');
+assert.ok(readFileSync(join(ROOT, 'mcp/dist/styles.min.css')).length < 44 * 1024, 'Expected minified styles.min.css < 44 KB');
 console.log('  ✓ All JS/MJS files passed node --check');
 
 // 2. Build isolated fixture HOME
@@ -265,6 +265,26 @@ try {
       'agentMessage'
     );
     histDb.close();
+
+    // Seed Antigravity conversation_summaries.db with matching project_id for /demo/codex-sqlite-proj
+    const agyDb = new DatabaseSync(join(fakeHome, '.gemini', 'antigravity', 'conversation_summaries.db'));
+    agyDb.exec(`
+      CREATE TABLE conversation_summaries (
+        conversation_id TEXT PRIMARY KEY, title TEXT, preview TEXT,
+        workspace_uris TEXT, project_id TEXT, last_modified_time TEXT
+      );
+    `);
+    agyDb
+      .prepare('INSERT INTO conversation_summaries VALUES (?, ?, ?, ?, ?, ?)')
+      .run(
+        convId,
+        'Existing Antigravity chat',
+        'Existing chat',
+        JSON.stringify(['file:///demo/codex-sqlite-proj']),
+        'proj-codex-demo-1',
+        todayIso
+      );
+    agyDb.close();
   }
 } catch {}
 
@@ -317,6 +337,78 @@ try {
     );
     assert.equal(codexCtx.found, true);
     assert.equal(codexCtx.source, 'codex');
+
+    // End-to-end mock ConversationService test for --codex-migrate (workspace match + warm-up-only prompt + dedupe)
+    const { createServer } = await import('node:http');
+    const { execFile } = await import('node:child_process');
+    const { promisify } = await import('node:util');
+    const execFileAsync = promisify(execFile);
+    const createdPayloads = [];
+    const mockServer = createServer((req, res) => {
+      res.setHeader('Connection', 'close');
+      let body = '';
+      req.on('data', (c) => (body += c));
+      req.on('end', () => {
+        if (req.headers['x-antigravity-csrf-token'] !== 'test-csrf-token') {
+          res.writeHead(403);
+          res.end('Forbidden');
+          return;
+        }
+        const parsed = body ? JSON.parse(body) : {};
+        if (req.url === '/product.v1.ConversationService/ListConversations') {
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(
+            JSON.stringify({
+              conversations: createdPayloads.map((p, i) => ({
+                id: `ag-migrated-${i + 1}`,
+                metadata: { tags: p.tags },
+              })),
+            })
+          );
+          return;
+        }
+        if (req.url === '/product.v1.ConversationService/CreateConversation') {
+          createdPayloads.push(parsed);
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ conversation: { id: `ag-migrated-${createdPayloads.length}` } }));
+          return;
+        }
+        res.writeHead(404);
+        res.end('Not found');
+      });
+    });
+    await new Promise((resolve) => mockServer.listen(0, '127.0.0.1', resolve));
+    const mockAddr = `127.0.0.1:${mockServer.address().port}`;
+    try {
+      const migEnv = { ...env, ANTIGRAVITY_LS_ADDRESS: mockAddr, ANTIGRAVITY_CSRF_TOKEN: 'test-csrf-token' };
+      const { stdout: mig1Out } = await execFileAsync(
+        'node',
+        [join(ROOT, 'scripts/token_stats.mjs'), '--codex-migrate', '--days', '3', '--lang', 'en', '--json'],
+        { env: migEnv, encoding: 'utf8' }
+      );
+      const mig1 = JSON.parse(mig1Out);
+      assert.equal(mig1.ok, true);
+      assert.ok(mig1.created.length >= 1, 'Expected at least 1 migrated Codex conversation');
+      const sqPayload = createdPayloads.find((p) => p.tags?.includes('codex:cx-sqlite-11112222'));
+      assert.ok(sqPayload, 'Expected CreateConversation call for SQLite Codex thread');
+      assert.equal(sqPayload.projectId, 'proj-codex-demo-1', 'Expected matched Antigravity projectId from conversation_summaries.db');
+      assert.ok(
+        sqPayload.prompt?.[0]?.text?.includes('Do NOT edit any files'),
+        'Warm-up prompt must explicitly instruct agent NOT to perform concrete work'
+      );
+      // Second run must deduplicate cleanly via ListConversations
+      const { stdout: mig2Out } = await execFileAsync(
+        'node',
+        [join(ROOT, 'scripts/token_stats.mjs'), '--codex-migrate', '--days', '3', '--lang', 'en', '--json'],
+        { env: migEnv, encoding: 'utf8' }
+      );
+      const mig2 = JSON.parse(mig2Out);
+      assert.equal(mig2.created.length, 0, 'Duplicate migration run must not re-create conversations');
+      assert.ok(mig2.skipped.length >= 1, 'Duplicate migration run must report skipped sessions');
+    } finally {
+      mockServer.closeAllConnections?.();
+      mockServer.close();
+    }
   }
 
   const mdEn = execFileSync('node', [join(ROOT, 'scripts/token_stats.mjs'), '--context', convId, '--lang', 'en'], { env, encoding: 'utf8' });
@@ -589,6 +681,8 @@ try {
     'get_token_stats',
     'export_token_csv',
     'export_token_markdown',
+    'get_codex_sessions',
+    'get_codex_detail',
     'save_pricing_config',
   ]) {
     assert.ok(toolNames.includes(req), `Missing MCP tool: ${req}`);
@@ -602,7 +696,7 @@ try {
     const r = await call('resources/read', { uri });
     const html = r.result.contents[0].text;
     if (uri === 'ui://token-tracker/dashboard.html') {
-      assert.ok(html.length < 150 * 1024, `Expected minified dashboard HTML < 150 KB, got ${(html.length / 1024).toFixed(1)} KB`);
+      assert.ok(html.length < 185 * 1024, `Expected minified dashboard HTML < 185 KB, got ${(html.length / 1024).toFixed(1)} KB`);
     }
     const scripts = [...html.matchAll(/<script>([\s\S]*?)<\/script>/gi)];
     assert.ok(scripts.length >= 1, `Expected inline scripts in ${uri}`);
@@ -637,6 +731,21 @@ try {
   });
   assert.ok(liteStats.result.structuredContent.totals.calls > 0, 'Expected lightweight get_token_stats calls');
   assert.equal(liteStats.result.structuredContent.topConversationTrees, undefined, 'Lightweight stats must omit topConversationTrees');
+
+  const cxListRes = await call('tools/call', {
+    name: 'get_codex_sessions',
+    arguments: { days: 7 },
+  });
+  assert.ok(Array.isArray(cxListRes.result.structuredContent.sessions), 'Expected get_codex_sessions array');
+  if (cxListRes.result.structuredContent.sessions.length > 0) {
+    const firstId = cxListRes.result.structuredContent.sessions[0].rawId;
+    const cxDetRes = await call('tools/call', {
+      name: 'get_codex_detail',
+      arguments: { id: firstId, lang: 'en' },
+    });
+    assert.equal(cxDetRes.result.structuredContent.found, true);
+    assert.ok(cxDetRes.result.structuredContent.warmupPrompt.includes('Do NOT edit any files'));
+  }
 
   proc.kill();
   console.log(`  ✓ MCP Server (${toolNames.length} tools, 3 UI HTML apps compiled via vm.Script) passed`);
