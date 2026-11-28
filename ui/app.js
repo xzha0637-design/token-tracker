@@ -44,6 +44,7 @@
     expandedTrees: new Set(),
     dirtyTabs: new Set(['overview', 'context', 'tools', 'workspaces', 'daily', 'sessions', 'codex']),
     tab: 'overview',
+    prevAnalyticsTab: 'overview',
     codexDays: 3, // 3 | 7 | 14 | 30 | null (all)
     codexSearch: '',
     codexHideTmp: true,
@@ -78,6 +79,15 @@
 
   function applyStaticI18n() {
     document.documentElement.lang = state.lang === 'en' ? 'en' : 'zh-CN';
+    const cxTopBtn = $('btn-codex-workbench');
+    if (cxTopBtn) {
+      const inCodex = state.tab === 'codex';
+      cxTopBtn.classList.toggle('active', inCodex);
+      cxTopBtn.textContent = inCodex ? T('← 返回看板', '← Dashboard') : T('Codex 迁移', 'Codex Migrate');
+      cxTopBtn.title = inCodex
+        ? T('返回 Token 用量统计看板', 'Back to Token Tracker Dashboard')
+        : T('打开 Codex 对话迁移工作台', 'Open Codex Migration Workbench');
+    }
     const langBtn = $('btn-lang');
     if (langBtn) langBtn.textContent = state.lang === 'en' ? '中文' : 'EN';
     const prBtn = $('btn-pricing');
@@ -1529,7 +1539,21 @@
   }
 
   function switchTab(tabName) {
+    if (tabName !== 'codex') {
+      state.prevAnalyticsTab = tabName;
+    }
     state.tab = tabName;
+    const topGrid = document.querySelector('.top-grid');
+    if (topGrid) topGrid.classList.toggle('hidden', tabName === 'codex');
+    const cxTopBtn = $('btn-codex-workbench');
+    if (cxTopBtn) {
+      const inCodex = tabName === 'codex';
+      cxTopBtn.classList.toggle('active', inCodex);
+      cxTopBtn.textContent = inCodex ? T('← 返回看板', '← Dashboard') : T('Codex 迁移', 'Codex Migrate');
+      cxTopBtn.title = inCodex
+        ? T('返回 Token 用量统计看板', 'Back to Token Tracker Dashboard')
+        : T('打开 Codex 对话迁移工作台', 'Open Codex Migration Workbench');
+    }
     document.querySelectorAll('.view-tab').forEach((b) => {
       const active = b.dataset.tab === tabName;
       b.classList.toggle('active', active);
@@ -3035,11 +3059,20 @@
     }
   });
 
+  $('btn-codex-workbench')?.addEventListener('click', () => {
+    if (state.tab === 'codex') {
+      switchTab(state.prevAnalyticsTab || 'overview');
+    } else {
+      switchTab('codex');
+    }
+  });
+
   $('btn-refresh').addEventListener('click', () => {
     if (window.__TOKEN_TRACKER_MCP__?.isMcpApp) {
       $('live-text').textContent = T('刷新中…', 'Refreshing…');
       fetchStats({ force: true, forceRescan: true });
       if (state.tab === 'context') fetchConversationContext({ force: true });
+      if (state.tab === 'codex') fetchCodexSessions({ force: true });
     } else {
       window.location.reload();
     }

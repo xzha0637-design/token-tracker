@@ -2025,6 +2025,24 @@ html, body {
 }
 
 /* Dedicated Codex Migration Workbench Tab */
+.codex-top-btn {
+  color: var(--tt-primary);
+  border-color: color-mix(in srgb, var(--tt-primary) 35%, var(--tt-border));
+  background: color-mix(in srgb, var(--tt-primary) 8%, transparent);
+  font-weight: 550;
+}
+
+.codex-top-btn:hover {
+  border-color: var(--tt-primary);
+  background: color-mix(in srgb, var(--tt-primary) 14%, transparent);
+}
+
+.codex-top-btn.active {
+  background: var(--tt-primary);
+  border-color: var(--tt-primary);
+  color: #ffffff;
+}
+
 #tab-codex.active {
   display: flex;
   flex-direction: column;
