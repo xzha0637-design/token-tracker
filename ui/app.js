@@ -3176,12 +3176,25 @@
     }
     if (args.date) state.selectedDate = args.date;
     if (args.model) state.selectedModel = args.model;
+    if (args.days && Number(args.days) > 0) {
+      state.codexDays = Number(args.days);
+      state.codexUserPickedWindow = true;
+    }
+    if (args.workspace) state.codexWorkspace = String(args.workspace);
     if (args.conversationId) {
       inspectConversation(args.conversationId);
     } else if (args.tab && ['overview', 'context', 'tools', 'workspaces', 'daily', 'sessions', 'codex'].includes(args.tab)) {
       switchTab(args.tab);
     }
-    fetchStats({ force: true });
+    if (args.tab !== 'codex') {
+      fetchStats({ force: true });
+    }
+  });
+
+  window.__TOKEN_TRACKER_MCP__?.ready?.then?.(() => {
+    if (state.tab === 'codex') {
+      renderCodexWorkbench();
+    }
   });
 
   // -------------------------------------------------------------------------
@@ -3298,15 +3311,26 @@
         : `/codex migrate --days ${days || state.codexDays || 3} ${flags.join(' ')}`;
 
     if (window.__TOKEN_TRACKER_MCP__?.sendChatMessage) {
-      const sent = await window.__TOKEN_TRACKER_MCP__.sendChatMessage(cmd);
-      if (sent) {
+      const sent = await window.__TOKEN_TRACKER_MCP__.sendChatMessage(cmd, { target: 'new' });
+      const ok = typeof sent === 'object' ? Boolean(sent?.ok) : Boolean(sent);
+      if (ok) {
+        const isNew = typeof sent === 'object' && sent?.target === 'new';
+        const cidShort = typeof sent === 'object' && sent?.conversationId ? ` (#${String(sent.conversationId).slice(0, 8)})` : '';
         showCodexToast(
-          T(
-            `✓ 已直接发送指令「${cmd}」到当前对话，Antigravity 正在按对应工作区建窗…`,
-            `✓ Sent "${cmd}" to chat — Antigravity is creating matched workspace conversations…`
-          ),
+          isNew
+            ? T(
+                `✓ 已在后台自动新建 Antigravity 迁移会话${cidShort}（不打断当前对话），正在按对应工作区建窗…`,
+                `✓ Started background Antigravity migration chat${cidShort} (current chat untouched) — creating matched workspace sessions…`
+              )
+            : T(
+                `✓ 已直接发送指令「${cmd}」到当前对话，Antigravity 正在按对应工作区建窗…`,
+                `✓ Sent "${cmd}" to chat — Antigravity is creating matched workspace conversations…`
+              ),
           true
         );
+        setTimeout(() => {
+          if (state.tab === 'codex') fetchCodexSessions({ force: true });
+        }, 8000);
         return;
       }
     }
@@ -3408,6 +3432,20 @@
       groups.push(`<optgroup label="${T('官方档位别名', 'Tier Aliases')}">${optHtml(tiers)}</optgroup>`);
       modSel.innerHTML = groups.join('');
       modSel.value = state.codexModel;
+    }
+    const globalHint = $('codex-global-hint');
+    if (globalHint) {
+      const canDirect = Boolean(window.__TOKEN_TRACKER_MCP__?.canSendMessage?.());
+      const isMcp = Boolean(window.__TOKEN_TRACKER_MCP__?.isMcpApp);
+      if (isMcp && !canDirect) {
+        globalHint.classList.remove('hidden');
+        globalHint.textContent = T(
+          '💡 左侧栏独立页受宿主隔离限制仅支持复制指令；如需点击直接自动发对话（免复制、后台无打扰建窗），请在任意对话右上角展开侧栏点「+ → Codex Migrate」或在聊天框输入 /codex ui 打开。',
+          '💡 Global sidebar view is isolated from chat and copies the command. For zero-copy one-click send (background chat, no copy-paste), open from any chat top-right side panel ("+ → Codex Migrate") or type /codex ui.'
+        );
+      } else {
+        globalHint.classList.add('hidden');
+      }
     }
     const subEl = $('codex-wb-sub');
     if (subEl) {

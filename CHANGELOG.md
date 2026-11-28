@@ -2,6 +2,18 @@
 
 All notable changes to **Token Tracker for Antigravity** are documented in this file.
 
+## [1.8.1] - 2026-11-28
+
+### Added
+- **Dedicated `Codex Migrate` Side-Panel Entrypoint (`open_codex_workbench`, `aux_pane`)**: Open the Codex Migration Workbench directly from any chat's top-right side panel (`+ → Codex Migrate`, or `/codex ui`) with zero-copy one-click sending enabled out of the box.
+- **Non-Intrusive Background Dispatch (`target: "new"`)**: Clicking `⚡ Migrate` in the side panel now sends via Antigravity's official `_meta: { "com.google.antigravity/message": { "target": "new" } }` extension so batch migrations spin up in a separate background chat without interrupting your active conversation (with automatic fallback to the current chat and auto-refresh of `Migrated` badges).
+- **Clear Global-View Guidance**: When opened from the left-sidebar `global` view (where hosts disable `ui/message`), displays an inline banner pointing directly to `+ → Codex Migrate` / `/codex ui` for zero-copy sending.
+
+### Compatibility & Performance
+- **Narrow Side-Panel (`aux_pane`) Responsive Layout**: Added dedicated `<960px` / `<560px` rules for the Codex Migration Workbench so `.codex-session-list` caps at `250px` (keeping the detail preview immediately visible in narrow right-hand Chat panes) and controls wrap cleanly without overflow.
+- **Windows Workspace Path Normalization**: Fixed `normalizeLocalFsPath()` so Windows Antigravity `file:///C:/...` / `file:///c%3A/...` URIs and Codex `C:\...` paths match identically, and normalized Windows `AppData/Local/Temp` filtering.
+- **Zero-Disk-I/O Normal-Message Hook Passthrough**: Skipped `statSync` + 8 KB tail reads in `scripts/context_hook.mjs` on normal prose messages, keeping everyday Antigravity turns zero-I/O.
+
 ## [1.8.0] - 2026-11-28
 
 ### Added

@@ -73,7 +73,7 @@ agy plugin install https://github.com/xzha0637-design/token-tracker
 git clone https://github.com/xzha0637-design/token-tracker.git ~/.gemini/config/plugins/token-tracker
 ```
 
-> 也可以直接从 [Releases](https://github.com/xzha0637-design/token-tracker/releases/latest) 下载 `token-tracker-v1.8.0.zip`（约 385 KB）解压至 `~/.gemini/config/plugins/token-tracker`。安装后 Antigravity 自动发现插件，在 **左侧栏 → Plugins → Token Tracker** 直接打开。
+> 也可以直接从 [Releases](https://github.com/xzha0637-design/token-tracker/releases/latest) 下载 `token-tracker-v1.8.1.zip`（约 386 KB）解压至 `~/.gemini/config/plugins/token-tracker`。安装后 Antigravity 自动发现插件，在 **左侧栏 → Plugins → Token Tracker** 或对话右上角侧栏 **`+` → `Codex Migrate`** 直接打开。
 
 ---
 
@@ -83,9 +83,9 @@ git clone https://github.com/xzha0637-design/token-tracker.git ~/.gemini/config/
 
 Token Tracker 以 **100% 本地只读**方式解析 `~/.codex/` 历史数据——原生双引擎兼容新版 Codex SQLite（`state_*.sqlite` + `thread_history_*.sqlite`，零依赖 `node:sqlite`）与旧版 Codex CLI JSONL（`~/.codex/sessions/**/*.jsonl`）——提供 **3 种零摩擦迁移方式**：
 
-### 1. 可视化「Codex 迁移工作台」（点击看板顶栏「Codex 迁移」）
+### 1. 可视化「Codex 迁移工作台」（对话右上角侧栏「`+ → Codex Migrate`」免复制直发，或 `/codex ui`）
 
-- **自动匹配工作区 & 一键批量建窗**：根据 Codex 会话的 `cwd` 自动关联 Antigravity 对应项目工作区（读取 `conversation_summaries.db` 显示绿色 `✓ 📁 <工作区>` 徽章），通过官方 `ConversationService/CreateConversation` 接口在对应工作区内批量创建新会话（支持幂等去重，重复迁移不建重复窗）。
+- **免剪贴板一键后台直发 + 工作区自动匹配**：在任意对话右上角展开侧栏，点击 **`+` → `Codex Migrate`**（或在聊天框输入 `/codex ui`）打开迁移台，点 **`⚡ 一键迁移`** 即可通过 Antigravity 官方 `target: "new"` 能力在后台无打扰拉起迁移会话（不污染当前正在聊的窗口），根据 Codex 会话的 `cwd` 自动关联 Antigravity 对应项目工作区（`✓ 📁 <工作区>`），调用 `ConversationService/CreateConversation` 幂等建窗。*（从左侧栏全屏页打开时受宿主视图隔离限制，按钮自动切换为复制迁移指令并附直达提示。）*
 - **多轮关键进展保真 + Shell 改文件识别**：自动提取最多 **5 个多轮问答里程碑**，长对话不再丢失中间决策；除 Codex 原生 `fileChange` 外，还能自动从 Shell 命令（`cat >>`、`>`、`tee`、`sed -i`、`Path(...)`、`writeFileSync`、`open(..., 'w')`）识别修改过的代码与文档，并自动脱敏密钥。
 - **迁移前完全可控**：
   - **指定启动模型**：直接选择 Antigravity 具体模型（`Gemini 4 Neon / Carbon / Hydrogen`、`Claude Opus 5.5`、近期用过的模型或官方档位别名）。

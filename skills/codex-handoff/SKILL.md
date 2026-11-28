@@ -24,6 +24,6 @@ Reads local OpenAI Codex sessions (`~/.codex/state_*.sqlite` + `thread_history_*
      ```
    - Report the resulting clickable `[<title>](conversation://<id>)` links concisely! If 0 sessions matched the 3-day window, immediately report the available counts for 7d / 14d / 30d so the user can choose a wider window.
 3. **Open Dedicated Codex Migration Workbench UI (`/codex ui`)**:
-   - Call `open_token_tracker` with `{"tab": "codex"}` immediately!
+   - Call `open_codex_workbench` (opens directly in the Chat side panel `aux_pane` with zero-copy one-click migration enabled)! Fall back to `open_token_tracker` with `{"tab": "codex"}` if needed.
 4. **Direct Continuation in Current Chat (`/codex resume [1|<id>]`)**:
    - Run `node ~/.gemini/config/plugins/token-tracker/scripts/token_stats.mjs --codex-handoff <1-or-id>` and summarize in 3–5 concise bullets before proceeding.

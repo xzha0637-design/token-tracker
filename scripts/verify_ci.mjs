@@ -710,6 +710,7 @@ try {
   const toolNames = toolsRes.result.tools.map((t) => t.name);
   for (const req of [
     'open_token_tracker',
+    'open_codex_workbench',
     'show_token_summary',
     'open_context_monitor',
     'show_context_window',
@@ -767,6 +768,13 @@ try {
   });
   assert.ok(liteStats.result.structuredContent.totals.calls > 0, 'Expected lightweight get_token_stats calls');
   assert.equal(liteStats.result.structuredContent.topConversationTrees, undefined, 'Lightweight stats must omit topConversationTrees');
+
+  const cxWbRes = await call('tools/call', {
+    name: 'open_codex_workbench',
+    arguments: { days: 7 },
+  });
+  assert.equal(cxWbRes.result.structuredContent.ok, true);
+  assert.equal(cxWbRes.result.structuredContent.initialArgs.tab, 'codex');
 
   const cxListRes = await call('tools/call', {
     name: 'get_codex_sessions',

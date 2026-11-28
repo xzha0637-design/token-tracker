@@ -5405,7 +5405,11 @@ function normalizeLocalFsPath(rawPath) {
       s = s.replace(/^file:\/\//, '');
     }
   }
-  return s.replace(/[/\\]+$/, '');
+  // Normalize Windows file URI (`/C:/foo`) & backslashes (`C:\foo`) so Codex `cwd` matches Antigravity `workspace_uris` identically on Windows
+  s = s.replace(/\\/g, '/');
+  if (/^\/[A-Za-z]:\//.test(s)) s = s.slice(1);
+  if (/^[A-Za-z]:\//.test(s)) s = s[0].toLowerCase() + s.slice(1);
+  return s.replace(/\/+$/, '');
 }
 
 function isTempWorkspacePath(p) {
@@ -5417,7 +5421,8 @@ function isTempWorkspacePath(p) {
     s.startsWith('/private/tmp/') ||
     s.startsWith('/var/folders/') ||
     s.startsWith('/private/var/folders/') ||
-    s.includes('\\appdata\\local\\temp\\')
+    s.includes('/appdata/local/temp/') ||
+    s.endsWith('/appdata/local/temp')
   );
 }
 

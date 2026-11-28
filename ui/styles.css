@@ -2130,6 +2130,17 @@ html, body {
   cursor: not-allowed;
 }
 
+.codex-global-hint {
+  width: 100%;
+  font-size: 11.5px;
+  line-height: 1.45;
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: var(--tt-subtle);
+  border: 1px dashed var(--tt-border);
+  color: var(--tt-fg-muted);
+}
+
 .codex-toast {
   width: 100%;
   font-size: 12px;
@@ -2155,6 +2166,81 @@ html, body {
   grid-template-columns: 1fr;
   gap: 14px;
   align-items: stretch;
+}
+
+.codex-grid > * {
+  min-width: 0;
+}
+
+@media (max-width: 959px) {
+  .codex-banner-left {
+    min-width: 0;
+    flex: 1 1 100%;
+  }
+
+  .codex-banner .section-title-group {
+    flex-wrap: wrap;
+  }
+
+  .codex-banner-actions {
+    width: 100%;
+  }
+
+  .codex-model-wrap {
+    flex: 1 1 100%;
+    min-width: 0;
+  }
+
+  .codex-model-wrap .codex-model-sel {
+    flex: 1;
+    min-width: 0;
+    width: 100%;
+  }
+
+  .codex-banner-actions > .codex-model-sel {
+    flex: 1 1 120px;
+    min-width: 0;
+  }
+
+  .codex-model-sel {
+    max-width: 100%;
+    font-size: 11.5px;
+    height: 30px;
+  }
+
+  .codex-range-pills .range-pill {
+    font-size: 11px;
+    padding: 4px 3px;
+    white-space: nowrap;
+  }
+
+  .codex-session-list {
+    max-height: 240px;
+  }
+
+  .codex-detail-body {
+    max-height: 440px;
+  }
+}
+
+@media (max-width: 560px) {
+  .main {
+    padding: 10px 10px 24px;
+  }
+
+  .surface {
+    padding: 12px;
+  }
+
+  .codex-search-row .session-search-input {
+    flex: 1 1 100%;
+    min-width: 0;
+  }
+
+  .codex-cta-btn {
+    width: 100%;
+    justify-content: center;
+  }
 }
 
 @media (min-width: 960px) {

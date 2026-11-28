@@ -236,7 +236,13 @@ let parsed = parseInstantCommand(commandText);
 
 // Fallback for structured Slash Command chips / skill-expanded inputs whose
 // `payload.lastUserInput` format differs from the raw `<USER_REQUEST>` text.
-if (!parsed && payload.transcriptPath) {
+// Skip disk I/O completely on ordinary prose messages (>40 chars with no slash/chip marker).
+const rawUiStr = String(payload.lastUserInput || '').trim();
+const mayBeStrippedChip =
+  !rawUiStr ||
+  rawUiStr.length <= 40 ||
+  /\[Slash Command\]|\/(?:context|ctx|token-usage|codex)/i.test(rawUiStr);
+if (!parsed && mayBeStrippedChip && payload.transcriptPath) {
   const transcriptUserContent = readLatestUserInputFromTranscript(payload.transcriptPath);
   if (transcriptUserContent) {
     commandText = extractCommandText(transcriptUserContent);

@@ -73,7 +73,7 @@ agy plugin install https://github.com/xzha0637-design/token-tracker
 git clone https://github.com/xzha0637-design/token-tracker.git ~/.gemini/config/plugins/token-tracker
 ```
 
-> Or download [`token-tracker-v1.8.0.zip`](https://github.com/xzha0637-design/token-tracker/releases/latest) (~385 KB) and extract it to `~/.gemini/config/plugins/token-tracker`. Antigravity automatically discovers global plugins under `~/.gemini/config/plugins/` — open **Plugins → Token Tracker** in the left sidebar!
+> Or download [`token-tracker-v1.8.1.zip`](https://github.com/xzha0637-design/token-tracker/releases/latest) (~386 KB) and extract it to `~/.gemini/config/plugins/token-tracker`. Antigravity automatically discovers global plugins under `~/.gemini/config/plugins/` — open **Plugins → Token Tracker** in the left sidebar!
 
 ---
 
@@ -83,9 +83,9 @@ Switching active multi-hour tasks from **OpenAI Codex** (Desktop App or Codex CL
 
 Token Tracker reads local `~/.codex/` storage in **100% read-only mode** — supporting both modern Codex SQLite (`state_*.sqlite` + `thread_history_*.sqlite` via built-in Node `node:sqlite`) and classic Codex CLI JSONL rollouts (`~/.codex/sessions/**/*.jsonl`) — and gives you **three frictionless ways to migrate**:
 
-### 1. Visual Codex Migration Workbench (Click `Codex Migrate` in the Top Bar)
+### 1. Visual Codex Migration Workbench (`+ → Codex Migrate` in Top-Right Side Panel, or `/codex ui`)
 
-- **Workspace Auto-Matching & Batch Launch**: Matches each Codex chat's `cwd` to your existing Antigravity workspace (`projectId` from `conversation_summaries.db`), shows green `✓ 📁 <workspace>` badges, and launches new Antigravity conversations in the exact matching workspace via the official `ConversationService/CreateConversation` API (idempotently deduplicated so re-running never creates duplicates).
+- **Zero-Copy One-Click Background Launch (`aux_pane`)**: Open **Codex Migrate** from any chat's top-right side panel (`+ → Codex Migrate` or `/codex ui`), pick sessions, and click **`⚡ Migrate`** — it dispatches via Antigravity's official `target: "new"` background message extension so your current chat is never interrupted, and automatically creates matched workspace conversations via `ConversationService/CreateConversation` (idempotently deduplicated). *(In the left-sidebar `global` view, the button copies the exact command to paste into any chat.)*
 - **Multi-Turn Fidelity + Shell-Touched File Detection**: Extracts up to **5 multi-turn Q&A milestones** so long coding sessions preserve intermediate architecture decisions — and automatically captures files edited via shell commands (`cat >>`, `>`, `tee`, `sed -i`, `Path(...)`, `writeFileSync`, `open(..., 'w')`) alongside Codex `fileChange` items, with automatic secret redaction.
 - **Explicit Controls Before You Migrate**:
   - **Start Model Picker**: Choose the exact Antigravity model (`Gemini 4 Neon / Carbon / Hydrogen`, `Claude Opus 5.5`, or recent models & tier aliases).

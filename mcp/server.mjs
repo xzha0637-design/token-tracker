@@ -403,7 +403,7 @@ function compactStatsPayload(stats, { lightweight = false } = {}) {
 
 const server = new McpServer({
   name: 'token-tracker-dashboard',
-  version: '1.8.0',
+  version: '1.8.1',
 });
 
 // 1A. Full Dashboard UI Resource (`global` + `aux_pane`)
@@ -536,6 +536,62 @@ registerAppTool(
           today: stats.today,
           timezone: stats.timezone,
           totals: t,
+        },
+      },
+    };
+  }
+);
+
+// 2B. Dedicated Chat Side-Panel Entrypoint for Codex Migration Workbench (`aux_pane` with direct ui/message!)
+registerAppTool(
+  server,
+  'open_codex_workbench',
+  {
+    title: 'Codex Migrate',
+    description:
+      'Open the OpenAI Codex → Antigravity Migration Workbench directly in the Chat side panel (aux_pane) with zero-copy one-click background migration.',
+    inputSchema: {
+      days: z
+        .number()
+        .int()
+        .min(1)
+        .max(365)
+        .optional()
+        .describe('Optional active time window in days (e.g. 3, 7, 14, 30).'),
+      workspace: z
+        .string()
+        .optional()
+        .describe('Optional workspace name filter.'),
+    },
+    _meta: {
+      ui: { resourceUri: DASHBOARD_URI },
+      'com.google.antigravity/ui': {
+        entrypoints: [{ type: 'aux_pane', title: 'Codex Migrate' }],
+      },
+    },
+  },
+  async (args = {}) => {
+    const statsMod = await getStatsModule();
+    const rich = await statsMod.listCodexSessionsRich({
+      days: args.days || null,
+      workspace: args.workspace || '',
+      includeTmp: false,
+      limit: 60,
+    });
+    const c = rich.counts || { d3: 0, d7: 0, all: 0 };
+    return {
+      content: [
+        {
+          type: 'text',
+          text: `Codex Migration Workbench (${c.d3} in 3d · ${c.d7} in 7d · ${c.all} local total · ${rich.projectsCount || 0} matched Antigravity workspaces)`,
+        },
+      ],
+      structuredContent: {
+        ok: true,
+        initialArgs: {
+          tab: 'codex',
+          days: args.days || null,
+          workspace: args.workspace || null,
         },
       },
     };

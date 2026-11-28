@@ -10,7 +10,7 @@ import {
   applyHostStyleVariables,
 } from './mcp-app-lite.mjs';
 
-const app = new App({ name: 'Token Tracker', version: '1.8.0' }, {});
+const app = new App({ name: 'Token Tracker', version: '1.8.1' }, {});
 
 let applyInitialArgsFn = null;
 let pendingInitialArgs = null;
@@ -312,18 +312,33 @@ async function savePricing(models = {}) {
   return !result?.isError;
 }
 
-async function sendChatMessage(text) {
+async function sendChatMessage(text, { target = 'new' } = {}) {
   const connected = await connectPromise;
-  if (!connected || !text) return false;
-  if (!app.getHostCapabilities()?.message) return false;
+  if (!connected || !text) return { ok: false };
+  if (!app.getHostCapabilities()?.message) return { ok: false };
+  const baseParams = {
+    role: 'user',
+    content: [{ type: 'text', text: String(text) }],
+  };
+  if (target === 'new') {
+    try {
+      const res = await app.sendMessage({
+        ...baseParams,
+        _meta: { 'com.google.antigravity/message': { target: 'new' } },
+      });
+      if (!res?.isError) {
+        const convId = res?._meta?.['com.google.antigravity/message']?.conversationId || null;
+        return { ok: true, target: 'new', conversationId: convId };
+      }
+    } catch {
+      // Fall through cleanly to owning conversation if host rejects target:"new"
+    }
+  }
   try {
-    const res = await app.sendMessage({
-      role: 'user',
-      content: [{ type: 'text', text: String(text) }],
-    });
-    return !res?.isError;
+    const res = await app.sendMessage(baseParams);
+    return { ok: !res?.isError, target: 'current', conversationId: null };
   } catch {
-    return false;
+    return { ok: false };
   }
 }
 
