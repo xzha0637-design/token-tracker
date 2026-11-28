@@ -216,6 +216,49 @@ try {
   });
   assert.equal(rCard.stdout.trim(), '{}', '/context card must pass through to MCP HTML card');
 
+  // XML-wrapped Slash Command envelope + multi-turn invocationNum > 1 (e.g. post-/compact)
+  const rXmlSlash = spawnSync('node', [join(ROOT, 'scripts/context_hook.mjs')], {
+    env,
+    input: JSON.stringify({
+      conversationId: convId,
+      invocationNum: 12,
+      lastUserInput:
+        '<USER_REQUEST>\n/context \n</USER_REQUEST>\n<ADDITIONAL_METADATA>\n/context is a [Slash Command]:\n<SKILL>context</SKILL>\n</ADDITIONAL_METADATA>',
+      transcriptPath: tp,
+    }),
+    encoding: 'utf8',
+  });
+  const parsedXml = JSON.parse(rXmlSlash.stdout);
+  assert.equal(parsedXml.terminationBehavior, 'terminate', 'XML-wrapped /context must be intercepted even when invocationNum > 1');
+  assert.ok(parsedXml.injectSteps[0].systemMessage.metadata.user_markdown.includes('24.0K'));
+
+  // Namespaced & argument-order variants
+  const rNamespaced = spawnSync('node', [join(ROOT, 'scripts/context_hook.mjs')], {
+    env,
+    input: JSON.stringify({
+      conversationId: convId,
+      invocationNum: 1,
+      lastUserInput: `/token-tracker:context en ${convId.slice(0, 8)}`,
+      transcriptPath: tp,
+    }),
+    encoding: 'utf8',
+  });
+  assert.equal(JSON.parse(rNamespaced.stdout).terminationBehavior, 'terminate');
+
+  // Prose mentioning /context inside <USER_REQUEST> and non-UUID 4-letter word must pass through
+  for (const passInput of [
+    '<USER_REQUEST>\nCan you fix the /context hook?\n</USER_REQUEST>\n<ADDITIONAL_METADATA>meta</ADDITIONAL_METADATA>',
+    '/context cafe',
+    '/context ui',
+  ]) {
+    const rPass = spawnSync('node', [join(ROOT, 'scripts/context_hook.mjs')], {
+      env,
+      input: JSON.stringify({ conversationId: convId, invocationNum: 1, lastUserInput: passInput, transcriptPath: tp }),
+      encoding: 'utf8',
+    });
+    assert.equal(rPass.stdout.trim(), '{}', `Expected passthrough for: ${passInput}`);
+  }
+
   const rEmpty = spawnSync('node', [join(ROOT, 'scripts/context_hook.mjs')], {
     env,
     input: JSON.stringify({ conversationId: '00000000-0000-0000-0000-000000000000', invocationNum: 1, lastUserInput: '/context', transcriptPath: '/missing/t.jsonl' }),
@@ -223,7 +266,7 @@ try {
   });
   const parsedEmpty = JSON.parse(rEmpty.stdout);
   assert.equal(parsedEmpty.terminationBehavior, 'terminate');
-  console.log('  ✓ Instant /context hook (normal, EN/ZH, card passthrough, empty chat) passed');
+  console.log('  ✓ Instant /context hook (normal, XML slash envelope, multi-turn, namespaced, EN/ZH, card/word passthrough, empty chat) passed');
 
   // 5. E2E MCP Server stdio protocol & vm.Script verification
   step('5. Verify bundled MCP server tools, HTML scripts & Markdown export');

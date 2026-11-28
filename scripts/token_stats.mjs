@@ -2349,7 +2349,8 @@ export async function analyzeConversationContext(targetConvId = null, options = 
       }
     }
     if (logsDir) {
-      const compactPath = join(logsDir, 'transcript.jsonl');
+      const stdCompact = join(logsDir, 'transcript.jsonl');
+      const compactPath = existsSync(stdCompact) ? stdCompact : (options.transcriptPath || stdCompact);
       const fullPath = join(logsDir, 'transcript_full.jsonl');
       let st = null;
       let fullStat = null;
