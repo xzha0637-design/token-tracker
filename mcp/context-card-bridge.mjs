@@ -617,7 +617,7 @@ function render() {
       : T('右侧面板 `+` → Context Monitor 可固定侧栏', 'Pin `+` → Context Monitor beside Chat');
 }
 
-const app = new App({ name: 'Token Tracker Context Monitor', version: '1.8.1' }, {});
+const app = new App({ name: 'Token Tracker Context Monitor', version: '1.9.0' }, {});
 
 app.onhostcontextchanged = (ctx) => applyHostCtx(ctx);
 

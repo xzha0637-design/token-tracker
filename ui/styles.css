@@ -2653,3 +2653,65 @@ html, body {
   outline: 2px solid #f59e0b;
   background: rgba(245, 158, 11, 0.14);
 }
+
+.codex-composer {
+  border-top: 1px solid var(--tt-divider);
+  padding-top: 9px;
+  margin-top: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.codex-composer-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.codex-composer-row .session-search-input {
+  flex: 1 1 180px;
+  min-width: 0;
+  height: 30px;
+}
+
+.codex-comp-sel {
+  height: 30px;
+  font-size: 11.5px;
+  padding: 0 6px;
+}
+
+.codex-cli-hint {
+  font-size: 11px;
+  color: var(--tt-fg-muted);
+}
+
+.codex-send-result {
+  font-size: 11.5px;
+  line-height: 1.5;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--tt-subtle);
+  border: 1px solid var(--tt-divider);
+  max-height: 140px;
+  overflow-y: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.codex-send-result.ok {
+  border-color: rgba(16, 185, 129, 0.35);
+  background: rgba(16, 185, 129, 0.08);
+}
+
+.codex-send-result.err {
+  border-color: rgba(239, 68, 68, 0.35);
+  background: rgba(239, 68, 68, 0.08);
+  color: #dc2626;
+}
+
+:root[data-theme="dark"] .codex-send-result.err {
+  color: #f87171;
+}

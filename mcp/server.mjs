@@ -25,6 +25,7 @@ const __dirname = dirname(fileURLToPath(import.meta.url));
 const MCP_DIR = basename(__dirname) === 'dist' ? join(__dirname, '..') : __dirname;
 const PLUGIN_ROOT = join(MCP_DIR, '..');
 const STATS_SCRIPT_PATH = join(PLUGIN_ROOT, 'scripts', 'token_stats.mjs');
+const CODEX_RUNNER_PATH = join(PLUGIN_ROOT, 'scripts', 'codex_runner.mjs');
 const UI_DIR = join(PLUGIN_ROOT, 'ui');
 const BRIDGE_BUNDLE_PATH = join(MCP_DIR, 'dist', 'bridge.bundle.js');
 const INLINE_BRIDGE_BUNDLE_PATH = join(MCP_DIR, 'dist', 'inline-bridge.bundle.js');
@@ -64,6 +65,8 @@ process.on('SIGTERM', () => {
 
 let cachedStatsModule = null;
 let cachedStatsMtime = 0;
+let cachedCodexRunnerModule = null;
+let cachedCodexRunnerMtime = 0;
 
 async function getStatsModule() {
   try {
@@ -78,6 +81,21 @@ async function getStatsModule() {
     }
   }
   return cachedStatsModule;
+}
+
+async function getCodexRunnerModule() {
+  try {
+    const mtime = statSync(CODEX_RUNNER_PATH).mtimeMs;
+    if (!cachedCodexRunnerModule || mtime !== cachedCodexRunnerMtime) {
+      cachedCodexRunnerModule = await import(`${pathToFileURL(CODEX_RUNNER_PATH).href}?v=${mtime}`);
+      cachedCodexRunnerMtime = mtime;
+    }
+  } catch {
+    if (!cachedCodexRunnerModule) {
+      cachedCodexRunnerModule = await import(pathToFileURL(CODEX_RUNNER_PATH).href);
+    }
+  }
+  return cachedCodexRunnerModule;
 }
 
 function parseQueryOptions(data = {}, statsMod = null) {
@@ -403,7 +421,7 @@ function compactStatsPayload(stats, { lightweight = false } = {}) {
 
 const server = new McpServer({
   name: 'token-tracker-dashboard',
-  version: '1.8.1',
+  version: '1.9.0',
 });
 
 // 1A. Full Dashboard UI Resource (`global` + `aux_pane`)
@@ -876,7 +894,7 @@ registerAppTool(
     _meta: { ui: { visibility: ['app'] } },
   },
   async (args = {}) => {
-    const statsMod = await getStatsModule();
+    const [statsMod, runnerMod] = await Promise.all([getStatsModule(), getCodexRunnerModule()]);
     const res = await statsMod.listCodexSessionsRich({
       days: args.days ?? null,
       search: args.search || '',
@@ -884,8 +902,110 @@ registerAppTool(
       minTurns: args.minTurns || 0,
       includeTmp: Boolean(args.includeTmp),
     });
+    res.codexCli = runnerMod.detectCodexCli();
     return {
       content: [{ type: 'text', text: `ok (${res.totalMatched} codex sessions)` }],
+      structuredContent: res,
+    };
+  }
+);
+
+registerAppTool(
+  server,
+  'codex_status',
+  {
+    title: 'Check Local OpenAI Codex CLI Status',
+    description:
+      'Check whether the local OpenAI Codex CLI (`codex`) is installed and ready to receive delegated tasks from Antigravity.',
+    inputSchema: {},
+    _meta: { ui: { visibility: ['model', 'app'] } },
+  },
+  async () => {
+    const runnerMod = await getCodexRunnerModule();
+    const st = runnerMod.detectCodexCli({ force: true });
+    const text = st.available
+      ? `OpenAI Codex CLI ready: ${st.binPath}${st.version ? ` (${st.version})` : ''}`
+      : `OpenAI Codex CLI not found. ${st.installHint}`;
+    return {
+      content: [{ type: 'text', text }],
+      structuredContent: st,
+    };
+  }
+);
+
+registerAppTool(
+  server,
+  'send_to_codex',
+  {
+    title: 'Delegate Task or Send Message to OpenAI Codex',
+    description:
+      'Send an instruction from Antigravity to local OpenAI Codex CLI (`codex exec` for a new task, or `codex exec resume` to continue an existing Codex session). Use when the user asks Antigravity to orchestrate/delegate coding, debugging, or test execution to Codex and review its output.',
+    inputSchema: {
+      prompt: z
+        .string()
+        .min(1)
+        .describe('Clear, actionable task or follow-up instruction for Codex to execute.'),
+      sessionId: z
+        .string()
+        .optional()
+        .describe('Optional existing Codex session ID, ID prefix, or #1..#60 index to resume. Omit to start a new Codex session.'),
+      cwd: z
+        .string()
+        .optional()
+        .describe('Target workspace directory path. Auto-inferred from the session workspace when resuming.'),
+      sandbox: z
+        .enum(['read-only', 'workspace-write'])
+        .optional()
+        .describe('Codex sandbox level: "read-only" (default, safe inspection) or "workspace-write" (allow editing workspace files & running tests).'),
+      model: z
+        .string()
+        .optional()
+        .describe('Optional Codex model override (e.g. "gpt-5-codex").'),
+      timeoutSec: z
+        .number()
+        .int()
+        .min(10)
+        .max(600)
+        .optional()
+        .describe('Maximum execution time in seconds (default 180, max 600).'),
+      lang: z.enum(['zh', 'en']).optional(),
+    },
+    _meta: { ui: { visibility: ['model', 'app'] } },
+  },
+  async (args = {}) => {
+    const [statsMod, runnerMod] = await Promise.all([getStatsModule(), getCodexRunnerModule()]);
+    let resolvedSessionId = String(args.sessionId || '').trim().replace(/^codex:/i, '');
+    let resolvedCwd = String(args.cwd || '').trim();
+
+    if (resolvedSessionId) {
+      const sessions = await statsMod.listCodexSessions({ limit: 80, includeArchived: true });
+      let matched = null;
+      if (/^\d+$/.test(resolvedSessionId)) {
+        const idx = parseInt(resolvedSessionId, 10) - 1;
+        if (idx >= 0 && idx < sessions.length) matched = sessions[idx];
+      } else {
+        const q = resolvedSessionId.toLowerCase();
+        matched =
+          sessions.find((s) => s.rawId.toLowerCase() === q) ||
+          sessions.find((s) => s.rawId.toLowerCase().startsWith(q));
+      }
+      if (matched) {
+        resolvedSessionId = matched.rawId;
+        if (!resolvedCwd && matched.workspacePath) resolvedCwd = matched.workspacePath;
+      }
+    }
+
+    const res = await runnerMod.runCodexTask({
+      prompt: args.prompt,
+      cwd: resolvedCwd,
+      sessionId: resolvedSessionId,
+      sandbox: args.sandbox || 'read-only',
+      model: args.model || '',
+      timeoutMs: (args.timeoutSec || 180) * 1000,
+    });
+    const md = runnerMod.renderCodexRunMarkdown(res, args.lang || 'zh');
+    return {
+      content: [{ type: 'text', text: md }],
       structuredContent: res,
     };
   }

@@ -25,6 +25,7 @@ function step(msg) {
 step('1. Syntax check all source & bundle scripts');
 for (const rel of [
   'scripts/token_stats.mjs',
+  'scripts/codex_runner.mjs',
   'scripts/context_hook.mjs',
   'scripts/statusline.mjs',
   'scripts/verify_ci.mjs',
@@ -720,6 +721,8 @@ try {
     'export_token_markdown',
     'get_codex_sessions',
     'get_codex_detail',
+    'codex_status',
+    'send_to_codex',
     'save_pricing_config',
   ]) {
     assert.ok(toolNames.includes(req), `Missing MCP tool: ${req}`);
@@ -803,6 +806,60 @@ try {
     assert.equal(cxResumeRes.result.structuredContent.found, true);
     assert.ok(!cxResumeRes.result.structuredContent.warmupPrompt.includes('Do NOT edit any files'), 'Resume intent should not forbid editing');
   }
+
+  // Test v1.9.0 Antigravity -> Codex CLI delegation (codex_status + send_to_codex exec & resume via mock codex binary)
+  const { chmodSync } = await import('node:fs');
+  const mockCodexBin = join(fakeHome, 'mock-codex');
+  writeFileSync(
+    mockCodexBin,
+    `#!/usr/bin/env node
+const args = process.argv.slice(2);
+if (args[0] === '--version') { console.log('codex-cli 0.99.0-mock'); process.exit(0); }
+const isResume = args[0] === 'exec' && args[1] === 'resume';
+const sid = isResume ? args[args.length - 2] : 'cx-new-thread-9999';
+const prompt = args[args.length - 1] || '';
+console.log(JSON.stringify({ type: 'thread.started', thread_id: sid }));
+console.log(JSON.stringify({ type: 'item.completed', item: { type: 'file_change', changes: [{ path: 'src/worker.ts', kind: 'update' }] } }));
+console.log(JSON.stringify({ type: 'item.completed', item: { type: 'command_execution', command: 'npm test', exit_code: 0 } }));
+console.log(JSON.stringify({ type: 'item.completed', item: { type: 'agent_message', text: (isResume ? 'Resumed: ' : 'Done: ') + prompt + ' (token sk-1234567890abcdefghij123456)' } }));
+console.log(JSON.stringify({ type: 'turn.completed', usage: { input_tokens: 1200, cached_input_tokens: 800, output_tokens: 240 } }));
+`,
+    'utf8'
+  );
+  chmodSync(mockCodexBin, 0o755);
+  const codexEnv = { ...env, CODEX_BIN: mockCodexBin };
+  const cliExecOut = JSON.parse(
+    execFileSync(
+      'node',
+      [join(ROOT, 'scripts/token_stats.mjs'), '--codex-exec', 'Add unit tests', '--cwd', fakeHome, '--sandbox', 'workspace-write', '--json'],
+      { env: codexEnv, encoding: 'utf8' }
+    )
+  );
+  assert.equal(cliExecOut.ok, true, `Expected --codex-exec ok, got ${JSON.stringify(cliExecOut)}`);
+  assert.equal(cliExecOut.sessionId, 'cx-new-thread-9999');
+  assert.equal(cliExecOut.modifiedFiles.length, 1);
+  assert.equal(cliExecOut.usage.outputTokens, 240);
+  assert.ok(!cliExecOut.reply.includes('sk-1234567890abcdefghij123456'), 'Expected secret redaction in Codex runner reply');
+  const cliResumeOut = JSON.parse(
+    execFileSync(
+      'node',
+      [join(ROOT, 'scripts/token_stats.mjs'), '--codex-send', 'cx-new-thread-9999', 'Check edge cases', '--cwd', fakeHome, '--json'],
+      { env: codexEnv, encoding: 'utf8' }
+    )
+  );
+  assert.equal(cliResumeOut.ok, true);
+  assert.equal(cliResumeOut.mode, 'resume');
+  assert.ok(cliResumeOut.reply.includes('Resumed: Check edge cases'));
+  // Missing CODEX_BIN must fail gracefully without crashing
+  const missingOut = spawnSync(
+    'node',
+    [join(ROOT, 'scripts/token_stats.mjs'), '--codex-exec', 'Hello', '--json'],
+    { env: { ...env, CODEX_BIN: join(fakeHome, 'missing-codex') }, encoding: 'utf8' }
+  );
+  const missingJson = JSON.parse(missingOut.stdout);
+  assert.equal(missingJson.ok, false);
+  assert.equal(missingJson.codexAvailable, false);
+  assert.ok(missingJson.installHint && missingJson.installHint.includes('@openai/codex'));
 
   proc.kill();
   console.log(`  ✓ MCP Server (${toolNames.length} tools, 3 UI HTML apps compiled via vm.Script) passed`);

@@ -3544,6 +3544,46 @@
     if (searchEl) searchEl.placeholder = T('搜索标题、项目或模型…', 'Search title, workspace, or model…');
 
     const counts = data?.counts || { d3: 0, d7: 0, d14: 0, d30: 0, all: 0 };
+    const sendInp = $('codex-send-input');
+    if (sendInp) {
+      sendInp.placeholder = T(
+        '给 Codex 发指令（回车发送，由本机 codex CLI 执行）…',
+        'Send instruction to Codex CLI (Enter to run)…'
+      );
+    }
+    const sendBtn = $('btn-codex-send');
+    if (sendBtn && !sendBtn.dataset.busy) {
+      sendBtn.textContent = T('➤ 发给 Codex', '➤ Send to Codex');
+    }
+    const sendTarget = $('codex-send-target');
+    if (sendTarget) {
+      sendTarget.options[0].textContent = T('续聊此会话', 'Resume chat');
+      sendTarget.options[1].textContent = T('同目录新任务', 'New task');
+    }
+    const sendSandbox = $('codex-send-sandbox');
+    if (sendSandbox) {
+      sendSandbox.options[0].textContent = T('只读', 'Read-only');
+      sendSandbox.options[1].textContent = T('可改文件', 'Write files');
+    }
+    const cliHint = $('codex-cli-hint');
+    if (cliHint) {
+      const cli = data?.codexCli;
+      if (cli && cli.available === false) {
+        cliHint.classList.remove('hidden');
+        cliHint.textContent = T(
+          '未检测到本机 codex CLI · 运行 npm i -g @openai/codex 后即可直接在这里或由 Neon 指挥 Codex 干活',
+          'Local codex CLI not found · Install via `npm i -g @openai/codex` to dispatch tasks from here or via Neon'
+        );
+      } else if (cli && cli.available) {
+        cliHint.classList.remove('hidden');
+        cliHint.textContent = T(
+          `✓ 已就绪：${cli.version || 'codex CLI'} · 支持直接续聊或由 Antigravity (Neon) 编排派单`,
+          `✓ Ready: ${cli.version || 'codex CLI'} · Dispatch directly or orchestrate via Antigravity (Neon)`
+        );
+      } else {
+        cliHint.classList.add('hidden');
+      }
+    }
     const wbBadge = $('codex-wb-badge');
     if (wbBadge) {
       wbBadge.textContent = T(
@@ -3916,6 +3956,90 @@
           : T('✓ 已复制「仅熟悉背景、暂不干活」预热 Prompt，可粘贴到任意新对话！', '✓ Copied read-only warm-up prompt to clipboard!'),
         true
       );
+    }
+  });
+
+  async function submitSendToCodex() {
+    const inp = $('codex-send-input');
+    const btn = $('btn-codex-send');
+    const resBox = $('codex-send-result');
+    if (!inp || !btn || btn.dataset.busy === '1') return;
+    const prompt = inp.value.trim();
+    if (!prompt) {
+      inp.focus();
+      return;
+    }
+    const targetMode = $('codex-send-target')?.value || 'resume';
+    const sandbox = $('codex-send-sandbox')?.value || 'read-only';
+    const curMeta = state.codexDetail?.meta || (state.codexData?.sessions || []).find((s) => s.rawId === state.codexSelectedId);
+    const payload = {
+      prompt,
+      sandbox,
+      lang: state.lang,
+    };
+    if (targetMode === 'resume' && state.codexSelectedId) {
+      payload.sessionId = state.codexSelectedId;
+    }
+    if (curMeta?.workspacePath) {
+      payload.cwd = curMeta.workspacePath;
+    }
+
+    btn.dataset.busy = '1';
+    btn.disabled = true;
+    btn.textContent = T('执行中…', 'Running…');
+    if (resBox) {
+      resBox.classList.remove('hidden', 'ok', 'err');
+      resBox.textContent = T('⏳ 正在调用本机 OpenAI Codex CLI 执行任务…', '⏳ Running task in local OpenAI Codex CLI…');
+    }
+    try {
+      const fetcher = window.sidecar?.fetch || fetch;
+      const res = await fetcher('/api/codex/send', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      const out = await res.json();
+      if (resBox) {
+        resBox.classList.remove('hidden', 'ok', 'err');
+        resBox.classList.add(out.ok ? 'ok' : 'err');
+        if (out.ok) {
+          const sec = ((out.durationMs || 0) / 1000).toFixed(1);
+          const fNote = out.modifiedFiles?.length
+            ? ` · ${T(`改动 ${out.modifiedFiles.length} 文件`, `${out.modifiedFiles.length} file(s)`)}`
+            : '';
+          resBox.textContent = `✓ Codex ${T('完成', 'done')} (${sec}s${fNote})${out.sessionId ? ` · #${out.sessionId.slice(0, 8)}` : ''}\n${(out.reply || T('任务已执行完毕。', 'Task completed.')).slice(0, 800)}`;
+        } else {
+          resBox.textContent = `✕ ${out.error || T('Codex 执行失败', 'Codex execution failed')}`;
+        }
+      }
+      if (out.ok) {
+        inp.value = '';
+        fetchCodexSessions({ force: true });
+        if (out.sessionId) {
+          state.codexSelectedId = out.sessionId;
+          fetchCodexDetail(out.sessionId);
+        } else if (state.codexSelectedId) {
+          fetchCodexDetail(state.codexSelectedId);
+        }
+      }
+    } catch (err) {
+      if (resBox) {
+        resBox.classList.remove('hidden', 'ok');
+        resBox.classList.add('err');
+        resBox.textContent = `✕ ${String(err?.message || err)}`;
+      }
+    } finally {
+      delete btn.dataset.busy;
+      btn.disabled = false;
+      btn.textContent = T('➤ 发给 Codex', '➤ Send to Codex');
+    }
+  }
+
+  $('btn-codex-send')?.addEventListener('click', submitSendToCodex);
+  $('codex-send-input')?.addEventListener('keydown', (ev) => {
+    if (ev.key === 'Enter' && !ev.shiftKey) {
+      ev.preventDefault();
+      submitSendToCodex();
     }
   });
 

@@ -73,7 +73,7 @@ agy plugin install https://github.com/xzha0637-design/token-tracker
 git clone https://github.com/xzha0637-design/token-tracker.git ~/.gemini/config/plugins/token-tracker
 ```
 
-> 也可以直接从 [Releases](https://github.com/xzha0637-design/token-tracker/releases/latest) 下载 `token-tracker-v1.8.1.zip`（约 386 KB）解压至 `~/.gemini/config/plugins/token-tracker`。安装后 Antigravity 自动发现插件，在 **左侧栏 → Plugins → Token Tracker** 或对话右上角侧栏 **`+` → `Codex Migrate`** 直接打开。
+> 也可以直接从 [Releases](https://github.com/xzha0637-design/token-tracker/releases/latest) 下载 `token-tracker-v1.9.0.zip`（约 395 KB）解压至 `~/.gemini/config/plugins/token-tracker`。安装后 Antigravity 自动发现插件，在 **左侧栏 → Plugins → Token Tracker** 或对话右上角侧栏 **`+` → `Codex Migrate`** 直接打开。
 
 ---
 
@@ -102,6 +102,7 @@ Token Tracker 以 **100% 本地只读**方式解析 `~/.codex/` 历史数据—�
 | **`/codex 1`** | **0 Token** | 立即输出脱敏交接摘要（初始目标、多轮进展、修改文件、执行命令与报错） |
 | **`/codex resume 1`** | 1 轮 | **免复制粘贴**，直接在当前 Antigravity 对话中接手第 1 条 Codex 任务继续推进 |
 | **`/codex migrate --days 3 --model gemini-4-neon-medium`** | 仅预热 | 按工作区自动批量迁身近 3 天活跃 Codex 对话（支持 `--workspace`、`--min-turns 3`、`--depth deep\|compact`、`--intent warmup\|resume`） |
+| **`/codex run <任务>` / `send_to_codex`** | 双向协同 | 由 Antigravity（如 Gemini 4 Neon）担任总控，通过 `codex exec` / `codex exec resume` 派单给本机 Codex 干活并自动回收改动文件与测试结果做 Review |
 
 ### 3. 上下文监控面板直接查看 Codex 会话
 

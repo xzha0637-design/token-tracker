@@ -73,7 +73,7 @@ agy plugin install https://github.com/xzha0637-design/token-tracker
 git clone https://github.com/xzha0637-design/token-tracker.git ~/.gemini/config/plugins/token-tracker
 ```
 
-> Or download [`token-tracker-v1.8.1.zip`](https://github.com/xzha0637-design/token-tracker/releases/latest) (~386 KB) and extract it to `~/.gemini/config/plugins/token-tracker`. Antigravity automatically discovers global plugins under `~/.gemini/config/plugins/` — open **Plugins → Token Tracker** in the left sidebar!
+> Or download [`token-tracker-v1.9.0.zip`](https://github.com/xzha0637-design/token-tracker/releases/latest) (~395 KB) and extract it to `~/.gemini/config/plugins/token-tracker`. Antigravity automatically discovers global plugins under `~/.gemini/config/plugins/` — open **Plugins → Token Tracker** in the left sidebar!
 
 ---
 
@@ -102,6 +102,7 @@ Token Tracker reads local `~/.codex/` storage in **100% read-only mode** — sup
 | **`/codex 1`** | **0 tokens** | Prints a secret-masked handoff brief (goal, milestones, modified files, commands, errors) directly in chat |
 | **`/codex resume 1`** | 1 turn | Pulls Codex session `#1` straight into your **current** Antigravity conversation with **zero copy-paste** |
 | **`/codex migrate --days 3 --model gemini-4-neon-medium`** | Warm-up only | Batch-migrates active Codex chats from the last 3 days into their matched Antigravity workspaces (`--workspace`, `--min-turns 3`, `--depth deep\|compact`, `--intent warmup\|resume`) |
+| **`/codex run <task>` / `send_to_codex`** | Orchestrator | Antigravity (e.g. Gemini 4 Neon) delegates a coding/test task to local `codex exec` or resumes an existing Codex thread (`codex exec resume`), then reviews Codex's diff & test output |
 
 ### 3. Inspect Codex Sessions Inside Context Monitor
 

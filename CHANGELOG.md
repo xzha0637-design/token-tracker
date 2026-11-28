@@ -2,6 +2,14 @@
 
 All notable changes to **Token Tracker for Antigravity** are documented in this file.
 
+## [1.9.0] - 2026-11-29
+
+### Added
+- **Bidirectional Antigravity (Neon) → OpenAI Codex Delegation (`send_to_codex` & `codex_status`)**:
+  - Added zero-dependency `scripts/codex_runner.mjs` wrapping OpenAI Codex CLI's official non-interactive `codex exec` and `codex exec resume` subcommands with strict sandbox validation (`read-only` default or `workspace-write`), hard timeout teardown, structured JSONL event parsing (`sessionId`, `modifiedFiles`, `commands`, `usage`), and automatic secret redaction.
+  - Exposed `send_to_codex` and `codex_status` MCP tools so Antigravity models (e.g. Gemini 4 Neon) can orchestrate & delegate coding/test tasks to local Codex and review its output, plus `/codex run` & `/codex send` skill workflows and `--codex-exec` / `--codex-send` CLI flags.
+  - Added a compact **Send-to-Codex Composer** at the bottom of the Codex Workbench detail panel (`Resume chat` / `New task`, `Read-only` / `Write files`, live execution feedback, and automatic CLI detection).
+
 ## [1.8.1] - 2026-11-28
 
 ### Added

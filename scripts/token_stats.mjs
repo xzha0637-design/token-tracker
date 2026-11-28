@@ -6757,6 +6757,15 @@ async function main() {
       opts.codexIds = args[++i].split(',').map((s) => s.trim()).filter(Boolean);
     } else if (a === '--depth' && args[i + 1]) {
       opts.codexDepth = args[++i];
+    } else if (a === '--codex-exec' && args[i + 1]) {
+      opts.codexExecPrompt = args[++i];
+    } else if (a === '--codex-send' && args[i + 1] && args[i + 2]) {
+      opts.codexSendTarget = args[++i];
+      opts.codexExecPrompt = args[++i];
+    } else if (a === '--cwd' && args[i + 1]) {
+      opts.cwd = args[++i];
+    } else if (a === '--sandbox' && args[i + 1]) {
+      opts.sandbox = args[++i];
     } else if (a === '--intent' && args[i + 1]) {
       opts.codexIntent = args[++i];
     } else if (a === '--workspace' && args[i + 1]) {
@@ -6885,6 +6894,42 @@ Options:
     } else {
       console.log(renderCodexMigrationReport(res, opts.lang));
     }
+    return;
+  }
+
+  if (opts.codexExecPrompt) {
+    const runner = await import('./codex_runner.mjs');
+    let sessionId = '';
+    let cwd = opts.cwd || '';
+    if (opts.codexSendTarget) {
+      const sessions = await listCodexSessions({ limit: 80, includeArchived: true });
+      const rawT = String(opts.codexSendTarget).trim().replace(/^codex:/i, '');
+      let matched = null;
+      if (/^\d+$/.test(rawT)) {
+        const idx = parseInt(rawT, 10) - 1;
+        if (idx >= 0 && idx < sessions.length) matched = sessions[idx];
+      } else {
+        const q = rawT.toLowerCase();
+        matched =
+          sessions.find((s) => s.rawId.toLowerCase() === q) ||
+          sessions.find((s) => s.rawId.toLowerCase().startsWith(q));
+      }
+      sessionId = matched ? matched.rawId : rawT;
+      if (!cwd && matched?.workspacePath) cwd = matched.workspacePath;
+    }
+    const res = await runner.runCodexTask({
+      prompt: opts.codexExecPrompt,
+      cwd,
+      sessionId,
+      sandbox: opts.sandbox || 'read-only',
+      model: opts.model || '',
+    });
+    if (opts.format === 'json') {
+      console.log(JSON.stringify(res, null, 2));
+    } else {
+      console.log(runner.renderCodexRunMarkdown(res, opts.lang || 'zh'));
+    }
+    if (!res.ok) process.exitCode = 1;
     return;
   }
 

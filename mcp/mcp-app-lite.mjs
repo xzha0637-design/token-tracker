@@ -241,8 +241,8 @@ export class App {
     this._pending.clear();
   }
 
-  callServerTool(params) {
-    return this._request('tools/call', params);
+  callServerTool(params, timeoutMs = 60_000) {
+    return this._request('tools/call', params, timeoutMs);
   }
 
   downloadFile(params) {

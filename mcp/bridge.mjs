@@ -10,7 +10,7 @@ import {
   applyHostStyleVariables,
 } from './mcp-app-lite.mjs';
 
-const app = new App({ name: 'Token Tracker', version: '1.8.1' }, {});
+const app = new App({ name: 'Token Tracker', version: '1.9.0' }, {});
 
 let applyInitialArgsFn = null;
 let pendingInitialArgs = null;
@@ -89,7 +89,7 @@ function parseStatsArgs(urlStr) {
   return args;
 }
 
-async function mcpFetch(urlStr) {
+async function mcpFetch(urlStr, init = {}) {
   const connected = await connectPromise;
   if (!connected) {
     return {
@@ -188,6 +188,24 @@ async function mcpFetch(urlStr) {
     });
     if (result?.isError) {
       return { ok: false, status: 500, json: async () => ({ error: result.content?.[0]?.text || 'Failed' }) };
+    }
+    return { ok: true, status: 200, json: async () => result?.structuredContent || {} };
+  }
+
+  if (u.pathname === '/api/codex/send') {
+    let body = {};
+    try {
+      body = typeof init?.body === 'string' ? JSON.parse(init.body) : init?.body || {};
+    } catch {}
+    const result = await app.callServerTool(
+      {
+        name: 'send_to_codex',
+        arguments: body,
+      },
+      360_000
+    );
+    if (result?.isError) {
+      return { ok: false, status: 500, json: async () => ({ ok: false, error: result.content?.[0]?.text || 'Failed' }) };
     }
     return { ok: true, status: 200, json: async () => result?.structuredContent || {} };
   }
