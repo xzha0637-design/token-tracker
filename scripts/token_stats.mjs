@@ -3459,15 +3459,40 @@ export async function analyzeConversationContext(targetConvId = null, options = 
       }
 
       candidates.sort((a, b) => b.mtimeMs - a.mtimeMs);
-      const agyList = candidates.slice(0, 30).map((c) => ({
-        conversationId: c.convId,
-        source: 'antigravity',
-        title: c.title,
-        workspaceName: c.workspaceName,
-        isSubagent: c.isSubagent,
-        lastAt: new Date(c.mtimeMs).toISOString(),
-      }));
-      const codexList = (await listCodexSessions({ limit: 8 }).catch(() => [])).map((c) => ({
+      // Exclude subagents AND automated headless/eval batch worker runs (>=3 identical title prefixes)
+      const prefixCounts = new Map();
+      for (const c of candidates) {
+        if (c.isSubagent) continue;
+        const pfx = String(c.title || '')
+          .replace(/\s+/g, ' ')
+          .trim()
+          .toLowerCase()
+          .slice(0, 32);
+        if (pfx.length >= 16) {
+          prefixCounts.set(pfx, (prefixCounts.get(pfx) || 0) + 1);
+        }
+      }
+      const agyList = candidates
+        .filter((c) => {
+          if (c.isSubagent || /^Subagent\s*\(/i.test(c.title || '')) return false;
+          const pfx = String(c.title || '')
+            .replace(/\s+/g, ' ')
+            .trim()
+            .toLowerCase()
+            .slice(0, 32);
+          if (pfx.length >= 16 && (prefixCounts.get(pfx) || 0) >= 3) return false;
+          return true;
+        })
+        .slice(0, 25)
+        .map((c) => ({
+          conversationId: c.convId,
+          source: 'antigravity',
+          title: c.title,
+          workspaceName: c.workspaceName,
+          isSubagent: false,
+          lastAt: new Date(c.mtimeMs).toISOString(),
+        }));
+      const codexList = (await listCodexSessions({ limit: 12 }).catch(() => [])).map((c) => ({
         conversationId: c.conversationId,
         source: 'codex',
         title: c.title,

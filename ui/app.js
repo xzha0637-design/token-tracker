@@ -1788,23 +1788,29 @@
     const stepsBadge = $('ctx-steps-badge');
     if (stepsBadge) stepsBadge.textContent = `${data.totalSteps || 0} 步 · ${data.usedFullTranscript ? '完整日志' : '精简日志'}`;
 
-    // Populate conversation selector
+    // Populate conversation selector (main conversations + Codex only; excludes subagents)
     const sel = $('ctx-conv-select');
     if (sel) {
-      const list = Array.isArray(data.recentConversations) ? data.recentConversations : [];
+      const list = (Array.isArray(data.recentConversations) ? data.recentConversations : []).filter(
+        (item) => !item.isSubagent
+      );
+      const agyItems = list.filter((item) => item.source !== 'codex' && !String(item.conversationId || '').startsWith('codex:'));
+      const codexItems = list.filter((item) => item.source === 'codex' || String(item.conversationId || '').startsWith('codex:'));
       const opts = [
-        `<option value="__latest__"${!state.contextConvId ? ' selected' : ''}>自动跟踪最新对话 — ${escapeHtml(data.title || data.conversationId.slice(0, 8))}</option>`,
+        `<option value="__latest__"${!state.contextConvId ? ' selected' : ''}>${T('自动跟踪最新对话', 'Auto-follow latest chat')} — ${escapeHtml(data.title || data.conversationId.slice(0, 8))}</option>`,
       ];
       let hasPinned = !state.contextConvId;
-      for (const item of list) {
+      const buildOpt = (item, prefix = '') => {
         const isSel = state.contextConvId === item.conversationId;
         if (isSel) hasPinned = true;
-        const isCodex = item.source === 'codex' || String(item.conversationId || '').startsWith('codex:');
-        const prefix = isCodex ? '[Codex] ' : item.isSubagent ? '[子] ' : '';
         const ws = item.workspaceName ? ` · ${item.workspaceName}` : '';
-        opts.push(
-          `<option value="${escapeHtml(item.conversationId)}"${isSel ? ' selected' : ''}>${escapeHtml(prefix + (item.title || item.conversationId.slice(0, 8)) + ws)}</option>`
-        );
+        return `<option value="${escapeHtml(item.conversationId)}"${isSel ? ' selected' : ''}>${escapeHtml(prefix + (item.title || item.conversationId.slice(0, 8)) + ws)}</option>`;
+      };
+      if (agyItems.length > 0) {
+        opts.push(`<optgroup label="Antigravity">${agyItems.map((i) => buildOpt(i)).join('')}</optgroup>`);
+      }
+      if (codexItems.length > 0) {
+        opts.push(`<optgroup label="Codex">${codexItems.map((i) => buildOpt(i, '[Codex] ')).join('')}</optgroup>`);
       }
       if (!hasPinned && state.contextConvId) {
         opts.push(

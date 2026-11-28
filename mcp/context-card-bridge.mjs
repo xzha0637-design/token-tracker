@@ -188,20 +188,26 @@ function hideTip() {
 function renderPicker(data) {
   const sel = $('cm-conv-select');
   if (!sel) return;
-  const list = Array.isArray(data.recentConversations) ? data.recentConversations : [];
+  const list = (Array.isArray(data.recentConversations) ? data.recentConversations : []).filter(
+    (c) => !c.isSubagent
+  );
+  const agyItems = list.filter((c) => c.source !== 'codex' && !String(c.conversationId || '').startsWith('codex:'));
+  const codexItems = list.filter((c) => c.source === 'codex' || String(c.conversationId || '').startsWith('codex:'));
   const opts = [];
   opts.push(
     `<option value="__latest__"${!state.pinnedConvId ? ' selected' : ''}>${T('自动跟踪当前最新对话', 'Auto-follow latest active chat')} — ${escapeHtml(data.title || data.conversationId?.slice(0, 8) || '')}</option>`
   );
-  for (const c of list) {
+  const buildOpt = (c, prefix = '') => {
     const isSel = state.pinnedConvId && state.pinnedConvId === c.conversationId;
-    const isCodex = c.source === 'codex' || String(c.conversationId || '').startsWith('codex:');
-    const tag = isCodex ? '[Codex] ' : c.isSubagent ? T('[子] ', '[Sub] ') : '';
     const ws = c.workspaceName ? ` · ${c.workspaceName}` : '';
-    const label = `${tag}${c.title || c.conversationId.slice(0, 8)}${ws}`;
-    opts.push(
-      `<option value="${escapeHtml(c.conversationId)}"${isSel ? ' selected' : ''}>${escapeHtml(label)}</option>`
-    );
+    const label = `${prefix}${c.title || c.conversationId.slice(0, 8)}${ws}`;
+    return `<option value="${escapeHtml(c.conversationId)}"${isSel ? ' selected' : ''}>${escapeHtml(label)}</option>`;
+  };
+  if (agyItems.length > 0) {
+    opts.push(`<optgroup label="Antigravity">${agyItems.map((c) => buildOpt(c)).join('')}</optgroup>`);
+  }
+  if (codexItems.length > 0) {
+    opts.push(`<optgroup label="Codex">${codexItems.map((c) => buildOpt(c, '[Codex] ')).join('')}</optgroup>`);
   }
   sel.innerHTML = opts.join('');
 }
