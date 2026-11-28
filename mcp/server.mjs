@@ -34,6 +34,9 @@ const DASHBOARD_URI = 'ui://token-tracker/dashboard.html';
 const INLINE_CARD_URI = 'ui://token-tracker/inline-card.html';
 const CONTEXT_CARD_URI = 'ui://token-tracker/context-card.html';
 
+// Mark long-lived MCP server so incremental disk cache writes are debounced (max 1/30s + flush on exit)
+process.env.TOKEN_TRACKER_LONG_LIVED = '1';
+
 // Parse optional --data-dir=<path> argument (passed via ${PLUGIN_DATA})
 for (const arg of process.argv.slice(2)) {
   if (arg.startsWith('--data-dir=')) {
@@ -41,6 +44,21 @@ for (const arg of process.argv.slice(2)) {
     if (dir) process.env.TOKEN_TRACKER_DATA_DIR = dir;
   }
 }
+
+function flushOnShutdown() {
+  try {
+    cachedStatsModule?.flushDiskCacheNow?.();
+  } catch {}
+}
+process.on('beforeExit', flushOnShutdown);
+process.on('SIGINT', () => {
+  flushOnShutdown();
+  process.exit(0);
+});
+process.on('SIGTERM', () => {
+  flushOnShutdown();
+  process.exit(0);
+});
 
 let cachedStatsModule = null;
 let cachedStatsMtime = 0;
@@ -104,11 +122,36 @@ function escapeInlineStyle(css) {
   return css.replace(/<\/style/gi, '<\\/style');
 }
 
+const htmlBuildCache = new Map(); // cacheKey -> { sig, html }
+
+function filesMtimeSig(paths) {
+  return paths
+    .map((p) => {
+      try {
+        const s = statSync(p);
+        return `${Math.floor(s.mtimeMs)}:${s.size}`;
+      } catch {
+        return '0:0';
+      }
+    })
+    .join('|');
+}
+
 function buildDashboardHtml() {
-  const rawHtml = readFileSync(join(UI_DIR, 'index.html'), 'utf-8');
-  const rawCss = readFileSync(join(UI_DIR, 'styles.css'), 'utf-8');
-  const rawAppJs = readFileSync(join(UI_DIR, 'app.js'), 'utf-8');
-  const bridgeJs = readFileSync(BRIDGE_BUNDLE_PATH, 'utf-8');
+  const files = [
+    join(UI_DIR, 'index.html'),
+    join(UI_DIR, 'styles.css'),
+    join(UI_DIR, 'app.js'),
+    BRIDGE_BUNDLE_PATH,
+  ];
+  const sig = filesMtimeSig(files);
+  const cached = htmlBuildCache.get('dashboard');
+  if (cached && cached.sig === sig) return cached.html;
+
+  const rawHtml = readFileSync(files[0], 'utf-8');
+  const rawCss = readFileSync(files[1], 'utf-8');
+  const rawAppJs = readFileSync(files[2], 'utf-8');
+  const bridgeJs = readFileSync(files[3], 'utf-8');
 
   const bodyMatch = /<body[^>]*>([\s\S]*?)<\/body>/i.exec(rawHtml);
   const bodyContent = (bodyMatch ? bodyMatch[1] : rawHtml).replace(
@@ -138,7 +181,7 @@ function buildDashboardHtml() {
 }
 `;
 
-  return `<!DOCTYPE html>
+  const html = `<!DOCTYPE html>
 <html lang="zh-CN">
 <head>
   <meta charset="utf-8">
@@ -159,36 +202,50 @@ ${escapeInlineScript(rawAppJs)}
   </script>
 </body>
 </html>`;
+  htmlBuildCache.set('dashboard', { sig, html });
+  return html;
 }
 
 function buildInlineCardHtml() {
-  const template = readFileSync(join(UI_DIR, 'inline-card.html'), 'utf-8');
-  const inlineJs = readFileSync(INLINE_BRIDGE_BUNDLE_PATH, 'utf-8');
+  const files = [join(UI_DIR, 'inline-card.html'), INLINE_BRIDGE_BUNDLE_PATH];
+  const sig = filesMtimeSig(files);
+  const cached = htmlBuildCache.get('inline');
+  if (cached && cached.sig === sig) return cached.html;
+
+  const template = readFileSync(files[0], 'utf-8');
+  const inlineJs = readFileSync(files[1], 'utf-8');
   const slot = '<!-- INLINE_BRIDGE_SLOT -->';
   const idx = template.indexOf(slot);
   if (idx === -1) {
     throw new Error('Missing INLINE_BRIDGE_SLOT in ui/inline-card.html');
   }
-  return (
+  const html =
     template.slice(0, idx) +
     `<script>\n${escapeInlineScript(inlineJs)}\n</script>` +
-    template.slice(idx + slot.length)
-  );
+    template.slice(idx + slot.length);
+  htmlBuildCache.set('inline', { sig, html });
+  return html;
 }
 
 function buildContextCardHtml() {
-  const template = readFileSync(join(UI_DIR, 'context-card.html'), 'utf-8');
-  const ctxJs = readFileSync(CONTEXT_BRIDGE_BUNDLE_PATH, 'utf-8');
+  const files = [join(UI_DIR, 'context-card.html'), CONTEXT_BRIDGE_BUNDLE_PATH];
+  const sig = filesMtimeSig(files);
+  const cached = htmlBuildCache.get('context');
+  if (cached && cached.sig === sig) return cached.html;
+
+  const template = readFileSync(files[0], 'utf-8');
+  const ctxJs = readFileSync(files[1], 'utf-8');
   const slot = '<!-- CONTEXT_BRIDGE_SLOT -->';
   const idx = template.indexOf(slot);
   if (idx === -1) {
     throw new Error('Missing CONTEXT_BRIDGE_SLOT in ui/context-card.html');
   }
-  return (
+  const html =
     template.slice(0, idx) +
     `<script>\n${escapeInlineScript(ctxJs)}\n</script>` +
-    template.slice(idx + slot.length)
-  );
+    template.slice(idx + slot.length);
+  htmlBuildCache.set('context', { sig, html });
+  return html;
 }
 
 const server = new McpServer({

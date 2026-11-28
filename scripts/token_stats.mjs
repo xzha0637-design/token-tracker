@@ -10,12 +10,16 @@
  * token_dashboard sidecar.
  */
 import {
+  closeSync,
   existsSync,
   mkdirSync,
+  openSync,
   readdirSync,
   readFileSync,
+  readSync,
   renameSync,
   statSync,
+  unlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { homedir } from 'node:os';
@@ -240,6 +244,7 @@ let pricingState = {
   models: {},
   sortedKeys: [],
 };
+const pricingMemo = new Map();
 
 function reloadPricingOverridesIfNeeded() {
   const pricingPath = getPricingFilePath();
@@ -276,6 +281,7 @@ function reloadPricingOverridesIfNeeded() {
     models,
     sortedKeys: Object.keys(models).sort((a, b) => b.length - a.length),
   };
+  pricingMemo.clear();
   aggCache.clear();
 }
 
@@ -411,8 +417,15 @@ function lookupPricingWithMeta(modelId) {
 }
 
 export function getModelPricingPerMillion(modelId) {
-  const p = lookupPricingWithMeta(modelId);
-  return { input: p.input, cacheRead: p.cacheRead, output: p.output };
+  if (pricingState.mtimeMs === -1) reloadPricingOverridesIfNeeded();
+  const key = modelId || 'unknown';
+  let cached = pricingMemo.get(key);
+  if (!cached) {
+    const p = lookupPricingWithMeta(key);
+    cached = { input: p.input, cacheRead: p.cacheRead, output: p.output };
+    pricingMemo.set(key, cached);
+  }
+  return cached;
 }
 
 export function estimateCostUsd(modelId, inputTokens, cacheReadTokens, outputTokens) {
@@ -490,18 +503,53 @@ export function shiftDateKey(dateKey, deltaDays) {
   return `${yy}-${mm}-${dd}`;
 }
 
-// Per-file parse cache keyed by path -> { mtimeMs, size, convId, product, snippet, records }
+// Per-file parse cache keyed by path -> { mtimeMs, size, ino, byteOffset, convId, product, snippet, workspacePath, lastSettingsModel, lastExplicitModel, firstExplicitModel, records }
 const fileCache = new Map();
 let diskCacheLoaded = false;
 let diskCacheDirty = false;
+let lastDiskFlushMs = 0;
+let obsoleteCachesCleaned = false;
 let cacheMutationSeq = 0;
 
 // In-memory O(1) aggregation cache keyed by query options -> { snapshotSig, stats }
 const aggCache = new Map();
 const MAX_AGG_CACHE = 16;
 
-// Optional SQLite metadata cache for conversation titles & parent links
-let metaCache = { loadedAt: 0, byId: new Map() };
+// Optional SQLite metadata cache for conversation titles & parent links (mtime/WAL guarded)
+let metaCache = { loadedAt: 0, sig: '', byId: new Map() };
+
+function readAppendedCompleteLines(filePath, startOffset, fileSize) {
+  const delta = fileSize - startOffset;
+  if (delta <= 0) return { lines: [], nextOffset: startOffset };
+  const buf = Buffer.allocUnsafe(delta);
+  let fd;
+  let bytesRead = 0;
+  try {
+    fd = openSync(filePath, 'r');
+    while (bytesRead < delta) {
+      const n = readSync(fd, buf, bytesRead, delta - bytesRead, startOffset + bytesRead);
+      if (n <= 0) break;
+      bytesRead += n;
+    }
+  } finally {
+    if (fd !== undefined) {
+      try {
+        closeSync(fd);
+      } catch {}
+    }
+  }
+  if (bytesRead <= 0) return { lines: [], nextOffset: startOffset };
+  const slice = buf.subarray(0, bytesRead);
+  const lastNl = slice.lastIndexOf(0x0a);
+  if (lastNl === -1) {
+    return { lines: [], nextOffset: startOffset };
+  }
+  const text = slice.subarray(0, lastNl).toString('utf-8');
+  return {
+    lines: text.split('\n'),
+    nextOffset: startOffset + lastNl + 1,
+  };
+}
 
 function getTimezoneKey() {
   const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'Local';
@@ -557,9 +605,19 @@ function hydrateDiskCacheOnce(tzKey) {
   }
 }
 
-function flushDiskCacheIfDirty(tzKey) {
+function flushDiskCacheIfDirty(tzKey, { force = false } = {}) {
   if (!diskCacheDirty) return;
+  const now = Date.now();
+  if (
+    !force &&
+    process.env.TOKEN_TRACKER_LONG_LIVED === '1' &&
+    lastDiskFlushMs > 0 &&
+    now - lastDiskFlushMs < 30_000
+  ) {
+    return;
+  }
   diskCacheDirty = false;
+  lastDiskFlushMs = now;
   const cachePath = getDiskCachePath();
   const dataDir = getPluginDataDir();
   try {
@@ -592,9 +650,22 @@ function flushDiskCacheIfDirty(tzKey) {
     const tmpPath = `${cachePath}.${process.pid}.tmp`;
     writeFileSync(tmpPath, JSON.stringify({ v: 3, tz: tzKey, files: filesObj }), 'utf-8');
     renameSync(tmpPath, cachePath);
+    if (!obsoleteCachesCleaned) {
+      obsoleteCachesCleaned = true;
+      for (const oldFile of ['transcript-cache-v1.json', 'transcript-cache-v2.json']) {
+        try {
+          const p = join(dataDir, oldFile);
+          if (existsSync(p)) unlinkSync(p);
+        } catch {}
+      }
+    }
   } catch {
     // Non-fatal if plugin data directory is read-only.
   }
+}
+
+export function flushDiskCacheNow() {
+  flushDiskCacheIfDirty(getTimezoneKey(), { force: true });
 }
 
 function parsePrimaryWorkspace(workspaceUrisRaw) {
@@ -627,10 +698,26 @@ function parsePrimaryWorkspace(workspaceUrisRaw) {
 }
 
 async function loadConversationMetadata(appDataDirs) {
-  const now = Date.now();
-  if (now - metaCache.loadedAt < 10_000 && metaCache.byId.size > 0) {
+  const sigParts = [];
+  for (const dir of appDataDirs) {
+    const dbPath = join(dir, 'conversation_summaries.db');
+    let dbSig = '0:0';
+    let walSig = '0:0';
+    try {
+      const s = statSync(dbPath);
+      dbSig = `${Math.floor(s.mtimeMs)}:${s.size}`;
+    } catch {}
+    try {
+      const ws = statSync(`${dbPath}-wal`);
+      walSig = `${Math.floor(ws.mtimeMs)}:${ws.size}`;
+    } catch {}
+    sigParts.push(`${dbSig}/${walSig}`);
+  }
+  const sig = sigParts.join('|');
+  if (sig && metaCache.sig === sig && metaCache.byId.size > 0) {
     return metaCache.byId;
   }
+  const now = Date.now();
   const byId = new Map();
   let DatabaseSync = null;
   try {
@@ -688,7 +775,7 @@ async function loadConversationMetadata(appDataDirs) {
       } catch {}
     }
   }
-  metaCache = { loadedAt: now, byId };
+  metaCache = { loadedAt: now, sig, byId };
   return byId;
 }
 
@@ -730,20 +817,59 @@ function parseTranscriptFile(filePath, convId, product, preStat = null) {
     return cached.records;
   }
 
-  let text;
-  try {
-    text = readFileSync(filePath, 'utf-8');
-  } catch {
-    return [];
+  // O(deltaBytes) incremental tail-read when the active append-only transcript grew
+  const canTailRead =
+    cached &&
+    cached.byteOffset > 0 &&
+    st.size > cached.byteOffset &&
+    (st.ino === 0 || !cached.ino || cached.ino === st.ino);
+
+  let lines;
+  let nextOffset = st.size;
+  let records;
+  let lastSettingsModel;
+  let lastExplicitModel;
+  let firstExplicitModel;
+  let firstUserSnippet;
+
+  if (canTailRead) {
+    try {
+      const appended = readAppendedCompleteLines(filePath, cached.byteOffset, st.size);
+      lines = appended.lines;
+      nextOffset = appended.nextOffset;
+      records = cached.records;
+      lastSettingsModel = cached.lastSettingsModel || null;
+      lastExplicitModel = cached.lastExplicitModel || null;
+      firstExplicitModel = cached.firstExplicitModel || null;
+      firstUserSnippet = cached.snippet || '';
+    } catch {
+      lines = null;
+    }
   }
 
-  const records = [];
-  let lastSettingsModel = null;
-  let lastExplicitModel = null;
-  let firstExplicitModel = null;
-  let firstUserSnippet = '';
+  if (!lines) {
+    let text;
+    try {
+      text = readFileSync(filePath, 'utf-8');
+    } catch {
+      return [];
+    }
+    const lastNl = text.lastIndexOf('\n');
+    if (lastNl >= 0) {
+      nextOffset = Buffer.byteLength(text.slice(0, lastNl + 1), 'utf-8');
+      lines = text.slice(0, lastNl).split('\n');
+    } else {
+      nextOffset = 0;
+      lines = text.split('\n');
+    }
+    records = [];
+    lastSettingsModel = null;
+    lastExplicitModel = null;
+    firstExplicitModel = null;
+    firstUserSnippet = '';
+  }
 
-  const lines = text.split('\n');
+  const prevLen = records.length;
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
     if (!line || line.length < 2) continue;
@@ -814,8 +940,10 @@ function parseTranscriptFile(filePath, convId, product, preStat = null) {
   }
 
   // Backfill firstUserSnippet & resolve leading 'unknown' steps from firstExplicitModel
-  if (firstUserSnippet || firstExplicitModel) {
-    for (const r of records) {
+  if ((firstUserSnippet || firstExplicitModel) && (prevLen === 0 || records.length > prevLen)) {
+    const startIdx = prevLen === 0 ? 0 : prevLen;
+    for (let i = startIdx; i < records.length; i++) {
+      const r = records[i];
       if (firstUserSnippet && !r.firstUserSnippet) r.firstUserSnippet = firstUserSnippet;
       if (firstExplicitModel && r.model === 'unknown') r.model = firstExplicitModel;
     }
@@ -824,10 +952,15 @@ function parseTranscriptFile(filePath, convId, product, preStat = null) {
   fileCache.set(filePath, {
     mtimeMs: st.mtimeMs,
     size: st.size,
+    ino: st.ino || 0,
+    byteOffset: nextOffset,
     convId,
     product,
     snippet: firstUserSnippet,
     workspacePath: '',
+    lastSettingsModel,
+    lastExplicitModel,
+    firstExplicitModel,
     records,
   });
   diskCacheDirty = true;
@@ -1140,7 +1273,7 @@ function emptyBucket() {
   };
 }
 
-function addRecordToBucket(bucket, rec) {
+function addRecordToBucket(bucket, rec, preCost = null) {
   bucket.inputTokens += rec.inputTokens;
   bucket.cacheReadTokens += rec.cacheReadTokens;
   bucket.outputTokens += rec.outputTokens;
@@ -1149,15 +1282,12 @@ function addRecordToBucket(bucket, rec) {
   bucket.replyTokens += rec.replyTokens || 0;
   bucket.freshTokens += rec.inputTokens + rec.outputTokens;
   bucket.totalTokens += rec.inputTokens + rec.cacheReadTokens + rec.outputTokens;
-  const { estCostUsd, freshCostUsd, savedByCacheUsd } = estimateCostUsd(
-    rec.model,
-    rec.inputTokens,
-    rec.cacheReadTokens,
-    rec.outputTokens
-  );
-  bucket.estCostUsd += estCostUsd;
-  bucket.freshCostUsd += freshCostUsd;
-  bucket.savedByCacheUsd += savedByCacheUsd;
+  const cost =
+    preCost ||
+    estimateCostUsd(rec.model, rec.inputTokens, rec.cacheReadTokens, rec.outputTokens);
+  bucket.estCostUsd += cost.estCostUsd;
+  bucket.freshCostUsd += cost.freshCostUsd;
+  bucket.savedByCacheUsd += cost.savedByCacheUsd;
   bucket.calls += 1;
   bucket._convs.add(rec.conversationId);
 }
@@ -1372,7 +1502,7 @@ export async function collectTokenStats(options = {}) {
 
   const rolling5hBucket = emptyBucket();
   const allRecords = [];
-  const calendarStartDate = shiftDateKey(today, -372);
+  const calendarStartDate = shiftDateKey(today, -35);
   const calendarByDayMap = new Map(); // date -> { total: bucket, models: Map<model, bucket> }
   let calendarTotalTokens = 0;
   const allSeenModels = new Set();
@@ -1406,22 +1536,28 @@ export async function collectTokenStats(options = {}) {
         latestConvRec = r;
       }
       const recTs = r.tsMs || Date.parse(r.createdAt) || 0;
-      if (recTs >= fiveHoursAgoMs && recTs <= nowMs + 60_000) {
-        addRecordToBucket(rolling5hBucket, r);
-      }
-      if (r.date >= calendarStartDate && r.date <= today) {
-        if (!calendarByDayMap.has(r.date)) {
-          calendarByDayMap.set(r.date, { total: emptyBucket(), models: new Map() });
+      const inRolling = recTs >= fiveHoursAgoMs && recTs <= nowMs + 60_000;
+      const inCal = r.date >= calendarStartDate && r.date <= today;
+      const inRange = (!startDate || r.date >= startDate) && (!endDate || r.date <= endDate);
+      if (inRolling || inCal || inRange) {
+        const recCost = estimateCostUsd(r.model, r.inputTokens, r.cacheReadTokens, r.outputTokens);
+        if (inRolling) {
+          addRecordToBucket(rolling5hBucket, r, recCost);
         }
-        const calDay = calendarByDayMap.get(r.date);
-        addRecordToBucket(calDay.total, r);
-        if (!calDay.models.has(r.model)) calDay.models.set(r.model, emptyBucket());
-        addRecordToBucket(calDay.models.get(r.model), r);
-        calendarTotalTokens += r.inputTokens + r.cacheReadTokens + r.outputTokens;
+        if (inCal) {
+          if (!calendarByDayMap.has(r.date)) {
+            calendarByDayMap.set(r.date, { total: emptyBucket(), models: new Map() });
+          }
+          const calDay = calendarByDayMap.get(r.date);
+          addRecordToBucket(calDay.total, r, recCost);
+          if (!calDay.models.has(r.model)) calDay.models.set(r.model, emptyBucket());
+          addRecordToBucket(calDay.models.get(r.model), r, recCost);
+          calendarTotalTokens += r.inputTokens + r.cacheReadTokens + r.outputTokens;
+        }
+        if (inRange) {
+          allRecords.push({ rec: r, cost: recCost });
+        }
       }
-      if (startDate && r.date < startDate) continue;
-      if (endDate && r.date > endDate) continue;
-      allRecords.push(r);
     }
 
     if (latestConvRec) {
@@ -1474,17 +1610,12 @@ export async function collectTokenStats(options = {}) {
   let subagentCalls = 0;
   let builtinCalls = 0;
 
-  for (const rec of allRecords) {
-    addRecordToBucket(totalsBucket, rec);
+  for (const { rec, cost: recCost } of allRecords) {
+    addRecordToBucket(totalsBucket, rec, recCost);
 
     if (Array.isArray(rec.tools) && rec.tools.length > 0) {
       const nTools = rec.tools.length;
-      const { estCostUsd } = estimateCostUsd(
-        rec.model,
-        rec.inputTokens,
-        rec.cacheReadTokens,
-        rec.outputTokens
-      );
+      const { estCostUsd } = recCost;
       const turnTotalTok = rec.inputTokens + rec.cacheReadTokens + rec.outputTokens;
       const seenInTurn = new Set();
       for (const toolName of rec.tools) {
@@ -1522,11 +1653,11 @@ export async function collectTokenStats(options = {}) {
     const lineage = getLineage(rec.conversationId, rec.workspacePath || '');
     const srcKey = String(rec.product || 'antigravity').toLowerCase();
     if (!bySourceMap.has(srcKey)) bySourceMap.set(srcKey, emptyBucket());
-    addRecordToBucket(bySourceMap.get(srcKey), rec);
+    addRecordToBucket(bySourceMap.get(srcKey), rec, recCost);
     if (lineage.isSubagent) {
-      addRecordToBucket(subagentRoleBucket, rec);
+      addRecordToBucket(subagentRoleBucket, rec, recCost);
     } else {
-      addRecordToBucket(mainRoleBucket, rec);
+      addRecordToBucket(mainRoleBucket, rec, recCost);
     }
 
     const wsKey = lineage.workspace?.path || '__unassigned__';
@@ -1541,22 +1672,22 @@ export async function collectTokenStats(options = {}) {
       });
     }
     const wsEntry = byWorkspaceMap.get(wsKey);
-    addRecordToBucket(wsEntry.total, rec);
+    addRecordToBucket(wsEntry.total, rec, recCost);
     if (!wsEntry.models.has(rec.model)) wsEntry.models.set(rec.model, emptyBucket());
-    addRecordToBucket(wsEntry.models.get(rec.model), rec);
+    addRecordToBucket(wsEntry.models.get(rec.model), rec, recCost);
 
     if (!byModelMap.has(rec.model)) byModelMap.set(rec.model, emptyBucket());
-    addRecordToBucket(byModelMap.get(rec.model), rec);
+    addRecordToBucket(byModelMap.get(rec.model), rec, recCost);
 
     if (!byDayMap.has(rec.date)) {
       byDayMap.set(rec.date, { total: emptyBucket(), models: new Map() });
     }
     const dayEntry = byDayMap.get(rec.date);
-    addRecordToBucket(dayEntry.total, rec);
+    addRecordToBucket(dayEntry.total, rec, recCost);
     if (!dayEntry.models.has(rec.model)) dayEntry.models.set(rec.model, emptyBucket());
-    addRecordToBucket(dayEntry.models.get(rec.model), rec);
+    addRecordToBucket(dayEntry.models.get(rec.model), rec, recCost);
 
-    addRecordToBucket(byHour[rec.hour], rec);
+    addRecordToBucket(byHour[rec.hour], rec, recCost);
 
     if (!byConvMap.has(rec.conversationId)) {
       byConvMap.set(rec.conversationId, {
@@ -1572,9 +1703,9 @@ export async function collectTokenStats(options = {}) {
       });
     }
     const cEntry = byConvMap.get(rec.conversationId);
-    addRecordToBucket(cEntry.bucket, rec);
+    addRecordToBucket(cEntry.bucket, rec, recCost);
     if (!cEntry.models.has(rec.model)) cEntry.models.set(rec.model, emptyBucket());
-    addRecordToBucket(cEntry.models.get(rec.model), rec);
+    addRecordToBucket(cEntry.models.get(rec.model), rec, recCost);
     if (rec.createdAt < cEntry.firstAt) cEntry.firstAt = rec.createdAt;
     if (rec.createdAt >= cEntry.lastAt) {
       cEntry.lastAt = rec.createdAt;
@@ -1963,6 +2094,62 @@ export async function collectTokenStats(options = {}) {
 // ---------------------------------------------------------------------------
 const staticContextCache = new Map(); // wsKey -> { loadedAt, data }
 const contextAnalysisCache = new Map(); // convId -> { etag, result }
+const parsedContextCache = new Map(); // readPath -> { ino, byteOffset, parsed[] }
+let brainCandidatesCache = { loadedAt: 0, dirSig: '', candidates: [], recentConversations: [] };
+
+function parseContextLinesIncremental(readPath) {
+  let st;
+  try {
+    st = statSync(readPath);
+  } catch {
+    return [];
+  }
+  const prev = parsedContextCache.get(readPath);
+  if (
+    prev &&
+    prev.byteOffset > 0 &&
+    st.size >= prev.byteOffset &&
+    (st.ino === 0 || !prev.ino || prev.ino === st.ino)
+  ) {
+    if (st.size === prev.byteOffset) {
+      return prev.parsed;
+    }
+    try {
+      const { lines, nextOffset } = readAppendedCompleteLines(readPath, prev.byteOffset, st.size);
+      for (let i = 0; i < lines.length; i++) {
+        const line = lines[i];
+        if (!line || line.length < 2) continue;
+        try {
+          prev.parsed.push(JSON.parse(line));
+        } catch {}
+      }
+      prev.byteOffset = nextOffset;
+      return prev.parsed;
+    } catch {
+      // Fall through to full read
+    }
+  }
+
+  const rawText = readFileSafe(readPath);
+  const lastNl = rawText.lastIndexOf('\n');
+  const nextOffset =
+    lastNl >= 0 ? Buffer.byteLength(rawText.slice(0, lastNl + 1), 'utf-8') : 0;
+  const rawLines = (lastNl >= 0 ? rawText.slice(0, lastNl) : rawText).split('\n');
+  const parsed = [];
+  for (let i = 0; i < rawLines.length; i++) {
+    const line = rawLines[i];
+    if (!line || line.length < 2) continue;
+    try {
+      parsed.push(JSON.parse(line));
+    } catch {}
+  }
+  if (parsedContextCache.size >= 4) {
+    const oldest = parsedContextCache.keys().next().value;
+    parsedContextCache.delete(oldest);
+  }
+  parsedContextCache.set(readPath, { ino: st.ino || 0, byteOffset: nextOffset, parsed });
+  return parsed;
+}
 
 function readFileSafe(p) {
   try {
@@ -2089,7 +2276,7 @@ function scanLocalStaticContext(workspacePath = '') {
     mcpTokens: Math.ceil(mcpChars / 3.8),
     mcpServersCount,
     mcpToolsCount,
-    rulesTokens: estimateTextTokens('a'.repeat(0)) + Math.ceil(rulesChars / 3.4),
+    rulesTokens: Math.ceil(rulesChars / 3.4),
     rulesCount,
   };
   staticContextCache.set(key, { loadedAt: now, data });
@@ -2112,6 +2299,26 @@ export async function analyzeConversationContext(targetConvId = null, options = 
   const appDirs = findAntigravityAppDirs();
   const reqId = typeof targetConvId === 'string' ? targetConvId.trim() : '';
   const skipRecentList = Boolean(options.skipRecentList);
+
+  // Ultra-fast O(1) etag check before scanning any directories when exact convId + etag are passed
+  if (options.etag && reqId && reqId.length >= 16 && reqId !== 'latest' && reqId !== 'current') {
+    for (const appDir of appDirs) {
+      const candidateLogs = join(appDir, 'brain', reqId, '.system_generated', 'logs');
+      const compactPath = join(candidateLogs, 'transcript.jsonl');
+      let st = null;
+      let fullStat = null;
+      try { st = statSync(compactPath); } catch {}
+      if (!st) continue;
+      try { fullStat = statSync(join(candidateLogs, 'transcript_full.jsonl')); } catch {}
+      const mtimeMs = Math.max(st.mtimeMs, fullStat ? fullStat.mtimeMs : 0);
+      const size = fullStat ? fullStat.size : st.size;
+      const fastEtag = `ctx1:${reqId}:${Math.floor(mtimeMs)}:${size}:${Math.floor(pricingState.mtimeMs)}`;
+      if (options.etag === fastEtag) {
+        return { unchanged: true, etag: fastEtag, conversationId: reqId };
+      }
+      break;
+    }
+  }
 
   let target = null;
   let recentConversations = [];
@@ -2170,76 +2377,118 @@ export async function analyzeConversationContext(targetConvId = null, options = 
   }
 
   if (!target) {
-    const convMeta = await loadConversationMetadata(appDirs);
-    const lineageCache = new Map();
-    const getLineage = (id) => {
-      if (!lineageCache.has(id)) {
-        lineageCache.set(id, resolveRootAndWorkspace(id, convMeta));
-      }
-      return lineageCache.get(id);
-    };
-
-    // Discover all transcript files (fast 1-statSync scan)
-    const candidates = [];
-    for (const appDir of appDirs) {
-      const product = basename(appDir);
-      const brainDir = join(appDir, 'brain');
-      let entries = [];
-      try {
-        entries = readdirSync(brainDir, { withFileTypes: true });
-      } catch {
-        continue;
-      }
-      for (const entry of entries) {
-        if (!entry.isDirectory()) continue;
-        const convId = entry.name;
-        const logsDir = join(brainDir, convId, '.system_generated', 'logs');
-        const compactPath = join(logsDir, 'transcript.jsonl');
-        let st;
+    const now = Date.now();
+    const dirSig = appDirs
+      .map((d) => {
         try {
-          st = statSync(compactPath);
+          return `${d}:${Math.floor(statSync(join(d, 'brain')).mtimeMs)}`;
+        } catch {
+          return `${d}:0`;
+        }
+      })
+      .join('|');
+
+    let candidates;
+    if (
+      brainCandidatesCache.candidates.length > 0 &&
+      brainCandidatesCache.dirSig === dirSig &&
+      now - brainCandidatesCache.loadedAt < 15_000
+    ) {
+      candidates = brainCandidatesCache.candidates;
+      recentConversations = brainCandidatesCache.recentConversations;
+      // Refresh live mtime/size on the top candidate or explicitly requested candidate so active turns are never stale
+      const checkTargets = [];
+      if (reqId && reqId !== 'latest' && reqId !== 'current') {
+        const hit = candidates.find((c) => c.convId === reqId || c.convId.startsWith(reqId));
+        if (hit) checkTargets.push(hit);
+      } else if (candidates[0]) {
+        checkTargets.push(candidates[0]);
+        const latestMain = candidates.find((c) => !c.isSubagent);
+        if (latestMain && latestMain !== candidates[0]) checkTargets.push(latestMain);
+      }
+      for (const item of checkTargets) {
+        try {
+          const s = statSync(item.compactPath);
+          let fsStat = null;
+          if (item.fullPath) {
+            try { fsStat = statSync(item.fullPath); } catch {}
+          }
+          item.mtimeMs = Math.max(s.mtimeMs, fsStat ? fsStat.mtimeMs : 0);
+          item.size = fsStat ? fsStat.size : s.size;
+        } catch {}
+      }
+    } else {
+      const convMeta = await loadConversationMetadata(appDirs);
+      const lineageCache = new Map();
+      const getLineage = (id) => {
+        if (!lineageCache.has(id)) {
+          lineageCache.set(id, resolveRootAndWorkspace(id, convMeta));
+        }
+        return lineageCache.get(id);
+      };
+
+      candidates = [];
+      for (const appDir of appDirs) {
+        const product = basename(appDir);
+        const brainDir = join(appDir, 'brain');
+        let entries = [];
+        try {
+          entries = readdirSync(brainDir, { withFileTypes: true });
         } catch {
           continue;
         }
-        const fullPath = join(logsDir, 'transcript_full.jsonl');
-        let fullStat = null;
-        try {
-          fullStat = statSync(fullPath);
-        } catch {}
-        const lineage = getLineage(convId);
-        const meta = convMeta.get(convId);
-        const isSubagent = lineage.isSubagent;
-        const title = isSubagent
-          ? meta?.title ||
-            (meta?.agentName ? `Subagent (${meta.agentName})` : '') ||
-            meta?.preview ||
-            `Subagent (${convId.slice(0, 8)})`
-          : meta?.title || meta?.preview || convId.slice(0, 12);
-        candidates.push({
-          convId,
-          product,
-          compactPath,
-          fullPath: fullStat ? fullPath : null,
-          mtimeMs: Math.max(st.mtimeMs, fullStat ? fullStat.mtimeMs : 0),
-          size: fullStat ? fullStat.size : st.size,
-          title,
-          isSubagent,
-          agentName: meta?.agentName || '',
-          parentId: meta?.parentId || '',
-          workspaceName: lineage.workspace?.name || '',
-          workspacePath: lineage.workspace?.path || '',
-        });
+        for (const entry of entries) {
+          if (!entry.isDirectory()) continue;
+          const convId = entry.name;
+          const logsDir = join(brainDir, convId, '.system_generated', 'logs');
+          const compactPath = join(logsDir, 'transcript.jsonl');
+          let st;
+          try {
+            st = statSync(compactPath);
+          } catch {
+            continue;
+          }
+          const fullPath = join(logsDir, 'transcript_full.jsonl');
+          let fullStat = null;
+          try {
+            fullStat = statSync(fullPath);
+          } catch {}
+          const lineage = getLineage(convId);
+          const meta = convMeta.get(convId);
+          const isSubagent = lineage.isSubagent;
+          const title = isSubagent
+            ? meta?.title ||
+              (meta?.agentName ? `Subagent (${meta.agentName})` : '') ||
+              meta?.preview ||
+              `Subagent (${convId.slice(0, 8)})`
+            : meta?.title || meta?.preview || convId.slice(0, 12);
+          candidates.push({
+            convId,
+            product,
+            compactPath,
+            fullPath: fullStat ? fullPath : null,
+            mtimeMs: Math.max(st.mtimeMs, fullStat ? fullStat.mtimeMs : 0),
+            size: fullStat ? fullStat.size : st.size,
+            title,
+            isSubagent,
+            agentName: meta?.agentName || '',
+            parentId: meta?.parentId || '',
+            workspaceName: lineage.workspace?.name || '',
+            workspacePath: lineage.workspace?.path || '',
+          });
+        }
       }
-    }
 
-    candidates.sort((a, b) => b.mtimeMs - a.mtimeMs);
-    recentConversations = candidates.slice(0, 35).map((c) => ({
-      conversationId: c.convId,
-      title: c.title,
-      workspaceName: c.workspaceName,
-      isSubagent: c.isSubagent,
-      lastAt: new Date(c.mtimeMs).toISOString(),
-    }));
+      candidates.sort((a, b) => b.mtimeMs - a.mtimeMs);
+      recentConversations = candidates.slice(0, 35).map((c) => ({
+        conversationId: c.convId,
+        title: c.title,
+        workspaceName: c.workspaceName,
+        isSubagent: c.isSubagent,
+        lastAt: new Date(c.mtimeMs).toISOString(),
+      }));
+      brainCandidatesCache = { loadedAt: now, dirSig, candidates, recentConversations };
+    }
 
     if (candidates.length === 0) {
       return {
@@ -2282,16 +2531,7 @@ export async function analyzeConversationContext(targetConvId = null, options = 
 
   const readPath = target.fullPath || target.compactPath;
   const usedFullTranscript = Boolean(target.fullPath);
-  const rawText = readFileSafe(readPath);
-  const rawLines = rawText.split('\n');
-  const parsed = [];
-  for (let i = 0; i < rawLines.length; i++) {
-    const line = rawLines[i];
-    if (!line || line.length < 2) continue;
-    try {
-      parsed.push(JSON.parse(line));
-    } catch {}
-  }
+  const parsed = parseContextLinesIncremental(readPath);
 
   let firstUserSnippet = '';
   let lastSettingsModel = null;

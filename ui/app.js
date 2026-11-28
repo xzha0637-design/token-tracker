@@ -41,6 +41,7 @@
     searchQuery: '',
     searchDebounce: null,
     expandedTrees: new Set(),
+    dirtyTabs: new Set(['overview', 'context', 'tools', 'workspaces', 'daily', 'sessions']),
     tab: 'overview',
     selectedDate: null,
     selectedModel: null,
@@ -1463,6 +1464,43 @@
     }
   }
 
+  function renderTabPanel(tabName, stats) {
+    if (!stats && tabName !== 'context') return;
+    if (tabName === 'overview') {
+      renderChart(stats);
+      renderModelList(stats);
+    } else if (tabName === 'tools') {
+      renderToolsAndThinking(stats);
+    } else if (tabName === 'workspaces') {
+      renderWorkspaces(stats);
+    } else if (tabName === 'daily') {
+      renderDailyList(stats);
+    } else if (tabName === 'sessions') {
+      renderSessions(stats);
+    } else if (tabName === 'context') {
+      if (state.contextData) renderContextInspector(state.contextData);
+    }
+    state.dirtyTabs.delete(tabName);
+  }
+
+  function updateTabBadges(stats) {
+    const toolCnt = stats.toolSummary?.totalToolCalls || 0;
+    const elTools = $('count-tools');
+    if (elTools) elTools.textContent = toolCnt > 0 ? fmtShortTok(toolCnt) : '';
+    const elWs = $('count-workspaces');
+    if (elWs) elWs.textContent = stats.byWorkspace?.length ? String(stats.byWorkspace.length) : '';
+    const elDay = $('count-daily');
+    if (elDay) elDay.textContent = stats.byDay?.length ? String(stats.byDay.length) : '';
+    const elSess = $('count-sessions');
+    if (elSess) {
+      const cnt =
+        state.sessionMode === 'tree' && Array.isArray(stats.topConversationTrees)
+          ? stats.topConversationTrees.length
+          : stats.topConversations?.length || 0;
+      elSess.textContent = cnt ? String(cnt) : '';
+    }
+  }
+
   function switchTab(tabName) {
     state.tab = tabName;
     document.querySelectorAll('.view-tab').forEach((b) => {
@@ -1474,7 +1512,13 @@
       p.classList.toggle('active', p.id === `tab-${tabName}`);
     });
     if (tabName === 'context') {
+      if (state.dirtyTabs.has('context') && state.contextData) {
+        renderContextInspector(state.contextData);
+        state.dirtyTabs.delete('context');
+      }
       fetchConversationContext({ force: !state.contextData });
+    } else if (state.stats && state.dirtyTabs.has(tabName)) {
+      renderTabPanel(tabName, state.stats);
     }
   }
 
@@ -2482,13 +2526,16 @@
     renderActiveFilters();
     renderActivityHeatmap(stats);
     renderHero(stats);
-    renderChart(stats);
-    renderModelList(stats);
-    renderToolsAndThinking(stats);
-    renderWorkspaces(stats);
-    renderDailyList(stats);
-    renderSessions(stats);
-    if (state.contextData) renderContextInspector(state.contextData);
+    updateTabBadges(stats);
+
+    // Dirty-flag lazy rendering: only rebuild the currently visible tab's DOM/SVG
+    state.dirtyTabs.add('overview');
+    state.dirtyTabs.add('context');
+    state.dirtyTabs.add('tools');
+    state.dirtyTabs.add('workspaces');
+    state.dirtyTabs.add('daily');
+    state.dirtyTabs.add('sessions');
+    renderTabPanel(state.tab, stats);
 
     const updated = new Date(stats.generatedAt).toLocaleTimeString();
     const overrideCnt = stats.pricing?.overrideCount || 0;
