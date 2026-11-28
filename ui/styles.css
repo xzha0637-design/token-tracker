@@ -2059,6 +2059,18 @@ html, body {
   flex-wrap: wrap;
 }
 
+.codex-model-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.codex-model-lbl {
+  font-size: 11.5px;
+  color: var(--tt-fg-muted);
+  white-space: nowrap;
+}
+
 .codex-model-sel {
   height: 32px;
   border-radius: 8px;

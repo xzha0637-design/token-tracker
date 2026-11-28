@@ -257,11 +257,27 @@
             <div class="codex-banner-sub" id="codex-wb-sub">自动匹配 Antigravity 对应工作区并建窗，仅发送「熟悉历史进展、暂不开展具体工作」预热提示</div>
           </div>
           <div class="codex-banner-actions">
-            <select id="codex-model-select" class="codex-model-sel" aria-label="预热模型">
-              <option value="flash" selected>Warmup: Flash</option>
-              <option value="pro">Warmup: Pro</option>
-              <option value="flash_lite">Warmup: Flash-Lite</option>
-            </select>
+            <label class="codex-model-wrap" for="codex-model-select">
+              <span class="codex-model-lbl" id="codex-model-lbl">启动模型</span>
+              <select id="codex-model-select" class="codex-model-sel" aria-label="迁移新会话的启动模型">
+                <optgroup label="具体模型">
+                  <option value="gemini-4-neon-medium">Gemini 4 Neon (Medium)</option>
+                  <option value="gemini-4-neon-high">Gemini 4 Neon (High)</option>
+                  <option value="gemini-4-neon-xhigh">Gemini 4 Neon (XHigh)</option>
+                  <option value="gemini-4-carbon-medium">Gemini 4 Carbon (Medium)</option>
+                  <option value="gemini-4-carbon-high">Gemini 4 Carbon (High)</option>
+                  <option value="gemini-4-hydrogen-medium">Gemini 4 Hydrogen (Medium)</option>
+                  <option value="gemini-4-hydrogen-high">Gemini 4 Hydrogen (High)</option>
+                  <option value="claude-opus-5-5-medium">Claude Opus 5.5 (Medium)</option>
+                  <option value="gemini-3.8-flash-medium">Gemini 3.8 Flash (Medium)</option>
+                </optgroup>
+                <optgroup label="官方档位别名">
+                  <option value="flash">Flash（自动 · 快速省额）</option>
+                  <option value="pro">Pro（自动 · 强推理）</option>
+                  <option value="flash_lite">Flash-Lite（自动 · 最轻量）</option>
+                </optgroup>
+              </select>
+            </label>
             <button type="button" id="btn-codex-migrate-batch" class="primary-btn codex-cta-btn">⚡ 一键迁移近 3 天活跃对话</button>
             <button type="button" id="btn-codex-refresh" class="icon-btn" title="刷新本地 Codex 会话">↻</button>
           </div>

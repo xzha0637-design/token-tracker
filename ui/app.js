@@ -51,7 +51,8 @@
     codexSelectedId: null,
     codexDetail: null,
     codexCheckedIds: new Set(),
-    codexModel: 'flash',
+    codexModel: 'gemini-4-neon-medium',
+    codexUserPickedModel: false,
     selectedDate: null,
     selectedModel: null,
     selectedWorkspace: null,
@@ -3230,6 +3231,55 @@
     const data = state.codexData;
     const titleEl = $('codex-wb-title');
     if (titleEl) titleEl.textContent = T('Codex 对话迁移工作台', 'Codex Migration Workbench');
+    const modLbl = $('codex-model-lbl');
+    if (modLbl) modLbl.textContent = T('启动模型', 'Start Model');
+    const modSel = $('codex-model-select');
+    if (modSel) {
+      const presets = [
+        { id: 'gemini-4-neon-medium', label: 'Gemini 4 Neon (Medium)' },
+        { id: 'gemini-4-neon-high', label: 'Gemini 4 Neon (High)' },
+        { id: 'gemini-4-neon-xhigh', label: 'Gemini 4 Neon (XHigh)' },
+        { id: 'gemini-4-carbon-medium', label: 'Gemini 4 Carbon (Medium)' },
+        { id: 'gemini-4-carbon-high', label: 'Gemini 4 Carbon (High)' },
+        { id: 'gemini-4-hydrogen-medium', label: 'Gemini 4 Hydrogen (Medium)' },
+        { id: 'gemini-4-hydrogen-high', label: 'Gemini 4 Hydrogen (High)' },
+        { id: 'claude-opus-5-5-medium', label: 'Claude Opus 5.5 (Medium)' },
+        { id: 'gemini-3.8-flash-medium', label: 'Gemini 3.8 Flash (Medium)' },
+      ];
+      const seenIds = new Set(presets.map((p) => p.id));
+      const dynamicModels = [];
+      for (const m of state.stats?.byModel || []) {
+        const mid = String(m.model || '');
+        if (!mid || mid === 'unknown' || /^gpt-/i.test(mid) || seenIds.has(mid)) continue;
+        seenIds.add(mid);
+        dynamicModels.push({ id: mid, label: m.displayName || mid });
+      }
+      if (!state.codexUserPickedModel && state.stats?.byModel?.length) {
+        const hasNeon = state.stats.byModel.some((m) => String(m.model || '').startsWith('gemini-4-neon'));
+        if (!hasNeon) state.codexModel = 'flash';
+      }
+      const tiers = [
+        { id: 'flash', label: T('Flash 档位（自动 · 快速省额）', 'Flash Tier (Auto · Fast)') },
+        { id: 'pro', label: T('Pro 档位（自动 · 强推理）', 'Pro Tier (Auto · Reasoning)') },
+        { id: 'flash_lite', label: T('Flash-Lite 档位（自动 · 最轻）', 'Flash-Lite Tier (Auto · Light)') },
+      ];
+      const optHtml = (arr) =>
+        arr
+          .map(
+            (o) =>
+              `<option value="${escapeHtml(o.id)}"${state.codexModel === o.id ? ' selected' : ''}>${escapeHtml(o.label)}</option>`
+          )
+          .join('');
+      const groups = [
+        `<optgroup label="${T('常用具体模型', 'Antigravity Models')}">${optHtml(presets)}</optgroup>`,
+      ];
+      if (dynamicModels.length > 0) {
+        groups.push(`<optgroup label="${T('近期用过的其它模型', 'Other Recent Models')}">${optHtml(dynamicModels.slice(0, 8))}</optgroup>`);
+      }
+      groups.push(`<optgroup label="${T('官方档位别名', 'Tier Aliases')}">${optHtml(tiers)}</optgroup>`);
+      modSel.innerHTML = groups.join('');
+      modSel.value = state.codexModel;
+    }
     const subEl = $('codex-wb-sub');
     if (subEl) {
       subEl.textContent = T(
@@ -3490,7 +3540,8 @@
   });
 
   $('codex-model-select')?.addEventListener('change', (ev) => {
-    state.codexModel = ev.target.value || 'flash';
+    state.codexModel = ev.target.value || 'gemini-4-neon-medium';
+    state.codexUserPickedModel = true;
   });
 
   $('btn-codex-select-all')?.addEventListener('click', () => {
