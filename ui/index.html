@@ -279,7 +279,6 @@
               </select>
             </label>
             <button type="button" id="btn-codex-migrate-batch" class="primary-btn codex-cta-btn">⚡ 一键迁移近 3 天活跃对话</button>
-            <button type="button" id="btn-codex-refresh" class="icon-btn" title="刷新本地 Codex 会话">↻</button>
           </div>
           <div id="codex-action-toast" class="codex-toast hidden"></div>
         </section>
@@ -287,19 +286,23 @@
         <div class="codex-grid">
           <section class="surface codex-list-card">
             <div class="codex-filter-bar">
-              <div class="text-tabs" role="tablist" id="codex-window-group">
-                <button type="button" role="tab" class="text-tab active" data-cx-days="3" aria-selected="true">近 3 天</button>
-                <button type="button" role="tab" class="text-tab" data-cx-days="7" aria-selected="false">近 7 天</button>
-                <button type="button" role="tab" class="text-tab" data-cx-days="14" aria-selected="false">近 14 天</button>
-                <button type="button" role="tab" class="text-tab" data-cx-days="30" aria-selected="false">近 30 天</button>
-                <button type="button" role="tab" class="text-tab" data-cx-days="all" aria-selected="false">全部</button>
+              <div class="range-pills codex-range-pills" role="tablist" id="codex-window-group">
+                <button type="button" role="tab" class="range-pill active" data-cx-days="3" aria-selected="true">近 3 天</button>
+                <button type="button" role="tab" class="range-pill" data-cx-days="7" aria-selected="false">近 7 天</button>
+                <button type="button" role="tab" class="range-pill" data-cx-days="14" aria-selected="false">近 14 天</button>
+                <button type="button" role="tab" class="range-pill" data-cx-days="30" aria-selected="false">近 30 天</button>
+                <button type="button" role="tab" class="range-pill" data-cx-days="all" aria-selected="false">全部</button>
               </div>
             </div>
             <div class="codex-search-row">
               <input type="search" id="codex-search" class="session-search-input" placeholder="搜索 Codex 标题、工作区路径或模型…" autocomplete="off" />
+              <label class="codex-chk-label" title="只看尚未迁移到 Antigravity 的会话">
+                <input type="checkbox" id="codex-only-unmigrated" />
+                <span id="codex-only-unmigrated-lbl">仅未迁移</span>
+              </label>
               <label class="codex-chk-label" title="隐藏 /tmp 与 /var/folders 临时探针会话">
                 <input type="checkbox" id="codex-hide-tmp" checked />
-                <span id="codex-hide-tmp-lbl">隐藏临时目录</span>
+                <span id="codex-hide-tmp-lbl">去临时</span>
               </label>
               <button type="button" id="btn-codex-select-all" class="icon-btn text-btn">全选</button>
             </div>
@@ -309,7 +312,7 @@
           </section>
 
           <section class="surface codex-detail-card">
-            <div class="section-bar">
+            <div class="section-bar codex-detail-head">
               <div class="section-title-group" style="min-width:0;flex:1">
                 <h2 class="section-title" id="codex-detail-title" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">选择左侧 Codex 会话预览</h2>
               </div>
@@ -317,6 +320,13 @@
                 <button type="button" id="btn-codex-migrate-one" class="primary-btn codex-mini-cta" disabled>⚡ 迁移此会话</button>
                 <button type="button" id="btn-codex-copy-warmup" class="icon-btn text-btn" disabled>复制预热词</button>
               </div>
+            </div>
+            <div class="codex-detail-tabs" id="codex-detail-tab-group">
+              <div class="text-tabs" role="tablist">
+                <button type="button" role="tab" class="text-tab active" data-cx-dtab="summary" aria-selected="true">摘要预览</button>
+                <button type="button" role="tab" class="text-tab" data-cx-dtab="prompt" aria-selected="false">完整预热 Prompt</button>
+              </div>
+              <span class="section-hint" id="codex-detail-hint">仅熟悉历史 · 暂不干活</span>
             </div>
             <div id="codex-detail-body" class="codex-detail-body">
               <div class="empty-state">点击左侧任意 Codex 对话查看修改文件、命令、报错与最新进展</div>

@@ -4406,6 +4406,30 @@ function findLatestCodexSqlite(prefix) {
   return best;
 }
 
+function stripShellWrapper(rawCmd) {
+  let s = String(rawCmd || '').replace(/\s+/g, ' ').trim();
+  const m = /^\/(?:usr\/)?bin\/(?:z|ba|da)?sh\s+-[a-z]*c\s+([\s\S]+)$/.exec(s);
+  if (m) {
+    let inner = m[1].trim();
+    if (
+      (inner.startsWith("'") && inner.endsWith("'")) ||
+      (inner.startsWith('"') && inner.endsWith('"'))
+    ) {
+      inner = inner.slice(1, -1).trim();
+    }
+    s = inner;
+  }
+  return s;
+}
+
+function cleanCodexDisplayTitle(raw) {
+  return String(raw || '')
+    .replace(/\[([^\]]+)\]\((https?:\/\/[^)]+)\)/g, '$1')
+    .replace(/\\\s+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
 function summarizeCodexJsonlHeader(filePath) {
   try {
     const st = statSync(filePath);
@@ -4454,7 +4478,7 @@ function summarizeCodexJsonlHeader(filePath) {
       conversationId: `codex:${id}`,
       rawId: id,
       source: 'codex',
-      title: (firstMsg || `Codex (${id.slice(0, 8)})`).slice(0, 120),
+      title: (cleanCodexDisplayTitle(firstMsg) || `Codex (${id.slice(0, 8)})`).slice(0, 120),
       workspacePath: cwd,
       workspaceName: cwd ? basename(cwd.replace(/[/\\]+$/, '')) : '',
       model: normModel,
@@ -4515,9 +4539,7 @@ export async function listCodexSessions({ limit = 25, includeArchived = true } =
         const rawId = String(r.id || '').trim();
         if (!rawId) continue;
         const cwd = String(r.cwd || '').trim();
-        const titleRaw = String(r.title || r.first_user_message || r.preview || '')
-          .replace(/\s+/g, ' ')
-          .trim();
+        const titleRaw = cleanCodexDisplayTitle(r.title || r.first_user_message || r.preview || '');
         const updatedAtMs = Number(r.updated_at_ms) || (Number(r.updated_at) || Number(r.created_at) || 0) * 1000;
         const normModel = normalizeModelId(r.model || 'gpt-5-codex');
         byId.set(rawId, {
@@ -4682,7 +4704,7 @@ async function readCodexSessionDetail(target = '1') {
             }
             bumpTool('fileChange', 'builtin', chChars || 400);
           } else if (tp === 'commandExecution') {
-            const cmd = maskSecrets(String(obj.command || '').replace(/\s+/g, ' ').trim());
+            const cmd = maskSecrets(stripShellWrapper(obj.command));
             const exitCode = typeof obj.exitCode === 'number' ? obj.exitCode : null;
             const outLen = typeof obj.aggregatedOutput === 'string' ? obj.aggregatedOutput.length : 0;
             bumpTool('commandExecution', 'builtin', outLen + cmd.length);
@@ -5192,7 +5214,7 @@ async function loadAntigravityProjectMap() {
         )
         .all();
       for (const r of migRows) {
-        const clean = String(r.title || '').replace(/^\[Codex\]\s*/i, '').trim().toLowerCase();
+        const clean = cleanCodexDisplayTitle(String(r.title || '').replace(/^\[Codex\]\s*/i, '')).toLowerCase();
         if (clean && !migratedByTitle.has(clean)) {
           migratedByTitle.set(clean, String(r.conversation_id));
         }
