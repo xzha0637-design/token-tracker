@@ -216,12 +216,12 @@ try {
   });
   assert.equal(rCard.stdout.trim(), '{}', '/context card must pass through to MCP HTML card');
 
-  // XML-wrapped Slash Command envelope + multi-turn invocationNum > 1 (e.g. post-/compact)
+  // XML-wrapped Slash Command envelope
   const rXmlSlash = spawnSync('node', [join(ROOT, 'scripts/context_hook.mjs')], {
     env,
     input: JSON.stringify({
       conversationId: convId,
-      invocationNum: 12,
+      invocationNum: 1,
       lastUserInput:
         '<USER_REQUEST>\n/context \n</USER_REQUEST>\n<ADDITIONAL_METADATA>\n/context is a [Slash Command]:\n<SKILL>context</SKILL>\n</ADDITIONAL_METADATA>',
       transcriptPath: tp,
@@ -229,21 +229,68 @@ try {
     encoding: 'utf8',
   });
   const parsedXml = JSON.parse(rXmlSlash.stdout);
-  assert.equal(parsedXml.terminationBehavior, 'terminate', 'XML-wrapped /context must be intercepted even when invocationNum > 1');
+  assert.equal(parsedXml.terminationBehavior, 'terminate', 'XML-wrapped /context must be intercepted');
   assert.ok(parsedXml.injectSteps[0].systemMessage.metadata.user_markdown.includes('24.0K'));
 
-  // Namespaced & argument-order variants
-  const rNamespaced = spawnSync('node', [join(ROOT, 'scripts/context_hook.mjs')], {
+  // Structured Slash Command chip omitted from lastUserInput (blank or arg-only), resolved via transcript tail
+  const tpWithSlashTail = join(agyLogsDir, 'transcript_slash_tail.jsonl');
+  writeFileSync(
+    tpWithSlashTail,
+    agyJsonl +
+      JSON.stringify({
+        step_index: 9,
+        source: 'USER_EXPLICIT',
+        type: 'USER_INPUT',
+        status: 'DONE',
+        created_at: todayIso,
+        content:
+          '<USER_REQUEST>\n/context en\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\n/context is a [Slash Command]:\n</ADDITIONAL_METADATA>',
+      }) +
+      '\n'
+  );
+  for (const strippedInput of ['', ' ', 'en', '/context is a [Slash Command]: <SKILL>context</SKILL>']) {
+    const rChip = spawnSync('node', [join(ROOT, 'scripts/context_hook.mjs')], {
+      env,
+      input: JSON.stringify({
+        conversationId: convId,
+        invocationNum: 1,
+        lastUserInput: strippedInput,
+        transcriptPath: tpWithSlashTail,
+      }),
+      encoding: 'utf8',
+    });
+    const parsedChip = JSON.parse(rChip.stdout);
+    assert.equal(parsedChip.terminationBehavior, 'terminate', `Chip-stripped input ${JSON.stringify(strippedInput)} must be intercepted via transcript tail`);
+    assert.ok(parsedChip.injectSteps[0].systemMessage.metadata.user_markdown.includes('Context Window'));
+  }
+
+  // Mention-style chip `@[/context]` and namespaced `/token-tracker:context`
+  for (const variant of [`/token-tracker:context en ${convId.slice(0, 8)}`, '@[/context]', '@[context] zh']) {
+    const rVar = spawnSync('node', [join(ROOT, 'scripts/context_hook.mjs')], {
+      env,
+      input: JSON.stringify({
+        conversationId: convId,
+        invocationNum: 1,
+        lastUserInput: variant,
+        transcriptPath: tp,
+      }),
+      encoding: 'utf8',
+    });
+    assert.equal(JSON.parse(rVar.stdout).terminationBehavior, 'terminate', `Expected interception for ${variant}`);
+  }
+
+  // Non-first invocation inside a tool loop must pass through
+  const rInv2 = spawnSync('node', [join(ROOT, 'scripts/context_hook.mjs')], {
     env,
     input: JSON.stringify({
       conversationId: convId,
-      invocationNum: 1,
-      lastUserInput: `/token-tracker:context en ${convId.slice(0, 8)}`,
-      transcriptPath: tp,
+      invocationNum: 2,
+      lastUserInput: '',
+      transcriptPath: tpWithSlashTail,
     }),
     encoding: 'utf8',
   });
-  assert.equal(JSON.parse(rNamespaced.stdout).terminationBehavior, 'terminate');
+  assert.equal(rInv2.stdout.trim(), '{}', 'invocationNum > 1 must pass through');
 
   // Prose mentioning /context inside <USER_REQUEST> and non-UUID 4-letter word must pass through
   for (const passInput of [

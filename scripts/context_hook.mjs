@@ -2,19 +2,19 @@
 /**
  * PreInvocation Hook for Zero-Latency `/context` & `/ctx`.
  *
- * Fast-exits in ~25ms on normal messages without importing anything heavy.
- * When the user invokes `/context` or `/ctx` (plain text, slash-command chip,
- * XML-wrapped `<USER_REQUEST>`, or namespaced `/token-tracker:context`), parses
- * the local transcript directly and injects `metadata.user_markdown` with
- * `systemMessage: ""` and `terminationBehavior: "terminate"` — ZERO LLM calls,
- * ZERO tokens spent, ~40ms instant response right inside Chat!
+ * Fast-exits without importing heavy modules on normal messages.
+ * When the user invokes `/context` or `/ctx` — whether typed as plain text,
+ * selected from the `/` Slash Command menu (where `lastUserInput` may omit
+ * the structured chip and leave only whitespace/args), wrapped in XML
+ * `<USER_REQUEST>`, or namespaced `/token-tracker:context` — parses the local
+ * transcript directly and injects `metadata.user_markdown` with
+ * `systemMessage: ""` and `terminationBehavior: "terminate"` (0 LLM calls,
+ * 0 tokens, ~40ms instant response right inside Chat).
  *
  * Typing `/context card`, `/context ui`, or natural-language follow-ups passes
- * through untouched so the agent can render the interactive HTML/SVG MCP card.
+ * through untouched so the agent renders the interactive HTML/SVG MCP card.
  */
-import { readFileSync } from 'node:fs';
-
-const FAST_HINT_RE = /\/(?:(?:token-tracker[:/])?context|ctx)\b/i;
+import { closeSync, openSync, readFileSync, readSync, statSync } from 'node:fs';
 
 function extractCommandText(rawInput) {
   let s = String(rawInput || '');
@@ -26,7 +26,10 @@ function extractCommandText(rawInput) {
     const metaIdx = s.search(/<ADDITIONAL_METADATA>/i);
     if (metaIdx !== -1) s = s.slice(0, metaIdx);
   }
-  return s.trim().replace(/\s+/g, ' ');
+  s = s.trim().replace(/\s+/g, ' ');
+  // Normalize mention-style slash chips like `@[context]` or `@[/context]`
+  s = s.replace(/^@\[\/?((?:token-tracker[:/])?(?:context|ctx))\]/i, '/$1');
+  return s;
 }
 
 function parseInstantContextCommand(input) {
@@ -56,11 +59,48 @@ function parseInstantContextCommand(input) {
       explicitConvId = arg;
       continue;
     }
-    // Any other token (e.g. `card`, `ui`, `help`) should fall through to the LLM + MCP card.
+    // Any other token (e.g. `card`, `ui`, `help`) falls through to the LLM + MCP card.
     return null;
   }
 
   return { explicitLang, explicitConvId };
+}
+
+/**
+ * When the user clicks `/context` from Antigravity's Slash Command autocomplete
+ * menu, it may be stored as a structured chip rather than plain text in
+ * `payload.lastUserInput` (leaving `lastUserInput` empty or with only trailing
+ * args like `en`). Read ONLY the last 8 KB of `transcriptPath` (~0.05 ms) to
+ * check whether the immediately preceding step is a `USER_INPUT` `/context`.
+ */
+function readLatestUserInputFromTranscript(transcriptPath) {
+  if (!transcriptPath || typeof transcriptPath !== 'string') return '';
+  let fd = null;
+  try {
+    const st = statSync(transcriptPath);
+    if (!st.isFile() || st.size === 0) return '';
+    const readLen = Math.min(st.size, 8192);
+    const buf = Buffer.allocUnsafe(readLen);
+    fd = openSync(transcriptPath, 'r');
+    readSync(fd, buf, 0, readLen, st.size - readLen);
+    const tail = buf.toString('utf8').trimEnd();
+    const lastNl = tail.lastIndexOf('\n');
+    const lastLine = lastNl === -1 ? tail : tail.slice(lastNl + 1);
+    if (!/\/(?:(?:token-tracker[:/])?context|ctx)\b/i.test(lastLine)) return '';
+    const step = JSON.parse(lastLine);
+    if (step && step.type === 'USER_INPUT' && typeof step.content === 'string') {
+      return step.content;
+    }
+  } catch {
+    return '';
+  } finally {
+    if (fd !== null) {
+      try {
+        closeSync(fd);
+      } catch {}
+    }
+  }
+  return '';
 }
 
 let raw = '';
@@ -71,8 +111,7 @@ try {
   process.exit(0);
 }
 
-// Fast regex pre-check before JSON.parse so normal turns pay near-zero overhead.
-if (!raw || !FAST_HINT_RE.test(raw)) {
+if (!raw) {
   process.stdout.write('{}');
   process.exit(0);
 }
@@ -85,8 +124,27 @@ try {
   process.exit(0);
 }
 
-const commandText = extractCommandText(payload.lastUserInput);
-const parsed = parseInstantContextCommand(commandText);
+// Fast-exit on multi-step tool loop continuations (`invocationNum > 1`);
+// a real `/context` turn always terminates on `invocationNum === 1`.
+if (payload.invocationNum && payload.invocationNum > 1) {
+  process.stdout.write('{}');
+  process.exit(0);
+}
+
+let commandText = extractCommandText(payload.lastUserInput);
+let parsed = parseInstantContextCommand(commandText);
+
+// Fallback for structured Slash Command chips / skill-expanded inputs whose
+// `payload.lastUserInput` format differs from the raw `<USER_REQUEST>` text:
+// probe only the last 8 KB of `transcriptPath` (~0.05 ms) on invocation 1.
+if (!parsed && payload.transcriptPath) {
+  const transcriptUserContent = readLatestUserInputFromTranscript(payload.transcriptPath);
+  if (transcriptUserContent) {
+    commandText = extractCommandText(transcriptUserContent);
+    parsed = parseInstantContextCommand(commandText);
+  }
+}
+
 if (!parsed) {
   process.stdout.write('{}');
   process.exit(0);
