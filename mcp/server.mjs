@@ -262,16 +262,21 @@ function buildContextCardHtml() {
 function compactContextPayload(ctx, maxSteps = 120) {
   if (!ctx || !ctx.found || !Array.isArray(ctx.steps)) return ctx;
   const all = ctx.steps;
+  const spikeSet = new Set((ctx.topContextSpikes || []).map((sp) => sp.stepIndex));
   let selected;
   if (all.length <= maxSteps) {
     selected = all;
   } else {
-    // Always retain EVERY anomaly step + the most recent `maxSteps` steps in chronological order
+    // Always retain EVERY anomaly step + EVERY Top Context Spike step + the most recent `maxSteps` steps
     const tailStart = all.length - maxSteps;
     selected = [];
     for (let i = 0; i < all.length; i++) {
       const s = all[i];
-      if (i >= tailStart || (Array.isArray(s.anomalies) && s.anomalies.length > 0)) {
+      if (
+        i >= tailStart ||
+        (Array.isArray(s.anomalies) && s.anomalies.length > 0) ||
+        spikeSet.has(s.stepIndex)
+      ) {
         selected.push(s);
       }
     }
@@ -297,9 +302,108 @@ function compactContextPayload(ctx, maxSteps = 120) {
   return { ...ctx, steps: leanSteps };
 }
 
+function leanNestedModel(m) {
+  return {
+    model: m.model,
+    displayName: m.displayName,
+    totalTokens: m.totalTokens,
+    freshTokens: m.freshTokens,
+    inputTokens: m.inputTokens,
+    cacheReadTokens: m.cacheReadTokens,
+    outputTokens: m.outputTokens,
+    estCostUsd: m.estCostUsd,
+    freshCostUsd: m.freshCostUsd,
+    savedByCacheUsd: m.savedByCacheUsd,
+    calls: m.calls,
+  };
+}
+
+function leanDayRow(d, light = false) {
+  const models = (d.models || []).slice(0, light ? 5 : 10).map((m) =>
+    light
+      ? { model: m.model, displayName: m.displayName, totalTokens: m.totalTokens }
+      : leanNestedModel(m)
+  );
+  return {
+    date: d.date,
+    totalTokens: d.totalTokens,
+    freshTokens: d.freshTokens,
+    inputTokens: d.inputTokens,
+    cacheReadTokens: d.cacheReadTokens,
+    outputTokens: d.outputTokens,
+    estCostUsd: d.estCostUsd,
+    freshCostUsd: d.freshCostUsd,
+    savedByCacheUsd: d.savedByCacheUsd,
+    cacheHitRate: d.cacheHitRate,
+    calls: d.calls,
+    conversations: d.conversations,
+    models,
+  };
+}
+
+function leanSubBucket(b) {
+  if (!b) return b;
+  return {
+    totalTokens: b.totalTokens,
+    freshTokens: b.freshTokens,
+    outputTokens: b.outputTokens,
+    estCostUsd: b.estCostUsd,
+    freshCostUsd: b.freshCostUsd,
+    savedByCacheUsd: b.savedByCacheUsd,
+    calls: b.calls,
+  };
+}
+
+function compactStatsPayload(stats, { lightweight = false } = {}) {
+  if (!stats) return stats;
+  if (lightweight) {
+    return {
+      generatedAt: stats.generatedAt,
+      today: stats.today,
+      timezone: stats.timezone,
+      tzOffset: stats.tzOffset,
+      filter: stats.filter,
+      scannedFiles: stats.scannedFiles,
+      etag: stats.etag,
+      totals: stats.totals,
+      rolling5h: stats.rolling5h,
+      byModel: stats.byModel,
+      byDay: (stats.byDay || []).slice(0, 30).map((d) => leanDayRow(d, true)),
+      hourly: (stats.hourly || []).map((h) => ({
+        hour: h.hour,
+        totalTokens: h.totalTokens,
+        freshTokens: h.freshTokens,
+        estCostUsd: h.estCostUsd,
+        calls: h.calls,
+      })),
+    };
+  }
+  const out = {
+    ...stats,
+    activityCalendar: (stats.activityCalendar || []).map((d) => leanDayRow(d, false)),
+    byDay: (stats.byDay || []).map((d) => leanDayRow(d, false)),
+    byWorkspace: (stats.byWorkspace || []).map((w) => ({
+      ...w,
+      models: (w.models || []).map(leanNestedModel),
+    })),
+    topConversations: (stats.topConversations || []).map((c) => ({
+      ...c,
+      models: (c.models || []).map(leanNestedModel),
+    })),
+    topConversationTrees: (stats.topConversationTrees || []).map((t) => ({
+      ...t,
+      self: leanSubBucket(t.self),
+      subagentTotals: leanSubBucket(t.subagentTotals),
+      models: (t.models || []).map(leanNestedModel),
+    })),
+  };
+  delete out.recentConversations; // Unused in dashboard UI (Context tab fetches its own recentConversations)
+  return out;
+}
+
 const server = new McpServer({
   name: 'token-tracker-dashboard',
-  version: '1.7.0',
+  version: '1.8.0',
 });
 
 // 1A. Full Dashboard UI Resource (`global` + `aux_pane`)
@@ -469,24 +573,10 @@ registerAppTool(
     const opts = parseQueryOptions(args, statsMod);
     const stats = await statsMod.collectTokenStats({ ...opts, lightweight: true, topConversationsLimit: 5 });
 
-    // Keep persisted inline structuredContent lean (<25 KB, well below 1 MiB trajectory cap).
-    const compactPayload = {
-      generatedAt: stats.generatedAt,
-      today: stats.today,
-      timezone: stats.timezone,
-      tzOffset: stats.tzOffset,
-      filter: stats.filter,
-      scannedFiles: stats.scannedFiles,
-      totals: stats.totals,
-      rolling5h: stats.rolling5h,
-      byModel: stats.byModel,
-      byDay: (stats.byDay || []).slice(0, 30),
-      hourly: stats.hourly,
-    };
-
+    // Keep persisted inline structuredContent lean (<20 KB, well below 1 MiB trajectory cap).
     return {
       content: [{ type: 'text', text: statsMod.renderMarkdownReport(stats) }],
-      structuredContent: compactPayload,
+      structuredContent: compactStatsPayload(stats, { lightweight: true }),
     };
   }
 );
@@ -582,7 +672,7 @@ registerAppTool(
         structuredContent: ctx,
       };
     }
-    const payload = compactContextPayload(ctx, args.compact ? 120 : 240);
+    const payload = compactContextPayload(ctx, args.compact ? 110 : 150);
     return {
       content: [{ type: 'text', text: ctx.found ? `ok (${ctx.totalSteps} steps)` : 'not_found' }],
       structuredContent: payload,
@@ -623,28 +713,14 @@ registerAppTool(
       };
     }
     if (args.lightweight) {
-      const compactPayload = {
-        generatedAt: stats.generatedAt,
-        today: stats.today,
-        timezone: stats.timezone,
-        tzOffset: stats.tzOffset,
-        filter: stats.filter,
-        scannedFiles: stats.scannedFiles,
-        etag: stats.etag,
-        totals: stats.totals,
-        rolling5h: stats.rolling5h,
-        byModel: stats.byModel,
-        byDay: (stats.byDay || []).slice(0, 30),
-        hourly: stats.hourly,
-      };
       return {
         content: [{ type: 'text', text: `ok (${stats.totals.calls} calls)` }],
-        structuredContent: compactPayload,
+        structuredContent: compactStatsPayload(stats, { lightweight: true }),
       };
     }
     return {
       content: [{ type: 'text', text: `ok (${stats.totals.calls} calls)` }],
-      structuredContent: stats,
+      structuredContent: compactStatsPayload(stats, { lightweight: false }),
     };
   }
 );
@@ -737,6 +813,8 @@ registerAppTool(
     inputSchema: {
       days: z.number().int().min(1).max(3650).optional(),
       search: z.string().optional(),
+      workspace: z.string().optional(),
+      minTurns: z.number().int().min(0).max(500).optional(),
       includeTmp: z.boolean().optional(),
     },
     _meta: { ui: { visibility: ['app'] } },
@@ -746,6 +824,8 @@ registerAppTool(
     const res = await statsMod.listCodexSessionsRich({
       days: args.days ?? null,
       search: args.search || '',
+      workspace: args.workspace || '',
+      minTurns: args.minTurns || 0,
       includeTmp: Boolean(args.includeTmp),
     });
     return {
@@ -764,12 +844,17 @@ registerAppTool(
     inputSchema: {
       id: z.string(),
       lang: z.enum(['zh', 'en']).optional(),
+      depth: z.enum(['compact', 'deep']).optional(),
+      intent: z.enum(['warmup', 'resume']).optional(),
     },
     _meta: { ui: { visibility: ['app'] } },
   },
   async (args = {}) => {
     const statsMod = await getStatsModule();
-    const res = await statsMod.getCodexSessionPreview(args.id || '1', args.lang || null);
+    const res = await statsMod.getCodexSessionPreview(args.id || '1', args.lang || null, {
+      depth: args.depth || 'deep',
+      intent: args.intent || 'warmup',
+    });
     return {
       content: [{ type: 'text', text: res.found ? `ok (${res.meta?.rawId?.slice(0, 8)})` : 'not_found' }],
       structuredContent: res,

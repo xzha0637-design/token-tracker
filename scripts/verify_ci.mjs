@@ -48,8 +48,8 @@ for (const bRel of [
   const bytes = readFileSync(join(ROOT, bRel)).length;
   assert.ok(bytes < 32 * 1024, `Expected lean iframe bundle (<32 KB) for ${bRel}, got ${(bytes / 1024).toFixed(1)} KB`);
 }
-assert.ok(readFileSync(join(ROOT, 'mcp/dist/app.min.js')).length < 115 * 1024, 'Expected minified app.min.js < 115 KB');
-assert.ok(readFileSync(join(ROOT, 'mcp/dist/styles.min.css')).length < 44 * 1024, 'Expected minified styles.min.css < 44 KB');
+assert.ok(readFileSync(join(ROOT, 'mcp/dist/app.min.js')).length < 130 * 1024, 'Expected minified app.min.js < 130 KB');
+assert.ok(readFileSync(join(ROOT, 'mcp/dist/styles.min.css')).length < 48 * 1024, 'Expected minified styles.min.css < 48 KB');
 console.log('  ✓ All JS/MJS files passed node --check');
 
 // 2. Build isolated fixture HOME
@@ -226,7 +226,10 @@ try {
     `);
     histDb
       .prepare('INSERT INTO thread_turns VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
-      .run('cx-sqlite-11112222', 'turn-1', 1, 'completed', null, nowSec - 60, nowSec, 12000);
+      .run('cx-sqlite-11112222', 'turn-1', 1, 'completed', null, nowSec - 60, nowSec - 30, 12000);
+    histDb
+      .prepare('INSERT INTO thread_turns VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+      .run('cx-sqlite-11112222', 'turn-2', 2, 'completed', null, nowSec - 25, nowSec, 8000);
     const insItem = histDb.prepare('INSERT INTO thread_items VALUES (?, ?, ?, ?, ?, ?, ?)');
     insItem.run(
       'cx-sqlite-11112222',
@@ -260,8 +263,35 @@ try {
       'turn-1',
       'i4',
       4,
-      nowMs - 10000,
+      nowMs - 26000,
       JSON.stringify({ type: 'agentMessage', text: 'Updated src/auth.ts; remaining 1 unit test failure on 401 refresh path.' }),
+      'agentMessage'
+    );
+    insItem.run(
+      'cx-sqlite-11112222',
+      'turn-2',
+      'i5',
+      5,
+      nowMs - 20000,
+      JSON.stringify({ type: 'userMessage', content: [{ type: 'text', text: 'Document the JWT refresh flow in docs/auth-plan.md' }] }),
+      'userMessage'
+    );
+    insItem.run(
+      'cx-sqlite-11112222',
+      'turn-2',
+      'i6',
+      6,
+      nowMs - 15000,
+      JSON.stringify({ type: 'commandExecution', command: "/bin/zsh -lc \"cat >> /demo/codex-sqlite-proj/docs/auth-plan.md << 'EOF'\n# Auth Refresh\nEOF\"", exitCode: 0, aggregatedOutput: '' }),
+      'commandExecution'
+    );
+    insItem.run(
+      'cx-sqlite-11112222',
+      'turn-2',
+      'i7',
+      7,
+      nowMs - 10000,
+      JSON.stringify({ type: 'agentMessage', text: 'Appended JWT refresh architecture notes to docs/auth-plan.md.' }),
       'agentMessage'
     );
     histDb.close();
@@ -311,6 +341,11 @@ try {
   assert.ok(ctxJson.context.cacheTtlSec >= 300, 'Expected cacheTtlSec metadata');
   assert.ok(ctxJson.context.lastCallTsMs > 0, 'Expected lastCallTsMs for TTL countdown');
   assert.ok(ctxJson.staticAudit && Array.isArray(ctxJson.staticAudit.skills), 'Expected staticAudit breakdown');
+  assert.ok(Array.isArray(ctxJson.topContextSpikes) && ctxJson.topContextSpikes.length >= 1, 'Expected topContextSpikes attribution');
+  assert.ok(
+    ctxJson.topContextSpikes.some((sp) => sp.stepIndex === 3 && sp.deltaTokens === 9000 && sp.label.includes('read_file')),
+    `Expected step 3 read_file +9K spike, got ${JSON.stringify(ctxJson.topContextSpikes)}`
+  );
 
   // Test --audit and --handoff CLI commands (including secret masking)
   const auditJson = JSON.parse(
@@ -330,6 +365,7 @@ try {
   assert.ok(codexHandoff1.includes('Codex Session Snapshot'), 'Expected Codex handoff brief');
   if (hasNodeSqlite) {
     assert.ok(codexHandoff1.includes('src/auth.ts'), 'Expected SQLite fileChange path in Codex handoff');
+    assert.ok(codexHandoff1.includes('docs/auth-plan.md'), 'Expected shell-touched file path in Codex handoff');
     assert.ok(codexHandoff1.includes('npm test') && codexHandoff1.includes('exit 1'), 'Expected command & non-zero exit in Codex handoff');
     assert.ok(!codexHandoff1.includes('sk-1234567890abcdefghij123456'), 'Expected secret masking in Codex handoff');
     const codexCtx = JSON.parse(
@@ -696,7 +732,7 @@ try {
     const r = await call('resources/read', { uri });
     const html = r.result.contents[0].text;
     if (uri === 'ui://token-tracker/dashboard.html') {
-      assert.ok(html.length < 185 * 1024, `Expected minified dashboard HTML < 185 KB, got ${(html.length / 1024).toFixed(1)} KB`);
+      assert.ok(html.length < 205 * 1024, `Expected minified dashboard HTML < 205 KB, got ${(html.length / 1024).toFixed(1)} KB`);
     }
     const scripts = [...html.matchAll(/<script>([\s\S]*?)<\/script>/gi)];
     assert.ok(scripts.length >= 1, `Expected inline scripts in ${uri}`);
@@ -737,14 +773,27 @@ try {
     arguments: { days: 7 },
   });
   assert.ok(Array.isArray(cxListRes.result.structuredContent.sessions), 'Expected get_codex_sessions array');
+  assert.ok(Array.isArray(cxListRes.result.structuredContent.workspaces), 'Expected workspaces filter facets');
+  assert.ok(cxListRes.result.structuredContent.skillsSync && typeof cxListRes.result.structuredContent.skillsSync.available === 'boolean', 'Expected skillsSync audit metadata');
   if (cxListRes.result.structuredContent.sessions.length > 0) {
-    const firstId = cxListRes.result.structuredContent.sessions[0].rawId;
+    const firstSess = cxListRes.result.structuredContent.sessions[0];
+    const firstId = firstSess.rawId;
+    assert.ok(typeof firstSess.turnCount === 'number' && firstSess.turnCount >= 1, 'Expected turnCount on Codex session row');
     const cxDetRes = await call('tools/call', {
       name: 'get_codex_detail',
-      arguments: { id: firstId, lang: 'en' },
+      arguments: { id: firstId, lang: 'en', depth: 'deep', intent: 'warmup' },
     });
     assert.equal(cxDetRes.result.structuredContent.found, true);
     assert.ok(cxDetRes.result.structuredContent.warmupPrompt.includes('Do NOT edit any files'));
+    if (hasNodeSqlite && firstId === 'cx-sqlite-11112222') {
+      assert.ok(cxDetRes.result.structuredContent.milestones.length >= 2, 'Expected multi-turn milestones in deep mode');
+    }
+    const cxResumeRes = await call('tools/call', {
+      name: 'get_codex_detail',
+      arguments: { id: firstId, lang: 'en', depth: 'compact', intent: 'resume' },
+    });
+    assert.equal(cxResumeRes.result.structuredContent.found, true);
+    assert.ok(!cxResumeRes.result.structuredContent.warmupPrompt.includes('Do NOT edit any files'), 'Resume intent should not forbid editing');
   }
 
   proc.kill();

@@ -477,6 +477,33 @@
     }
     .cm-tip-t { font-weight: 650; margin-bottom: 2px; }
     .cm-tip-s { color: var(--cm-muted); font-size: 10.5px; margin-top: 1px; }
+    .cm-spikes {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 5px;
+      margin-top: 6px;
+      font-size: 10.5px;
+    }
+    .cm-spikes-lbl {
+      color: var(--cm-muted);
+      font-weight: 600;
+    }
+    .cm-spike-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 2px 7px;
+      border-radius: 999px;
+      background: color-mix(in srgb, var(--cm-warn) 12%, transparent);
+      color: #b45309;
+      font-variant-numeric: tabular-nums;
+      max-width: 100%;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    :root[data-theme="dark"] .cm-spike-chip { color: #fbbf24; }
   </style>
 </head>
 <body>
@@ -525,6 +552,7 @@
         <span class="cm-sec-hint" id="cm-steps-hint">悬停查看轮次</span>
       </div>
       <div id="cm-curve"></div>
+      <div class="cm-spikes hidden" id="cm-spikes"></div>
       <div class="cm-chips" id="cm-anomaly-chips"></div>
       <div class="cm-steps hidden" id="cm-anomaly-steps"></div>
     </div>

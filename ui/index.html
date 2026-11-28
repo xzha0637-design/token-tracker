@@ -159,6 +159,7 @@
             <span class="section-hint">蓝=上下文 · 绿=缓存命中%</span>
           </div>
           <div id="ctx-curve-wrap" class="ctx-curve-wrap"></div>
+          <div id="ctx-spikes-bar" class="ctx-spikes-bar hidden"></div>
           <div id="ctx-anomaly-bar" class="ctx-anomaly-bar"></div>
           <div id="ctx-steps-table" class="ctx-steps-table"></div>
         </section>
@@ -253,6 +254,7 @@
             <div class="section-title-group">
               <h2 class="section-title" id="codex-wb-title">Codex 对话迁移工作台</h2>
               <span class="section-badge" id="codex-wb-badge">—</span>
+              <button type="button" id="btn-codex-sync-pill" class="codex-sync-pill hidden" title="只读检查 ~/.codex/skills 与 AGENTS.md 同步状态"></button>
             </div>
             <div class="codex-banner-sub" id="codex-wb-sub">自动匹配 Antigravity 对应工作区并建窗，仅发送「熟悉历史进展、暂不开展具体工作」预热提示</div>
           </div>
@@ -278,9 +280,18 @@
                 </optgroup>
               </select>
             </label>
+            <select id="codex-intent-select" class="codex-model-sel" aria-label="迁移接手模式" title="选择新建窗口后仅预热背景还是直接续做">
+              <option value="warmup">仅熟悉(不干活)</option>
+              <option value="resume">直接续做</option>
+            </select>
+            <select id="codex-depth-select" class="codex-model-sel" aria-label="上下文打包深度" title="选择提取多轮关键进展或精简摘要">
+              <option value="deep">深度多轮</option>
+              <option value="compact">精简摘要</option>
+            </select>
             <button type="button" id="btn-codex-migrate-batch" class="primary-btn codex-cta-btn">⚡ 一键迁移近 3 天活跃对话</button>
           </div>
           <div id="codex-action-toast" class="codex-toast hidden"></div>
+          <div id="codex-sync-drawer" class="codex-sync-drawer hidden"></div>
         </section>
 
         <div class="codex-grid">
@@ -294,6 +305,7 @@
                 <button type="button" role="tab" class="range-pill" data-cx-days="all" aria-selected="false">全部</button>
               </div>
             </div>
+            <div id="codex-ws-pills" class="codex-ws-pills hidden"></div>
             <div class="codex-search-row">
               <input type="search" id="codex-search" class="session-search-input" placeholder="搜索 Codex 标题、工作区路径或模型…" autocomplete="off" />
               <label class="codex-chk-label" title="只看尚未迁移到 Antigravity 的会话">
@@ -303,6 +315,10 @@
               <label class="codex-chk-label" title="隐藏 /tmp 与 /var/folders 临时探针会话">
                 <input type="checkbox" id="codex-hide-tmp" checked />
                 <span id="codex-hide-tmp-lbl">去临时</span>
+              </label>
+              <label class="codex-chk-label" title="过滤少于 3 轮的闲聊/短试探会话">
+                <input type="checkbox" id="codex-hide-short" />
+                <span id="codex-hide-short-lbl">去短聊</span>
               </label>
               <button type="button" id="btn-codex-select-all" class="icon-btn text-btn">全选</button>
             </div>

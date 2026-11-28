@@ -82,7 +82,7 @@ agy plugin install https://github.com/xzha0637-design/token-tracker
 git clone https://github.com/xzha0637-design/token-tracker.git ~/.gemini/config/plugins/token-tracker
 ```
 
-> Or download [`token-tracker-v1.7.0.zip`](https://github.com/xzha0637-design/token-tracker/releases/latest) (~355 KB) and extract it to `~/.gemini/config/plugins/token-tracker`. Antigravity automatically discovers global plugins under `~/.gemini/config/plugins/` — open **Plugins → Token Tracker** in the left sidebar!
+> Or download [`token-tracker-v1.8.0.zip`](https://github.com/xzha0637-design/token-tracker/releases/latest) (~365 KB) and extract it to `~/.gemini/config/plugins/token-tracker`. Antigravity automatically discovers global plugins under `~/.gemini/config/plugins/` — open **Plugins → Token Tracker** in the left sidebar!
 
 ---
 

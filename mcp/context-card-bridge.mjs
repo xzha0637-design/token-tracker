@@ -365,6 +365,25 @@ function renderCurve(data) {
 }
 
 function renderAnomalyChipsAndSteps(data) {
+  const spikesEl = $('cm-spikes');
+  if (spikesEl) {
+    const spikes = Array.isArray(data.topContextSpikes) ? data.topContextSpikes.slice(0, 3) : [];
+    if (spikes.length === 0) {
+      spikesEl.classList.add('hidden');
+      spikesEl.innerHTML = '';
+    } else {
+      spikesEl.classList.remove('hidden');
+      spikesEl.innerHTML =
+        `<span class="cm-spikes-lbl">${T('单步暴涨', 'Top Spikes')}</span>` +
+        spikes
+          .map(
+            (sp) =>
+              `<span class="cm-spike-chip" title="Step #${sp.stepIndex} · ${escapeHtml(sp.label)} → ${fmtShortTok(sp.contextTokens)}">#${sp.stepIndex} ${escapeHtml(sp.label.slice(0, 26))} <strong>+${fmtShortTok(sp.deltaTokens)}</strong></span>`
+          )
+          .join('');
+    }
+  }
+
   const chipsEl = $('cm-anomaly-chips');
   const stepsEl = $('cm-anomaly-steps');
   if (!chipsEl || !stepsEl) return;
@@ -598,7 +617,7 @@ function render() {
       : T('右侧面板 `+` → Context Monitor 可固定侧栏', 'Pin `+` → Context Monitor beside Chat');
 }
 
-const app = new App({ name: 'Token Tracker Context Monitor', version: '1.7.0' }, {});
+const app = new App({ name: 'Token Tracker Context Monitor', version: '1.8.0' }, {});
 
 app.onhostcontextchanged = (ctx) => applyHostCtx(ctx);
 

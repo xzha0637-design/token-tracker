@@ -16,11 +16,11 @@ Reads local OpenAI Codex sessions (`~/.codex/state_*.sqlite` + `thread_history_*
    - Automatically matches each Codex session's `cwd` to its Antigravity `projectId`, deduplicates already-migrated sessions (`tags: ["codex-migrated"]`), and creates an Antigravity conversation via the official `ConversationService/CreateConversation` API with a warm-up prompt asking the agent to **familiarize itself with past Codex history and NOT execute concrete work yet**.
    - Run directly in shell (which receives `ANTIGRAVITY_LS_ADDRESS` & `ANTIGRAVITY_CSRF_TOKEN`):
      ```bash
-     # Migrate all Codex sessions active in the last 3 days (default; change --days 7 / 14 / 30 as requested)
+     # Migrate all Codex sessions active in the last 3 days (supports --days 7/14/30, --min-turns 3, --workspace <name>, --depth deep|compact, --intent warmup|resume)
      node ~/.gemini/config/plugins/token-tracker/scripts/token_stats.mjs --codex-migrate --days 3
 
      # Or migrate specific Codex session IDs / #indices (comma-separated)
-     node ~/.gemini/config/plugins/token-tracker/scripts/token_stats.mjs --codex-migrate --ids <id1,id2> --model flash
+     node ~/.gemini/config/plugins/token-tracker/scripts/token_stats.mjs --codex-migrate --ids <id1,id2> --model gemini-4-neon-medium --depth deep --intent warmup
      ```
    - Report the resulting clickable `[<title>](conversation://<id>)` links concisely! If 0 sessions matched the 3-day window, immediately report the available counts for 7d / 14d / 30d so the user can choose a wider window.
 3. **Open Dedicated Codex Migration Workbench UI (`/codex ui`)**:

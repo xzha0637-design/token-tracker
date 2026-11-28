@@ -3150,6 +3150,7 @@ function scanLocalStaticContext(workspacePath = '') {
 
 export function auditStaticContext(workspacePath = '') {
   const res = scanLocalStaticContext(workspacePath);
+  const codexSkillsSync = auditCodexSkillsSync();
   return {
     workspacePath: workspacePath || '',
     totals: {
@@ -3165,6 +3166,7 @@ export function auditStaticContext(workspacePath = '') {
     skills: res.audit.skills,
     mcpServers: res.audit.mcpServers,
     rules: res.audit.rules,
+    codexSkillsSync,
   };
 }
 
@@ -3208,6 +3210,17 @@ export function renderStaticAuditMarkdown(audit, langOpt = null) {
         lines.push(`| \`${r.name}\` | ${r.scope} | **${fmtNum(r.tokens)}** tok |`);
       }
     }
+    if (audit.codexSkillsSync?.available) {
+      const s = audit.codexSkillsSync;
+      lines.push('');
+      lines.push('## Codex Skills / Rules Sync Status (Read-Only)');
+      const pend = (s.unsyncedSkills?.length || 0) + (s.agentsMdChanged ? 1 : 0);
+      if (pend === 0) {
+        lines.push(`- ✓ Synced: **${s.syncedCount}/${s.codexSkillsCount}** Codex skills present in Antigravity`);
+      } else {
+        lines.push(`- 🔄 **${pend}** Codex config item(s) not yet in Antigravity (${s.syncedCount}/${s.codexSkillsCount} skills synced${s.unsyncedSkills?.length ? `: missing \`${s.unsyncedSkills.slice(0, 6).join('`, `')}\`` : ''}${s.agentsMdChanged ? ' · `AGENTS.md` updated' : ''})`);
+      }
+    }
     return lines.join('\n');
   }
 
@@ -3244,6 +3257,17 @@ export function renderStaticAuditMarkdown(audit, langOpt = null) {
     lines.push('| :--- | :--- | ---: |');
     for (const r of audit.rules) {
       lines.push(`| \`${r.name}\` | ${r.scope} | **${fmtNum(r.tokens)}** tok |`);
+    }
+  }
+  if (audit.codexSkillsSync?.available) {
+    const s = audit.codexSkillsSync;
+    lines.push('');
+    lines.push('## Codex Skills / 规则同步体检（只读）');
+    const pend = (s.unsyncedSkills?.length || 0) + (s.agentsMdChanged ? 1 : 0);
+    if (pend === 0) {
+      lines.push(`- ✓ 已同步：**${s.syncedCount}/${s.codexSkillsCount}** 个 Codex Skill 已接入 Antigravity`);
+    } else {
+      lines.push(`- 🔄 发现 **${pend}** 项 Codex 配置未同步到 Antigravity（Skills 已同步 ${s.syncedCount}/${s.codexSkillsCount}${s.unsyncedSkills?.length ? `，缺失：\`${s.unsyncedSkills.slice(0, 6).join('`, `')}\`` : ''}${s.agentsMdChanged ? ' · `AGENTS.md` 有更新' : ''}）`);
     }
   }
   return lines.join('\n');
@@ -3610,6 +3634,22 @@ export async function analyzeConversationContext(targetConvId = null, options = 
   let curSettingsModel = null;
   let curExplicitModel = firstExplicitModel;
   let pendingToolQueueAll = [];
+  let prevToolLabels = [];
+  const contextSpikes = [];
+
+  const summarizeToolCallLabel = (tc) => {
+    const name = normalizeToolCallName(tc);
+    const args = tc?.args || {};
+    let hint = '';
+    if (args.Path || args.TargetFile || args.path) {
+      hint = basename(String(args.Path || args.TargetFile || args.path).replace(/^["']|["']$/g, ''));
+    } else if (args.CommandLine || args.command) {
+      hint = maskSecrets(String(args.CommandLine || args.command).replace(/\s+/g, ' ').trim()).slice(0, 28);
+    } else if (args.Query || args.query) {
+      hint = String(args.Query || args.query).trim().slice(0, 24);
+    }
+    return hint ? `${name}(${hint})` : name;
+  };
 
   for (let i = 0; i < parsed.length; i++) {
     const obj = parsed[i];
@@ -3730,6 +3770,31 @@ export async function analyzeConversationContext(targetConvId = null, options = 
     const cacheHitRate = contextTokens > 0 ? cacheReadTokens / contextTokens : 0;
     const gapSec =
       prevStepTsMs && tsMs ? Math.max(0, Math.round((tsMs - prevStepTsMs) / 1000)) : 0;
+
+    // Track biggest single-step context jumps ("Top Context Spikes") attributed to preceding tool call(s)
+    if (prevPlanner && !justCompacted && prevPlanner.contextTokens > 0) {
+      const deltaTokens = contextTokens - prevPlanner.contextTokens;
+      if (deltaTokens >= 3_000 && (prevToolLabels.length > 0 || deltaTokens >= 6_000)) {
+        const substantive = prevToolLabels.filter((l) => !/^(?:update_focus|update_steps)\b/.test(l));
+        const chosen = substantive.length > 0 ? substantive : prevToolLabels;
+        const counts = new Map();
+        for (const lbl of chosen) counts.set(lbl, (counts.get(lbl) || 0) + 1);
+        const deduped = [...counts.entries()]
+          .slice(0, 2)
+          .map(([lbl, cnt]) => (cnt > 1 ? `${lbl} ×${cnt}` : lbl));
+        contextSpikes.push({
+          stepIndex: obj.step_index ?? i,
+          timeLabel: formatTimeShort(obj.created_at),
+          deltaTokens,
+          contextTokens,
+          label: deduped.join(', ') || 'turn input',
+        });
+      }
+    }
+    prevToolLabels =
+      Array.isArray(obj.tool_calls) && obj.tool_calls.length > 0
+        ? obj.tool_calls.map((tc) => summarizeToolCallLabel(tc))
+        : [];
 
     if (contextTokens > peakContextTokens) peakContextTokens = contextTokens;
     if (pendingCompactionStep) {
@@ -4089,6 +4154,9 @@ export async function analyzeConversationContext(targetConvId = null, options = 
   }
   const lastCallAt = prevPlanner?.createdAt || '';
   const lastCallTsMs = lastCallAt ? Date.parse(lastCallAt) || 0 : 0;
+  const topContextSpikes = contextSpikes
+    .sort((a, b) => b.deltaTokens - a.deltaTokens)
+    .slice(0, 5);
 
   const result = {
     found: true,
@@ -4133,6 +4201,7 @@ export async function analyzeConversationContext(targetConvId = null, options = 
     activeToolBreakdown,
     sessionTotals: finalizedTotals,
     sessionTools,
+    topContextSpikes,
     anomalyCounts,
     totalSteps: steps.length,
     steps,
@@ -4430,6 +4499,128 @@ function cleanCodexDisplayTitle(raw) {
     .trim();
 }
 
+function extractShellTouchedFiles(cmd, cleanRel) {
+  const found = [];
+  if (!cmd) return found;
+  const isCodeOrDoc = (p) => {
+    const clean = String(p || '').replace(/^["'`]|["'`.,;)]$/g, '').trim();
+    if (!clean || clean.length > 180 || clean.startsWith('-') || clean.startsWith('http')) return '';
+    if (/[$*{}<>\\]/.test(clean) || isTempWorkspacePath(clean) || clean.startsWith('/dev/')) return '';
+    if (!/\.(?:md|ts|tsx|js|mjs|cjs|jsx|py|json|ya?ml|toml|go|rs|java|css|scss|html|sql|sh)$/i.test(clean)) {
+      return '';
+    }
+    return cleanRel ? cleanRel(clean) : clean;
+  };
+  const patterns = [
+    /(?:>>?|\btee\s+(?:-a\s+)?)\s*(['"]?)([^\s'"|;&]+)\1/g,
+    /\bsed\s+-i(?:\s+['"][^'"]*['"])?\s+['"][^'"]+['"]\s+(['"]?)([^\s'"|;&]+)\1/g,
+    /\bPath\(\s*['"]([^'"]+)['"]\s*\)/g,
+    /\bwriteFileSync\(\s*['"]([^'"]+)['"]/g,
+    /\bopen\(\s*['"]([^'"]+)['"]\s*,\s*['"][wa]/g,
+  ];
+  for (const re of patterns) {
+    for (const m of cmd.matchAll(re)) {
+      const candidate = m[2] || m[1];
+      const norm = isCodeOrDoc(candidate);
+      if (norm && !found.includes(norm)) found.push(norm);
+    }
+  }
+  return found;
+}
+
+function sqliteFileSig(p) {
+  if (!p) return '0';
+  let sig = '0';
+  try {
+    const s = statSync(p);
+    sig = `${Math.floor(s.mtimeMs)}:${s.size}`;
+  } catch {
+    return '0';
+  }
+  try {
+    const w = statSync(`${p}-wal`);
+    sig += `|${Math.floor(w.mtimeMs)}:${w.size}`;
+  } catch {}
+  return sig;
+}
+
+let codexSkillsSyncCache = null; // { loadedAt, data }
+const codexSessionsCache = new Map(); // cacheKey -> { sig, loadedAt, sessions }
+const codexDetailCache = new Map(); // cacheKey -> detail (LRU max 16)
+let agyProjectMapCache = null; // { sig, data }
+
+export function auditCodexSkillsSync() {
+  const now = Date.now();
+  if (codexSkillsSyncCache && now - codexSkillsSyncCache.loadedAt < 10_000) {
+    return codexSkillsSyncCache.data;
+  }
+  const home = homedir();
+  const codexDir = join(home, '.codex');
+  const codexSkillsDir = join(codexDir, 'skills');
+  if (!existsSync(codexSkillsDir)) {
+    const empty = { available: false, codexSkillsCount: 0, syncedCount: 0, unsyncedSkills: [], agentsMdChanged: false };
+    codexSkillsSyncCache = { loadedAt: now, data: empty };
+    return empty;
+  }
+  const codexSkills = [];
+  try {
+    for (const e of readdirSync(codexSkillsDir, { withFileTypes: true })) {
+      if (e.isDirectory() && !e.name.startsWith('.') && existsSync(join(codexSkillsDir, e.name, 'SKILL.md'))) {
+        codexSkills.push(e.name);
+      }
+    }
+  } catch {}
+
+  const installedNames = new Set();
+  const collectSkillNames = (dir) => {
+    if (!existsSync(dir)) return;
+    try {
+      for (const e of readdirSync(dir, { withFileTypes: true })) {
+        if (e.isDirectory() && !e.name.startsWith('.') && existsSync(join(dir, e.name, 'SKILL.md'))) {
+          installedNames.add(e.name);
+        }
+      }
+    } catch {}
+  };
+  collectSkillNames(join(home, '.agents', 'skills'));
+  collectSkillNames(join(home, '.gemini', 'config', 'skills'));
+  collectSkillNames(join(home, '.gemini', 'antigravity', 'skills'));
+  const pluginsDir = join(home, '.gemini', 'config', 'plugins');
+  if (existsSync(pluginsDir)) {
+    try {
+      for (const p of readdirSync(pluginsDir, { withFileTypes: true })) {
+        if (p.isDirectory()) collectSkillNames(join(pluginsDir, p.name, 'skills'));
+      }
+    } catch {}
+  }
+
+  const unsyncedSkills = codexSkills.filter((n) => !installedNames.has(n)).sort();
+  let agentsMdChanged = false;
+  const srcAgents = join(codexDir, 'AGENTS.md');
+  const dstRule = join(pluginsDir, 'codex-migrated', 'rules', 'codex.md');
+  if (existsSync(srcAgents)) {
+    const srcBody = readFileSafe(srcAgents).trim();
+    if (srcBody) {
+      if (!existsSync(dstRule)) {
+        agentsMdChanged = true;
+      } else {
+        const dstBody = readFileSafe(dstRule).replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n*/, '').trim();
+        if (dstBody !== srcBody) agentsMdChanged = true;
+      }
+    }
+  }
+
+  const out = {
+    available: true,
+    codexSkillsCount: codexSkills.length,
+    syncedCount: codexSkills.length - unsyncedSkills.length,
+    unsyncedSkills,
+    agentsMdChanged,
+  };
+  codexSkillsSyncCache = { loadedAt: now, data: out };
+  return out;
+}
+
 function summarizeCodexJsonlHeader(filePath) {
   try {
     const st = statSync(filePath);
@@ -4439,6 +4630,7 @@ function summarizeCodexJsonlHeader(filePath) {
     let model = 'gpt-5-codex';
     let firstMsg = '';
     let tokensUsed = 0;
+    let turnCount = 0;
     let gitBranch = '';
     let contextWindow = 256_000;
     for (const line of raw.split('\n')) {
@@ -4457,11 +4649,15 @@ function summarizeCodexJsonlHeader(filePath) {
       } else if (obj.type === 'turn_context' && obj.payload) {
         if (obj.payload.model) model = String(obj.payload.model);
         if (!cwd && typeof obj.payload.cwd === 'string') cwd = obj.payload.cwd.trim();
-      } else if (obj.type === 'event_msg' && obj.payload?.type === 'user_message' && !firstMsg) {
-        firstMsg = String(obj.payload.message || '').replace(/\s+/g, ' ').trim();
-      } else if (obj.type === 'response_item' && obj.payload?.role === 'user' && !firstMsg) {
-        const txt = extractTextFromContentArray(obj.payload.content);
-        if (txt) firstMsg = txt.replace(/\s+/g, ' ').trim();
+      } else if (obj.type === 'event_msg' && obj.payload?.type === 'user_message') {
+        turnCount += 1;
+        if (!firstMsg) firstMsg = String(obj.payload.message || '').replace(/\s+/g, ' ').trim();
+      } else if (obj.type === 'response_item' && obj.payload?.role === 'user') {
+        turnCount += 1;
+        if (!firstMsg) {
+          const txt = extractTextFromContentArray(obj.payload.content);
+          if (txt) firstMsg = txt.replace(/\s+/g, ' ').trim();
+        }
       } else if (obj.type === 'event_msg' && obj.payload?.type === 'token_count') {
         const tot = obj.payload.info?.total_token_usage;
         const last = obj.payload.info?.last_token_usage;
@@ -4485,6 +4681,7 @@ function summarizeCodexJsonlHeader(filePath) {
       modelDisplayName: formatModelDisplayName(normModel),
       gitBranch,
       tokensUsed,
+      turnCount: Math.max(1, turnCount),
       contextWindow,
       updatedAtMs: Math.floor(st.mtimeMs),
       updatedAt: new Date(st.mtimeMs).toISOString(),
@@ -4512,11 +4709,33 @@ function extractTextFromContentArray(content) {
 }
 
 export async function listCodexSessions({ limit = 25, includeArchived = true } = {}) {
+  const statePath = findLatestCodexSqlite('state');
+  const histPath = findLatestCodexSqlite('thread_history');
+  const cacheKey = `${includeArchived ? 'all' : 'active'}:${Math.max(limit, 60)}`;
+  const sig = `${sqliteFileSig(statePath)}|${sqliteFileSig(histPath)}`;
+  const cached = codexSessionsCache.get(cacheKey);
+  if (cached && cached.sig === sig && Date.now() - cached.loadedAt < 5_000) {
+    return cached.sessions.slice(0, limit);
+  }
+
   const byId = new Map();
   const DatabaseSync = await getNodeSqliteSync();
-  const statePath = findLatestCodexSqlite('state');
 
   if (DatabaseSync && statePath) {
+    // Load exact per-thread turn counts from thread_history_*.sqlite in one fast GROUP BY query
+    const turnCountById = new Map();
+    if (histPath) {
+      let hdb = null;
+      try {
+        hdb = new DatabaseSync(histPath, { readOnly: true });
+        for (const tr of hdb.prepare('SELECT thread_id, count(*) as cnt FROM thread_turns GROUP BY thread_id').all()) {
+          if (tr.thread_id) turnCountById.set(String(tr.thread_id), Number(tr.cnt) || 0);
+        }
+      } catch {} finally {
+        try { hdb?.close(); } catch {}
+      }
+    }
+
     let db = null;
     try {
       db = new DatabaseSync(statePath, { readOnly: true });
@@ -4533,7 +4752,7 @@ export async function listCodexSessions({ limit = 25, includeArchived = true } =
            ORDER BY COALESCE(updated_at_ms, updated_at * 1000, created_at * 1000) DESC
            LIMIT ?`
         )
-        .all(Math.max(limit * 2, 50));
+        .all(Math.max(limit * 2, 120));
 
       for (const r of rows) {
         const rawId = String(r.id || '').trim();
@@ -4553,6 +4772,7 @@ export async function listCodexSessions({ limit = 25, includeArchived = true } =
           modelDisplayName: formatModelDisplayName(normModel),
           gitBranch: String(r.git_branch || '').trim(),
           tokensUsed: Number(r.tokens_used) || 0,
+          turnCount: turnCountById.get(rawId) || (Number(r.tokens_used) > 0 ? 1 : 0),
           contextWindow: 256_000,
           updatedAtMs,
           updatedAt: updatedAtMs > 0 ? new Date(updatedAtMs).toISOString() : '',
@@ -4583,13 +4803,16 @@ export async function listCodexSessions({ limit = 25, includeArchived = true } =
     }
   }
 
-  return [...byId.values()]
-    .sort((a, b) => (b.updatedAtMs || 0) - (a.updatedAtMs || 0))
-    .slice(0, limit);
+  const sorted = [...byId.values()].sort((a, b) => (b.updatedAtMs || 0) - (a.updatedAtMs || 0));
+  if (codexSessionsCache.size >= 6) {
+    codexSessionsCache.delete(codexSessionsCache.keys().next().value);
+  }
+  codexSessionsCache.set(cacheKey, { sig, loadedAt: Date.now(), sessions: sorted });
+  return sorted.slice(0, limit);
 }
 
 async function readCodexSessionDetail(target = '1') {
-  const sessions = await listCodexSessions({ limit: 60, includeArchived: true });
+  const sessions = await listCodexSessions({ limit: 200, includeArchived: true });
   if (sessions.length === 0) return null;
 
   const rawTarget = String(target || '1').trim().replace(/^codex:/i, '');
@@ -4608,6 +4831,16 @@ async function readCodexSessionDetail(target = '1') {
   }
   if (!meta) return null;
 
+  const histPath = findLatestCodexSqlite('thread_history');
+  const detailKey = `${meta.rawId}|${meta.updatedAtMs || 0}|${sqliteFileSig(histPath)}|${meta.rolloutPath ? sqliteFileSig(meta.rolloutPath) : '0'}`;
+  const cachedDetail = codexDetailCache.get(detailKey);
+  if (cachedDetail) {
+    // Refresh LRU order
+    codexDetailCache.delete(detailKey);
+    codexDetailCache.set(detailKey, cachedDetail);
+    return cachedDetail;
+  }
+
   const wsPrefix = meta.workspacePath ? meta.workspacePath.replace(/[/\\]+$/, '') + '/' : '';
   const cleanRel = (p) => {
     const s = String(p || '').trim();
@@ -4616,7 +4849,9 @@ async function readCodexSessionDetail(target = '1') {
   };
 
   const userRequests = [];
-  const modifiedFiles = new Map(); // path -> kind ('A'|'M'|'D')
+  const qaMilestones = []; // [{ user, assistant }] for multi-turn fidelity on long conversations
+  let curMilestone = null;
+  const modifiedFiles = new Map(); // path -> kind ('A'|'M'|'D'|'S')
   const recentCommands = [];
   const recentErrors = [];
   const mcpTools = new Map(); // server/tool -> count
@@ -4637,7 +4872,6 @@ async function readCodexSessionDetail(target = '1') {
 
   // Path A: Read rich items from ~/.codex/thread_history_*.sqlite
   const DatabaseSync = await getNodeSqliteSync();
-  const histPath = findLatestCodexSqlite('thread_history');
   if (DatabaseSync && histPath) {
     let db = null;
     try {
@@ -4674,13 +4908,22 @@ async function readCodexSessionDetail(target = '1') {
             const txt = extractTextFromContentArray(obj.content).replace(/\s+/g, ' ').trim();
             if (txt) {
               userChars += txt.length;
-              userRequests.push(maskSecrets(txt).slice(0, 260));
+              const masked = maskSecrets(txt);
+              userRequests.push(masked.slice(0, 260));
+              curMilestone = { user: masked.slice(0, 260), assistant: '' };
+              qaMilestones.push(curMilestone);
             }
           } else if (tp === 'agentMessage') {
             const txt = String(obj.text || '').trim();
             if (txt) {
               assistantChars += txt.length;
-              latestReply = maskSecrets(txt);
+              const masked = maskSecrets(txt);
+              latestReply = masked;
+              if (curMilestone) {
+                curMilestone.assistant = masked;
+              } else {
+                qaMilestones.push({ user: '', assistant: masked });
+              }
             }
           } else if (tp === 'reasoning') {
             const s = extractTextFromContentArray(obj.summary) + extractTextFromContentArray(obj.content);
@@ -4710,6 +4953,9 @@ async function readCodexSessionDetail(target = '1') {
             bumpTool('commandExecution', 'builtin', outLen + cmd.length);
             if (cmd) {
               recentCommands.push({ cmd: cmd.slice(0, 140), exitCode });
+              for (const sf of extractShellTouchedFiles(cmd, cleanRel)) {
+                if (!modifiedFiles.has(sf)) modifiedFiles.set(sf, 'M');
+              }
             }
             if (exitCode !== null && exitCode !== 0) {
               const tail =
@@ -4852,10 +5098,11 @@ async function readCodexSessionDetail(target = '1') {
     } catch {}
   }
 
-  return {
+  const detailObj = {
     meta,
     turnCount: Math.max(turnCount, tokenSteps.length, userRequests.length),
     userRequests,
+    qaMilestones: qaMilestones.filter((m) => m.user || m.assistant),
     modifiedFiles: [...modifiedFiles.entries()].map(([path, kind]) => ({ path, kind })),
     recentCommands,
     recentErrors,
@@ -4869,6 +5116,11 @@ async function readCodexSessionDetail(target = '1') {
     tokenSteps,
     loadedFromSqlite,
   };
+  if (codexDetailCache.size >= 16) {
+    codexDetailCache.delete(codexDetailCache.keys().next().value);
+  }
+  codexDetailCache.set(detailKey, detailObj);
+  return detailObj;
 }
 
 async function analyzeCodexContext(rawIdOrPrefix, recentConversations = [], options = {}) {
@@ -5170,12 +5422,17 @@ function isTempWorkspacePath(p) {
 }
 
 async function loadAntigravityProjectMap() {
+  const appDirs = findAntigravityAppDirs();
+  const dbSig = appDirs.map((d) => sqliteFileSig(join(d, 'conversation_summaries.db'))).join(';');
+  if (agyProjectMapCache && agyProjectMapCache.sig === dbSig) {
+    return agyProjectMapCache.data;
+  }
   const byPath = new Map(); // normalized path -> { projectId, path, name }
   const migratedByTitle = new Map(); // cleaned lower title -> conversationId
   const DatabaseSync = await getNodeSqliteSync();
   if (!DatabaseSync) return { byPath, migratedByTitle };
 
-  for (const appDir of findAntigravityAppDirs()) {
+  for (const appDir of appDirs) {
     const dbPath = join(appDir, 'conversation_summaries.db');
     if (!existsSync(dbPath)) continue;
     let db = null;
@@ -5227,7 +5484,9 @@ async function loadAntigravityProjectMap() {
       } catch {}
     }
   }
-  return { byPath, migratedByTitle };
+  const out = { byPath, migratedByTitle };
+  agyProjectMapCache = { sig: dbSig, data: out };
+  return out;
 }
 
 function matchAntigravityProject(workspacePath, projectByPath) {
@@ -5249,6 +5508,8 @@ function matchAntigravityProject(workspacePath, projectByPath) {
 export async function listCodexSessionsRich({
   days = null,
   search = '',
+  workspace = '',
+  minTurns = 0,
   includeTmp = false,
   limit = 120,
 } = {}) {
@@ -5256,8 +5517,11 @@ export async function listCodexSessionsRich({
     listCodexSessions({ limit: Math.max(limit, 200), includeArchived: true }),
     loadAntigravityProjectMap(),
   ]);
+  const skillsSync = auditCodexSkillsSync();
   const now = Date.now();
   const q = String(search || '').trim().toLowerCase();
+  const wsFilter = String(workspace || '').trim().toLowerCase();
+  const minT = Number(minTurns) || 0;
 
   const enrichedAll = rawList.map((s) => {
     const tmp = isTempWorkspacePath(s.workspacePath);
@@ -5268,6 +5532,7 @@ export async function listCodexSessionsRich({
     const daysAgo = Number.isFinite(ageMs) ? Math.floor(ageMs / 86400_000) : 999;
     return {
       ...s,
+      turnCount: s.turnCount || (s.tokensUsed > 0 ? 1 : 0),
       isTempDir: tmp,
       matchedProjectId: matched?.projectId || null,
       matchedProjectPath: matched?.path || null,
@@ -5292,6 +5557,28 @@ export async function listCodexSessionsRich({
     const cutoff = now - days * 86400_000;
     filtered = filtered.filter((s) => s.updatedAtMs >= cutoff);
   }
+  if (minT > 0) {
+    filtered = filtered.filter((s) => (s.turnCount || 0) >= minT);
+  }
+
+  // Compute distinct workspace pills in the active window (before applying single-workspace filter)
+  const wsCounts = new Map();
+  for (const s of filtered) {
+    const wName = s.matchedProjectName || s.workspaceName;
+    if (wName) wsCounts.set(wName, (wsCounts.get(wName) || 0) + 1);
+  }
+  const workspaces = [...wsCounts.entries()]
+    .map(([name, count]) => ({ name, count }))
+    .sort((a, b) => b.count - a.count)
+    .slice(0, 8);
+
+  if (wsFilter) {
+    filtered = filtered.filter(
+      (s) =>
+        (s.matchedProjectName || '').toLowerCase() === wsFilter ||
+        (s.workspaceName || '').toLowerCase() === wsFilter
+    );
+  }
   if (q) {
     filtered = filtered.filter(
       (s) =>
@@ -5306,35 +5593,43 @@ export async function listCodexSessionsRich({
   return {
     generatedAt: new Date().toISOString(),
     counts,
+    workspaces,
+    skillsSync,
     totalMatched: filtered.length,
     projectsCount: projMap.byPath.size,
     sessions: filtered.slice(0, limit),
   };
 }
 
-export function buildCodexWarmupPrompt(detail, langOpt = null) {
+export function buildCodexWarmupPrompt(detail, langOpt = null, options = {}) {
   const lang = resolveLang(langOpt);
-  const { meta, userRequests, modifiedFiles, recentCommands, recentErrors, latestReply, compactionCount } = detail;
+  const depth = options.depth === 'compact' ? 'compact' : 'deep';
+  const intent = options.intent === 'resume' ? 'resume' : 'warmup';
+  const { meta, userRequests, qaMilestones = [], modifiedFiles, recentCommands, recentErrors, latestReply, compactionCount } = detail;
   const firstGoal = userRequests[0] || meta.title;
-  const tailReqs = userRequests.length > 1 ? userRequests.slice(-4) : [];
   const filesList = modifiedFiles.slice(-20);
   const cmdsList = recentCommands.slice(-6);
   const errsList = recentErrors.slice(-3);
+  const milestones = qaMilestones.filter((m) => m.assistant && m.assistant.length >= 20);
+  const showMultiTurn = depth === 'deep' && milestones.length >= 2;
+  const pickedMilestones = showMultiTurn ? milestones.slice(-5) : [];
 
   const lines = [];
   if (lang === 'en') {
     lines.push(
-      `Please read the following session history migrated from local **Codex** (\`${meta.rawId.slice(0, 8)}\`) to familiarize yourself with what was done in workspace \`${meta.workspacePath || '(global)'}\`.`
+      intent === 'resume'
+        ? `Please pick up and continue this task migrated from local **Codex** (\`${meta.rawId.slice(0, 8)}\`) in workspace \`${meta.workspacePath || '(global)'}\`.`
+        : `Please read the following session history migrated from local **Codex** (\`${meta.rawId.slice(0, 8)}\`) to familiarize yourself with what was done in workspace \`${meta.workspacePath || '(global)'}\`.`
     );
     lines.push('');
     lines.push(
-      '> **Important constraint (context warm-up only — do NOT start working)**: Simply review this history and reply in **3–5 concise bullets** confirming you understand what was done, which files were modified, and the current stopping point. **Do NOT edit any files, run commands, or execute any concrete work yet** — wait for my next instruction.'
+      intent === 'resume'
+        ? '> **Mode (Direct Continuation)**: Review the historical context below, verify the current workspace files, summarize the next action briefly, and proceed cleanly from where Codex left off.'
+        : '> **Important constraint (context warm-up only — do NOT start working)**: Simply review this history and reply in **3–5 concise bullets** confirming you understand what was done, which files were modified, and the current stopping point. **Do NOT edit any files, run commands, or execute any concrete work yet** — wait for my next instruction.'
     );
     lines.push('');
     lines.push('## Codex Session Snapshot');
-    lines.push(
-      `- **Title**: ${meta.title}`
-    );
+    lines.push(`- **Title**: ${meta.title}`);
     lines.push(
       `- **Workspace**: \`${meta.workspacePath || '(global)'}\`${meta.gitBranch ? ` (branch: \`${meta.gitBranch}\`)` : ''}`
     );
@@ -5342,15 +5637,34 @@ export function buildCodexWarmupPrompt(detail, langOpt = null) {
       `- **Source Model**: ${meta.modelDisplayName} · **Cumulative Tokens**: ${fmtShort(meta.tokensUsed)} · **Turns**: ${detail.turnCount}${compactionCount ? ` · **Compactions**: ${compactionCount}` : ''}`
     );
     lines.push(`- **Original Goal**: ${firstGoal}`);
-    if (tailReqs.length > 0) {
-      lines.push('');
-      lines.push('## Recent User Requests in Codex');
-      for (const r of tailReqs) lines.push(`- ${r}`);
-    }
     if (filesList.length > 0) {
       lines.push('');
       lines.push('## Files Created / Modified in Codex');
       for (const f of filesList) lines.push(`- \`[${f.kind}]\` \`${f.path}\``);
+    }
+    if (showMultiTurn) {
+      lines.push('');
+      lines.push(`## Key Multi-Turn Progress Timeline (Last ${pickedMilestones.length} Milestones)`);
+      pickedMilestones.forEach((m, idx) => {
+        const isLast = idx === pickedMilestones.length - 1;
+        const maxAsst = isLast ? 1400 : 560;
+        const asst = m.assistant.length > maxAsst ? m.assistant.slice(0, maxAsst) + '…' : m.assistant;
+        lines.push(`### Milestone ${idx + 1}`);
+        if (m.user) lines.push(`- **User**: ${m.user}`);
+        lines.push(`- **Codex**: ${asst}`);
+      });
+    } else {
+      const tailReqs = userRequests.length > 1 ? userRequests.slice(-4) : [];
+      if (tailReqs.length > 0) {
+        lines.push('');
+        lines.push('## Recent User Requests in Codex');
+        for (const r of tailReqs) lines.push(`- ${r}`);
+      }
+      if (latestReply) {
+        lines.push('');
+        lines.push('## Latest Progress Recorded in Codex');
+        lines.push(latestReply.length > 1000 ? latestReply.slice(0, 1000) + '…' : latestReply);
+      }
     }
     if (cmdsList.length > 0) {
       lines.push('');
@@ -5365,18 +5679,17 @@ export function buildCodexWarmupPrompt(detail, langOpt = null) {
       lines.push('## Recent Errors / Watchpoints');
       for (const e of errsList) lines.push(`- ${e}`);
     }
-    if (latestReply) {
-      lines.push('');
-      lines.push('## Latest Progress Recorded in Codex');
-      lines.push(latestReply.length > 1000 ? latestReply.slice(0, 1000) + '…' : latestReply);
-    }
   } else {
     lines.push(
-      `请先阅读以下从本地 **Codex**（\`${meta.rawId.slice(0, 8)}\`）迁移过来的历史对话记录，熟悉我们在工作区 \`${meta.workspacePath || '全局'}\` 中过去做过什么、改过哪些文件以及当前的断点进展。`
+      intent === 'resume'
+        ? `请直接承接以下从本地 **Codex**（\`${meta.rawId.slice(0, 8)}\`）迁移过来的任务，在工作区 \`${meta.workspacePath || '全局'}\` 中继续推进：`
+        : `请先阅读以下从本地 **Codex**（\`${meta.rawId.slice(0, 8)}\`）迁移过来的历史对话记录，熟悉我们在工作区 \`${meta.workspacePath || '全局'}\` 中过去做过什么、改过哪些文件以及当前的断点进展。`
     );
     lines.push('');
     lines.push(
-      '> **重要约束（仅熟悉背景，暂不开展具体工作）**：你现在只需要阅读并熟悉这份上下文，用 **3–5 条简明要点** 回复确认你已掌握历史内容、关键变更与当前断点即可；**请不要修改任何文件、不要运行命令、不要开始具体工作**，等待我下一条指示。'
+      intent === 'resume'
+        ? '> **模式（直接接手继续做）**：请快速核对工作区当前文件状态与以下历史进度，简明说明下一步计划后直接继续推进。'
+        : '> **重要约束（仅熟悉背景，暂不开展具体工作）**：你现在只需要阅读并熟悉这份上下文，用 **3–5 条简明要点** 回复确认你已掌握历史内容、关键变更与当前断点即可；**请不要修改任何文件、不要运行命令、不要开始具体工作**，等待我下一条指示。'
     );
     lines.push('');
     lines.push('## Codex 会话快照');
@@ -5388,15 +5701,34 @@ export function buildCodexWarmupPrompt(detail, langOpt = null) {
       `- **原模型**：${meta.modelDisplayName} · **累计 Token**：${fmtShort(meta.tokensUsed)} · **轮次**：${detail.turnCount}${compactionCount ? ` · **压缩**：${compactionCount} 次` : ''}`
     );
     lines.push(`- **初始目标**：${firstGoal}`);
-    if (tailReqs.length > 0) {
-      lines.push('');
-      lines.push('## Codex 中最近的指令');
-      for (const r of tailReqs) lines.push(`- ${r}`);
-    }
     if (filesList.length > 0) {
       lines.push('');
       lines.push('## Codex 中修改 / 创建的关键文件');
       for (const f of filesList) lines.push(`- \`[${f.kind}]\` \`${f.path}\``);
+    }
+    if (showMultiTurn) {
+      lines.push('');
+      lines.push(`## 多轮关键进展时间线（近 ${pickedMilestones.length} 个里程碑）`);
+      pickedMilestones.forEach((m, idx) => {
+        const isLast = idx === pickedMilestones.length - 1;
+        const maxAsst = isLast ? 1400 : 560;
+        const asst = m.assistant.length > maxAsst ? m.assistant.slice(0, maxAsst) + '…' : m.assistant;
+        lines.push(`### 节点 ${idx + 1}`);
+        if (m.user) lines.push(`- **用户**：${m.user}`);
+        lines.push(`- **Codex**：${asst}`);
+      });
+    } else {
+      const tailReqs = userRequests.length > 1 ? userRequests.slice(-4) : [];
+      if (tailReqs.length > 0) {
+        lines.push('');
+        lines.push('## Codex 中最近的指令');
+        for (const r of tailReqs) lines.push(`- ${r}`);
+      }
+      if (latestReply) {
+        lines.push('');
+        lines.push('## Codex 上一轮最新进展');
+        lines.push(latestReply.length > 1000 ? latestReply.slice(0, 1000) + '…' : latestReply);
+      }
     }
     if (cmdsList.length > 0) {
       lines.push('');
@@ -5411,16 +5743,11 @@ export function buildCodexWarmupPrompt(detail, langOpt = null) {
       lines.push('## 近期需关注的报错');
       for (const e of errsList) lines.push(`- ${e}`);
     }
-    if (latestReply) {
-      lines.push('');
-      lines.push('## Codex 上一轮最新进展');
-      lines.push(latestReply.length > 1000 ? latestReply.slice(0, 1000) + '…' : latestReply);
-    }
   }
   return lines.join('\n');
 }
 
-export async function getCodexSessionPreview(target = '1', langOpt = null) {
+export async function getCodexSessionPreview(target = '1', langOpt = null, options = {}) {
   const [detail, projMap] = await Promise.all([
     readCodexSessionDetail(target),
     loadAntigravityProjectMap(),
@@ -5431,7 +5758,14 @@ export async function getCodexSessionPreview(target = '1', langOpt = null) {
   const matched = matchAntigravityProject(detail.meta.workspacePath, projMap.byPath);
   const titleKey = String(detail.meta.title || '').trim().toLowerCase();
   const migratedConvId = projMap.migratedByTitle.get(titleKey) || null;
-  const warmupPrompt = buildCodexWarmupPrompt(detail, langOpt);
+  const warmupPrompt = buildCodexWarmupPrompt(detail, langOpt, options);
+  const milestones = (detail.qaMilestones || [])
+    .filter((m) => m.assistant && m.assistant.length >= 20)
+    .slice(-5)
+    .map((m) => ({
+      user: m.user,
+      assistant: m.assistant.length > 520 ? m.assistant.slice(0, 520) + '…' : m.assistant,
+    }));
   return {
     found: true,
     meta: {
@@ -5445,6 +5779,7 @@ export async function getCodexSessionPreview(target = '1', langOpt = null) {
     },
     originalGoal: detail.userRequests[0] || detail.meta.title,
     recentRequests: detail.userRequests.slice(-5),
+    milestones,
     modifiedFiles: detail.modifiedFiles.slice(-25),
     recentCommands: detail.recentCommands.slice(-8),
     recentErrors: detail.recentErrors.slice(-5),
@@ -5458,6 +5793,10 @@ export async function migrateCodexSessionsToAntigravity({
   days = 3,
   ids = null,
   model = 'flash',
+  depth = 'deep',
+  intent = 'warmup',
+  workspace = '',
+  minTurns = 0,
   includeTmp = false,
   force = false,
   dryRun = false,
@@ -5466,6 +5805,8 @@ export async function migrateCodexSessionsToAntigravity({
   const resolvedLang = resolveLang(lang);
   const rich = await listCodexSessionsRich({
     days: Array.isArray(ids) && ids.length > 0 ? null : days,
+    workspace: Array.isArray(ids) && ids.length > 0 ? '' : workspace,
+    minTurns: Array.isArray(ids) && ids.length > 0 ? 0 : minTurns,
     includeTmp,
     limit: 200,
   });
@@ -5582,7 +5923,7 @@ export async function migrateCodexSessionsToAntigravity({
       errors.push({ rawId: s.rawId, title: s.title, error: 'Failed to read Codex detail' });
       continue;
     }
-    const warmupPrompt = buildCodexWarmupPrompt(detail, resolvedLang);
+    const warmupPrompt = buildCodexWarmupPrompt(detail, resolvedLang, { depth, intent });
     const body = {
       title: `[Codex] ${s.title}`.slice(0, 120),
       model: model || 'flash',
@@ -5761,6 +6102,13 @@ export function renderContextMarkdown(ctx, langOpt = null) {
         );
       }
     }
+    if (Array.isArray(ctx.topContextSpikes) && ctx.topContextSpikes.length > 0) {
+      lines.push('');
+      lines.push('## Top Single-Step Context Spikes');
+      for (const sp of ctx.topContextSpikes.slice(0, 3)) {
+        lines.push(`- Step \`#${sp.stepIndex}\` \`${sp.label}\`: **+${fmtShort(sp.deltaTokens)}** (→ ${fmtShort(sp.contextTokens)})`);
+      }
+    }
     const ac = ctx.anomalyCounts;
     const totalAnom = ac.cache_drop + ac.idle_ttl_miss + ac.model_switch + ac.compaction + ac.error;
     if (totalAnom > 0) {
@@ -5804,6 +6152,13 @@ export function renderContextMarkdown(ctx, langOpt = null) {
     lines.push('## 当前窗口最占上下文的工具返回值');
     for (const t of ctx.activeToolBreakdown.slice(0, 5)) {
       lines.push(`- \`${t.name}\`：${fmtShort(t.tokens)} tokens（${t.count} 次返回，占当前上下文 ${fmtPct(t.shareOfContext)}）`);
+    }
+    lines.push('');
+  }
+  if (Array.isArray(ctx.topContextSpikes) && ctx.topContextSpikes.length > 0) {
+    lines.push('## 单步上下文膨胀元凶 Top');
+    for (const sp of ctx.topContextSpikes.slice(0, 3)) {
+      lines.push(`- 第 \`#${sp.stepIndex}\` 步 \`${sp.label}\`：**+${fmtShort(sp.deltaTokens)}**（总上下文升至 ${fmtShort(sp.contextTokens)}）`);
     }
     lines.push('');
   }
@@ -5879,6 +6234,11 @@ export function renderInstantContextCard(ctx, langOpt = null) {
       lines.push('');
       lines.push(`**Top Tool Results**: ${topStr}`);
     }
+    const bigSpikesEn = (ctx.topContextSpikes || []).filter((sp) => sp.deltaTokens >= 6000).slice(0, 2);
+    if (bigSpikesEn.length > 0) {
+      const spStr = bigSpikesEn.map((sp) => `\`#${sp.stepIndex} ${sp.label}\` **+${fmtShort(sp.deltaTokens)}**`).join(' · ');
+      lines.push(`**Top Spikes**: ${spStr}`);
+    }
     const ac = ctx.anomalyCounts;
     const totalAnom = ac.cache_drop + ac.idle_ttl_miss + ac.model_switch + ac.compaction + ac.error;
     if (totalAnom > 0) {
@@ -5927,6 +6287,11 @@ export function renderInstantContextCard(ctx, langOpt = null) {
       .join(' · ');
     lines.push('');
     lines.push(`**工具返回 Top**：${topStr}`);
+  }
+  const bigSpikesZh = (ctx.topContextSpikes || []).filter((sp) => sp.deltaTokens >= 6000).slice(0, 2);
+  if (bigSpikesZh.length > 0) {
+    const spStr = bigSpikesZh.map((sp) => `\`#${sp.stepIndex} ${sp.label}\` **+${fmtShort(sp.deltaTokens)}**`).join(' · ');
+    lines.push(`**单步膨胀 Top**：${spStr}`);
   }
   const ac = ctx.anomalyCounts;
   const totalAnom = ac.cache_drop + ac.idle_ttl_miss + ac.model_switch + ac.compaction + ac.error;
@@ -6385,6 +6750,14 @@ async function main() {
       opts.codexMigrateMode = true;
     } else if (a === '--ids' && args[i + 1]) {
       opts.codexIds = args[++i].split(',').map((s) => s.trim()).filter(Boolean);
+    } else if (a === '--depth' && args[i + 1]) {
+      opts.codexDepth = args[++i];
+    } else if (a === '--intent' && args[i + 1]) {
+      opts.codexIntent = args[++i];
+    } else if (a === '--workspace' && args[i + 1]) {
+      opts.codexWorkspace = args[++i];
+    } else if (a === '--min-turns' && args[i + 1]) {
+      opts.codexMinTurns = parseInt(args[++i], 10);
     } else if (a === '--include-tmp') {
       opts.includeTmp = true;
     } else if (a === '--force') {
@@ -6493,6 +6866,10 @@ Options:
       days: opts.days || 3,
       ids: opts.codexIds || null,
       model: opts.model || 'flash',
+      depth: opts.codexDepth || 'deep',
+      intent: opts.codexIntent || 'warmup',
+      workspace: opts.codexWorkspace || '',
+      minTurns: opts.codexMinTurns || 0,
       includeTmp: Boolean(opts.includeTmp),
       force: Boolean(opts.force),
       dryRun: Boolean(opts.dryRun),

@@ -2,6 +2,27 @@
 
 All notable changes to **Token Tracker for Antigravity** are documented in this file.
 
+## [1.8.0] - 2026-11-28
+
+### Added
+- **Multi-Turn Codex Context Fidelity & Shell-Touched File Detection**:
+  - Captures multi-turn Q&A milestones (`qaMilestones`, up to 5 key turns in `deep` mode vs concise `compact` mode) so long multi-hour Codex sessions retain key architecture decisions instead of only the first and last turn.
+  - Automatically detects files written or modified via shell commands (`cat >>`, `>`, `tee`, `sed -i`, `Path('...')`, `writeFileSync`, `open(..., 'w')`) in addition to Codex `fileChange` items.
+  - Added explicit **Mode (`仅熟悉` / `直接接手`)** and **Context Depth (`深度多轮` / `精简`)** selectors across the Codex Workbench UI, MCP tools (`get_codex_detail`), and CLI (`--intent warmup|resume`, `--depth deep|compact`).
+- **Workspace Filter Pills, Short-Chat Filter & Transparent CTA Affordance**:
+  - Added exact per-session turn count (`turnCount`), dynamic **workspace filter pills** (`全部工作区` / `📁 <project> (N)`), and a **Hide Short (`<3 turns`)** toggle in the Codex Workbench (`--workspace` & `--min-turns` in CLI).
+  - CTA buttons automatically adapt to surface capability: `⚡ One-Click Migrate` when `ui/message` is available (`aux_pane`) vs explicit `📋 Copy Migrate Command` when in the left-sidebar `global` view.
+- **Top Single-Step Context Spikes ("单步膨胀元凶 Top")**:
+  - Tracks the biggest single-step `contextTokens` jumps attributed to the preceding tool call and primary argument (e.g. `read_file(app.js) +9.0K`), surfaced as clickable jump-to-step chips in the Dashboard `Context` tab, Context Monitor side panel, and `/context` 0-LLM instant card.
+- **Read-Only Codex Skills / Rules Sync Audit**:
+  - Compares `~/.codex/skills/*/SKILL.md` and `~/.codex/AGENTS.md` against Antigravity installed skills/rules in 100% read-only mode, displaying a live status pill + expandable sync drawer in the Codex Workbench and summary in `--audit`.
+
+### Performance
+- **SQLite mtime+WAL Caching & 16-Entry Detail LRU (`14×–100×` Faster Codex Workbench)**:
+  - Cached `listCodexSessions()` (keyed on `.sqlite` + `.sqlite-wal` mtime/size), `loadAntigravityProjectMap()`, `auditCodexSkillsSync()` (`1.0 ms` → `0.01 ms`), and `readCodexSessionDetail()` (16-entry LRU), dropping Codex filter switches from `7.1 ms` → `0.52 ms` and depth/mode preview toggles on 74-turn chats from `18.9 ms` → `0.74 ms`.
+- **Lean MCP IPC Payloads (`-25%` All-Time Dashboard, `-66%` Inline Card, `-76%` Context Forensics) & Smart Polling**:
+  - Added `compactStatsPayload()` to strip unused nested bucket fields and dead `recentConversations` from `get_token_stats` / `show_token_summary` (`lightweight` all-time `61.5 KB` → `21.1 KB`, today `4.5 KB`; idle 5s `etag` poll `0.12 KB`), preserved all `topContextSpikes` steps inside `compactContextPayload()` (`221.8 KB` → `44–53 KB`), and paused background Dashboard polling while focused inside the full-screen Codex Workbench.
+
 ## [1.7.0] - 2026-11-28
 
 ### Added

@@ -2061,8 +2061,17 @@ html, body {
   display: flex;
   flex-direction: column;
   gap: 4px;
-  min-width: 240px;
+  min-width: 280px;
   flex: 1;
+}
+
+.codex-banner .section-title-group {
+  flex-wrap: nowrap;
+}
+
+.codex-banner .section-title,
+.codex-banner .section-badge {
+  white-space: nowrap;
 }
 
 .codex-banner-sub {
@@ -2073,14 +2082,14 @@ html, body {
 .codex-banner-actions {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
   flex-wrap: wrap;
 }
 
 .codex-model-wrap {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
 }
 
 .codex-model-lbl {
@@ -2097,7 +2106,7 @@ html, body {
   color: var(--tt-fg);
   font-size: 12px;
   font-family: inherit;
-  padding: 0 9px;
+  padding: 0 7px;
   cursor: pointer;
 }
 
@@ -2425,4 +2434,136 @@ html, body {
 
 :root[data-theme="dark"] .codex-cmd-item.err {
   color: #f87171;
+}
+
+.codex-sync-pill {
+  border: 1px solid rgba(16, 185, 129, 0.3);
+  background: rgba(16, 185, 129, 0.11);
+  color: #059669;
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: 999px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+:root[data-theme="dark"] .codex-sync-pill {
+  color: #34d399;
+}
+
+.codex-sync-pill.warn {
+  border-color: rgba(245, 158, 11, 0.38);
+  background: rgba(245, 158, 11, 0.14);
+  color: #b45309;
+}
+
+:root[data-theme="dark"] .codex-sync-pill.warn {
+  color: #fbbf24;
+}
+
+.codex-sync-drawer {
+  width: 100%;
+  font-size: 12px;
+  padding: 9px 12px;
+  border-radius: 8px;
+  background: var(--tt-subtle);
+  border: 1px solid var(--tt-divider);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.codex-ws-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-bottom: 8px;
+  flex-shrink: 0;
+}
+
+.codex-ws-pill {
+  border: 1px solid var(--tt-divider);
+  background: var(--tt-subtle);
+  color: var(--tt-fg-muted);
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 550;
+  padding: 2px 8px;
+  border-radius: 999px;
+  cursor: pointer;
+  transition: all 0.12s ease;
+}
+
+.codex-ws-pill:hover {
+  border-color: var(--tt-primary);
+  color: var(--tt-fg);
+}
+
+.codex-ws-pill.active {
+  background: color-mix(in srgb, var(--tt-primary) 12%, transparent);
+  border-color: var(--tt-primary);
+  color: var(--tt-primary);
+}
+
+.codex-milestone-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.codex-milestone-card {
+  border: 1px solid var(--tt-divider);
+  background: var(--tt-subtle);
+  border-radius: 8px;
+  padding: 7px 10px;
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--tt-fg-2);
+}
+
+.codex-milestone-u {
+  font-weight: 600;
+  color: var(--tt-fg);
+  margin-bottom: 3px;
+}
+
+.ctx-spikes-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 8px;
+  font-size: 11.5px;
+}
+
+.ctx-spikes-lbl {
+  color: var(--tt-fg-muted);
+  font-weight: 600;
+}
+
+.ctx-spike-chip {
+  border: 1px solid rgba(245, 158, 11, 0.32);
+  background: rgba(245, 158, 11, 0.11);
+  color: #b45309;
+  font-family: inherit;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  padding: 2px 8px;
+  border-radius: 999px;
+  cursor: pointer;
+}
+
+:root[data-theme="dark"] .ctx-spike-chip {
+  color: #fbbf24;
+}
+
+.ctx-spike-chip:hover {
+  border-color: #f59e0b;
+}
+
+.ctx-step-row.spike-flash {
+  outline: 2px solid #f59e0b;
+  background: rgba(245, 158, 11, 0.14);
 }

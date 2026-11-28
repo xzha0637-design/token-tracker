@@ -10,7 +10,7 @@ import {
   applyHostStyleVariables,
 } from './mcp-app-lite.mjs';
 
-const app = new App({ name: 'Token Tracker', version: '1.7.0' }, {});
+const app = new App({ name: 'Token Tracker', version: '1.8.0' }, {});
 
 let applyInitialArgsFn = null;
 let pendingInitialArgs = null;
@@ -158,6 +158,10 @@ async function mcpFetch(urlStr) {
     if (daysRaw && Number(daysRaw) > 0) args.days = Number(daysRaw);
     const search = u.searchParams.get('search');
     if (search) args.search = search;
+    const workspace = u.searchParams.get('workspace');
+    if (workspace) args.workspace = workspace;
+    const minTurns = u.searchParams.get('minTurns');
+    if (minTurns && Number(minTurns) > 0) args.minTurns = Number(minTurns);
     if (u.searchParams.get('includeTmp') === '1') args.includeTmp = true;
     const result = await app.callServerTool({
       name: 'get_codex_sessions',
@@ -171,8 +175,13 @@ async function mcpFetch(urlStr) {
 
   if (u.pathname === '/api/codex/detail') {
     const id = u.searchParams.get('id') || '1';
-    const lang = u.searchParams.get('lang') || undefined;
-    const args = lang ? { id, lang } : { id };
+    const args = { id };
+    const lang = u.searchParams.get('lang');
+    if (lang) args.lang = lang;
+    const depth = u.searchParams.get('depth');
+    if (depth === 'compact' || depth === 'deep') args.depth = depth;
+    const intent = u.searchParams.get('intent');
+    if (intent === 'warmup' || intent === 'resume') args.intent = intent;
     const result = await app.callServerTool({
       name: 'get_codex_detail',
       arguments: args,
