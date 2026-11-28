@@ -216,7 +216,7 @@ export async function runCodexTask({
   sandbox = 'read-only',
   model = '',
   timeoutMs = 180_000,
-  skipGitRepoCheck = false,
+  skipGitRepoCheck = true,
   env = process.env,
 } = {}) {
   const cleanPrompt = String(prompt || '').trim();
