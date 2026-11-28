@@ -1596,6 +1596,41 @@ html, body {
   color: #f87171;
 }
 
+.ctx-bd-row.is-expandable {
+  cursor: pointer;
+}
+
+.ctx-ttl-pill {
+  display: inline-flex;
+  align-items: center;
+  font-size: 11px;
+  font-weight: 600;
+  padding: 1px 8px;
+  border-radius: 999px;
+  font-variant-numeric: tabular-nums;
+  background: rgba(16, 185, 129, 0.13);
+  color: #059669;
+}
+
+:root[data-theme="dark"] .ctx-ttl-pill {
+  color: #34d399;
+}
+
+.ctx-ttl-pill.warn {
+  background: rgba(245, 158, 11, 0.16);
+  color: #b45309;
+}
+
+:root[data-theme="dark"] .ctx-ttl-pill.warn {
+  color: #fbbf24;
+}
+
+.ctx-ttl-pill.expired {
+  background: var(--tt-subtle);
+  color: var(--tt-fg-muted);
+  font-weight: 500;
+}
+
 .ctx-stacked-track {
   width: 100%;
   height: 11px;

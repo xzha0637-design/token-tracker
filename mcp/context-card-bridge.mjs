@@ -40,8 +40,10 @@ const state = {
   etag: null,
   data: null,
   anomalyFilter: null,
+  expandedAudit: new Set(),
   loading: false,
   pollTimer: null,
+  ttlTimer: null,
 };
 
 const $ = (id) => document.getElementById(id);
@@ -97,6 +99,14 @@ async function copyText(text) {
 function syncLangStatic() {
   const langBtn = $('cm-btn-lang');
   if (langBtn) langBtn.textContent = state.lang === 'en' ? '中' : 'EN';
+  const hoBtn = $('cm-btn-handoff');
+  if (hoBtn && hoBtn.textContent !== '…' && hoBtn.textContent !== '✓') {
+    hoBtn.textContent = T('交接', 'Handoff');
+    hoBtn.title = T(
+      '一键打包当前进度并复制交接 Prompt（0 Token 本地提取，开新对话无缝续聊）',
+      'Copy 0-LLM Session Handoff Brief to continue seamlessly in a fresh chat'
+    );
+  }
   const mdBtn = $('cm-btn-md');
   if (mdBtn) mdBtn.title = T('复制 Markdown 诊断报告', 'Copy Markdown context report');
   const refBtn = $('cm-btn-refresh');
@@ -104,9 +114,37 @@ function syncLangStatic() {
   const bdTitle = $('cm-bd-title');
   if (bdTitle) bdTitle.textContent = T('上下文构成占比', '10-Category Context Breakdown');
   const bdHint = $('cm-bd-hint');
-  if (bdHint) bdHint.textContent = T('静态基线 + 活跃窗口', 'Static baseline + active window');
+  if (bdHint) bdHint.textContent = T('点击静态项可审计明细', 'Click static items to audit');
   const fTitle = $('cm-forensics-title');
   if (fTitle) fTitle.textContent = T('逐轮上下文 & 缓存命中诊断', 'Step Context & Cache Forensics');
+}
+
+function formatTtlBadge(c) {
+  if (!c || !c.lastCallTsMs) return { text: '', cls: 'expired' };
+  const ttlSec = c.cacheTtlSec || 300;
+  const elapsedSec = Math.max(0, Math.floor((Date.now() - c.lastCallTsMs) / 1000));
+  const rem = ttlSec - elapsedSec;
+  if (rem <= 0) {
+    return { text: T('已过 TTL', 'TTL expired'), cls: 'expired' };
+  }
+  const m = Math.floor(rem / 60);
+  const s = String(rem % 60).padStart(2, '0');
+  const label = T(`缓存保鲜 ${m}m ${s}s`, `Cache ${m}m ${s}s`);
+  return { text: label, cls: rem < 60 ? 'warn' : '' };
+}
+
+function updateLiveTtlPill() {
+  const pill = $('cm-ttl-pill');
+  const c = state.data?.context;
+  if (!pill || !c) return;
+  const info = formatTtlBadge(c);
+  if (!info.text) {
+    pill.classList.add('hidden');
+    return;
+  }
+  pill.classList.remove('hidden', 'warn', 'expired');
+  if (info.cls) pill.classList.add(info.cls);
+  pill.textContent = info.text;
 }
 
 function applyHostCtx(ctx) {
@@ -456,17 +494,46 @@ function render() {
   if (c.pendingNextTurnTokens > 200) {
     metaParts.push(`${T('待发送', 'Pending')} +${fmtShortTok(c.pendingNextTurnTokens)}`);
   }
-  $('cm-meta-row').innerHTML = metaParts.join('<span>·</span>');
+  const ttlInfo = formatTtlBadge(c);
+  const ttlHtml = ttlInfo.text
+    ? `<span id="cm-ttl-pill" class="cm-ttl-pill${ttlInfo.cls ? ' ' + ttlInfo.cls : ''}" title="${T('基于最近一轮调用估算的 Prompt Cache 保鲜倒计时', 'Estimated remaining Prompt Cache TTL since last turn')}">${escapeHtml(ttlInfo.text)}</span>`
+    : '<span id="cm-ttl-pill" class="cm-ttl-pill hidden"></span>';
+  $('cm-meta-row').innerHTML = `${ttlHtml}<span>·</span>${metaParts.join('<span>·</span>')}`;
 
   const rowsEl = $('cm-breakdown-list');
   const visibleItems = (data.breakdown || []).filter(
     (b) => b.tokens > 0 || b.key === 'user_rules'
   );
   const topTools = Array.isArray(data.activeToolBreakdown) ? data.activeToolBreakdown : [];
+  const audit = data.staticAudit || {};
+
+  const auditChipsFor = (key) => {
+    if (key === 'skills' && Array.isArray(audit.skills) && audit.skills.length > 0) {
+      return audit.skills.slice(0, 8).map(
+        (s) =>
+          `<span class="cm-tool-chip" title="${escapeHtml(s.source)} · ${T('完整文档约', 'full')} ${fmtShortTok(s.fullFileTokens)} tok">${escapeHtml(s.name)} ${fmtShortTok(s.tokens)}</span>`
+      );
+    }
+    if (key === 'mcp_catalog' && Array.isArray(audit.mcpServers) && audit.mcpServers.length > 0) {
+      return audit.mcpServers.slice(0, 8).map(
+        (m) =>
+          `<span class="cm-tool-chip" title="${m.toolCount} ${T('个工具', 'tools')}">${escapeHtml(m.name)} (${m.toolCount}) ${fmtShortTok(m.tokens)}</span>`
+      );
+    }
+    if (key === 'user_rules' && Array.isArray(audit.rules) && audit.rules.length > 0) {
+      return audit.rules.slice(0, 8).map(
+        (r) => `<span class="cm-tool-chip" title="${escapeHtml(r.scope)}">${escapeHtml(r.name)} ${fmtShortTok(r.tokens)}</span>`
+      );
+    }
+    return [];
+  };
 
   rowsEl.innerHTML = visibleItems
     .map((b) => {
       const lbl = CAT_LABELS[b.key]?.[state.lang] || b.label;
+      const aChips = auditChipsFor(b.key);
+      const isExpandable = aChips.length > 0;
+      const isOpen = isExpandable && state.expandedAudit.has(b.key);
       let subHtml = '';
       if (b.key === 'tool_results' && topTools.length > 0) {
         subHtml = `<div class="cm-tool-sub">${topTools
@@ -476,13 +543,16 @@ function render() {
               `<span class="cm-tool-chip" title="${t.count}x · ${fmtPct(t.shareOfContext)}">${escapeHtml(t.name)} ${fmtShortTok(t.tokens)}</span>`
           )
           .join('')}</div>`;
+      } else if (isOpen) {
+        subHtml = `<div class="cm-tool-sub">${aChips.join('')}</div>`;
       }
       return `
-        <div class="cm-row">
+        <div class="cm-row${isExpandable ? ' expandable' : ''}"${isExpandable ? ` data-audit-key="${b.key}" title="${T('点击展开/收起明细排行', 'Click to expand startup audit details')}"` : ''}>
           <div class="cm-row-l">
             <span class="cm-swatch" style="background:${b.color}"></span>
             <span class="cm-rname">${escapeHtml(lbl)}</span>
             ${b.estimated ? `<span class="cm-est-tag">${T('估算', 'est.')}</span>` : ''}
+            ${isExpandable ? `<span class="cm-caret">${isOpen ? '▾' : '▸'}</span>` : ''}
           </div>
           <div class="cm-row-r">
             <span class="cm-rtok">${fmtShortTok(b.tokens)}</span>
@@ -493,6 +563,15 @@ function render() {
       `;
     })
     .join('');
+
+  rowsEl.querySelectorAll('.cm-row[data-audit-key]').forEach((row) => {
+    row.addEventListener('click', () => {
+      const k = row.dataset.auditKey;
+      if (state.expandedAudit.has(k)) state.expandedAudit.delete(k);
+      else state.expandedAudit.add(k);
+      render();
+    });
+  });
 
   $('cm-steps-hint').textContent = T(
     `${data.totalSteps || (data.steps || []).length} 步 · 悬停查看`,
@@ -512,7 +591,7 @@ function render() {
       : T('右侧面板 `+` → Context Monitor 可固定侧栏', 'Pin `+` → Context Monitor beside Chat');
 }
 
-const app = new App({ name: 'Token Tracker Context Monitor', version: '1.4.0' }, {});
+const app = new App({ name: 'Token Tracker Context Monitor', version: '1.5.0' }, {});
 
 app.onhostcontextchanged = (ctx) => applyHostCtx(ctx);
 
@@ -586,6 +665,34 @@ $('cm-btn-lang')?.addEventListener('click', () => {
   render();
 });
 
+$('cm-btn-handoff')?.addEventListener('click', async () => {
+  const btn = $('cm-btn-handoff');
+  const ok = await connectPromise;
+  if (!ok || !btn) return;
+  const prev = T('交接', 'Handoff');
+  btn.textContent = '…';
+  try {
+    const res = await app.callServerTool({
+      name: 'export_token_markdown',
+      arguments: {
+        mode: 'handoff',
+        lang: state.lang,
+        conversationId: state.selectedConvId || state.pinnedConvId || undefined,
+      },
+    });
+    const md = res?.structuredContent?.markdown || '';
+    if (md && (await copyText(md))) {
+      btn.textContent = '✓';
+      setTimeout(() => {
+        btn.textContent = T('交接', 'Handoff');
+      }, 1500);
+      return;
+    }
+  } finally {
+    if (btn.textContent === '…') btn.textContent = prev;
+  }
+});
+
 $('cm-btn-md')?.addEventListener('click', async () => {
   const btn = $('cm-btn-md');
   const ok = await connectPromise;
@@ -623,6 +730,12 @@ $('cm-conv-select')?.addEventListener('change', (ev) => {
 });
 
 syncLangStatic();
+
+state.ttlTimer = setInterval(() => {
+  if (!document.hidden && state.data?.context?.lastCallTsMs) {
+    updateLiveTtlPill();
+  }
+}, 1000);
 
 setTimeout(() => {
   if (!state.data) {

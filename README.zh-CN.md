@@ -48,45 +48,57 @@
 
 | 入口位置 | 打开方式 | 适用场景 |
 | :--- | :--- | :--- |
-| **🖥️ 左侧栏全屏看板** (`global`) | 左侧栏 **Plugins → Token Tracker** | 双栏全屏查看热力图、趋势、上下文诊断、工具/思考占比与项目账单 |
-| **🧭 Chat 右侧同屏上下文监控** (`aux_pane`) | Chat 右侧面板 **`+` → Context Monitor**（可右键 **Pin Tab** 固定） | **不离开对话界面**，边聊边实时查看剩余上下文、10 类占比与掉缓存曲线 |
-| **💬 Chat 秒出 `/context` & 交互卡片** (`hook` + `inline`) | 输入 **`/context`**（~70ms、0 模型调用、0 Token 秒出！）或 **`/context card`** / **`/token-usage`** | 无需等待模型思考即可在聊天流秒看剩余上下文与 10 类占比，需要交互折线图时随时呼出卡片 |
+| **🖥️ 左侧栏全屏看板** (`global`) | 左侧栏 **Plugins → Token Tracker** | 双栏全屏查看热力图、趋势、上下文诊断、启动膨胀审计、工具/思考占比与项目账单 |
+| **🧭 Chat 右侧同屏上下文监控** (`aux_pane`) | Chat 右侧面板 **`+` → Context Monitor**（可右键 **Pin Tab** 固定） | 边聊边实时查看剩余上下文、**缓存保鲜倒计时**、10 类占比与**一键交接打包** |
+| **💬 Chat 秒出 `/context` & 交互卡片** (`hook` + `inline`) | 输入 **`/context`**（~45ms、0 模型思考秒出！）或 **`/context card`** / **`/token-usage`** | 无需等待模型思考即可在聊天流秒看剩余上下文，需要交互折线图时随时呼出超轻量卡片 |
 
 ---
 
 ## 🚀 快速安装（免 `npm install`）
 
-仓库已预打包纯 JS 产物（`< 1 MB`），开箱支持 **macOS / Linux / Windows**：
+仓库已预打包零依赖纯 JS 产物（前端桥接仅 **8–21 KB**），开箱支持 **macOS / Linux / Windows**：
 
-### 方式一：Antigravity CLI 一键安装（推荐）
+### 方式一：一行终端命令安装（免手动 clone，推荐）
+
+**macOS / Linux：**
 
 ```bash
-agy plugin install https://github.com/xzha0637-design/token-tracker
+curl -fsSL https://raw.githubusercontent.com/xzha0637-design/token-tracker/main/install.sh | bash
 ```
 
-### 方式二：直接克隆到 Antigravity 全局插件目录
+**Windows (PowerShell)：**
+
+```powershell
+irm https://raw.githubusercontent.com/xzha0637-design/token-tracker/main/install.ps1 | iex
+```
+
+### 方式二：Antigravity CLI (`agy`) 或直接 Git 克隆
 
 ```bash
+# 通过 Antigravity CLI 安装
+agy plugin install https://github.com/xzha0637-design/token-tracker
+
+# 或直接克隆到全局插件目录
 git clone https://github.com/xzha0637-design/token-tracker.git ~/.gemini/config/plugins/token-tracker
 ```
 
-> 安装完成后 Antigravity 会自动发现插件并启动 `token-tracker_dashboard`，无需重启应用，直接在 **左侧栏 → Plugins → Token Tracker** 点击即可打开。
+> 也可以直接从 [Releases](https://github.com/xzha0637-design/token-tracker/releases/latest) 下载 `token-tracker-v1.5.0.zip` 解压至 `~/.gemini/config/plugins/token-tracker`。安装后 Antigravity 自动发现插件，在 **左侧栏 → Plugins → Token Tracker** 直接打开。
 
 ---
 
 ## 🎯 核心功能一览
 
-- **实时上下文窗口监控（`aux_pane` 同屏侧栏 + `/context` 内联卡片）**：精确显示当前对话已用上下文、距自动压缩线（Gemini 4 约 `512K` / 原生窗口 `1M`）剩余容量，以及 **10 类上下文构成占比**（工具返回结果 [支持细分到 `read_file` / `run_command` / MCP]、System Prompt & 内置工具、Skills 索引、MCP 列表、User Rules、压缩摘要 Checkpoint、模型回复与调用、用户输入、系统/子代理消息、报错）。
+- **实时上下文窗口监控（`aux_pane` 同屏侧栏 + `/context` 秒出）**：精确显示当前对话已用上下文、距自动压缩线（Gemini 4 约 `512K` / 原生窗口 `1M`）剩余容量、**Prompt Cache 实时保鲜倒计时（5m / 15m）**，以及 **10 类上下文构成占比**。
+- **启动上下文膨胀审计（`--audit` & 面板点击展开）**：在上下文面板直接点击 `Skills 索引`、`MCP 工具列表` 或 `User Rules / GEMINI.md`（或命令行运行 `--audit`），即可展开逐项开销排行，揪出每轮吃掉固定预算的臃肿插件或规则。
+- **一键「打包进度 · 开新对话」（0-LLM 交接摘要 / `--handoff`）**：上下文逼近上限或掉缓存时，点一下「交接」按钮即可 0 Token 本地提取原始目标、已修改文件清单、最近命令、脱敏报错与最新进展，粘贴到新对话无缝续聊。
 - **单会话逐轮拆解 & 掉缓存诊断**：点击任意会话即可查看逐轮上下文增长曲线与缓存命中率折线，自动标注并支持一键筛选 **`缓存骤降`**、**`静默超时`**、**`中途切模型`**、**`上下文压缩`** 与 **`报错`** 节点。
-- **工具调用 & 思考占比分析**：统计 Top 内置工具 / MCP / 子代理调用频次与关联消耗，并将模型输出拆解为 **思考 (Thinking) / 工具调用参数 / 正文回复**，支持按模型横向对比思考占比。
+- **工具调用 & 思考占比分析**：统计 Top 内置工具 / MCP / 子代理调用频次与关联消耗，并将模型输出拆解为 **思考 (Thinking) / 工具调用参数 / 正文回复**。
 - **Codex 风格 30 天 `Token 活动` 热力图**：支持 **每天点阵 / 每周柱状 / 30 天累计曲线** 三视图，点击任意日期下钻该日 24 小时每小时分布。
-- **主对话 + Subagent 任务树 & 工作区归因**：自动汇总后台 Subagent / Swarm 分片到所属主会话下，按工作区目录统计消耗与缓存命中率，点击任一项目、模型或日期柱条即可联动筛选。
-- **自定义模型参考单价（按模型族去重 & 价格降序）**：内置 Google AI Studio / Anthropic 官方标准参考价，点击顶栏 **「定价」** 即可可视化修改并热生效至 `${PLUGIN_DATA}/pricing.json`。
-- **自动中英双语界面（i18n）**：自动跟随宿主语言 `locale` 切换，并在顶栏提供 `EN / 中文` 一键切换，覆盖完整看板、Context Monitor、内联卡片与 `/context` 秒出 Hook。
+- **主对话 + Subagent 任务树、批量跑批自动折叠与角色筛选**：自动汇总后台 Subagent / Swarm 分片到所属主会话下，并将 ≥3 条同模板批量/评测短会话折叠为可展开的 `批量 ×N` 卡片，支持 `全部 | 主会话 | 子 Agent / 批量` 一键过滤。
+- **自定义模型参考单价 & 自动中英双语（`EN / 中文`）**：内置 Google AI Studio / Anthropic 官方标准参考价，支持面板热改（`${PLUGIN_DATA}/pricing.json`）与全端中英自动适配。
 - **多端来源区分 & 跨 Agent 聚合**：支持按 **Antigravity App / IDE / CLI** 筛选，并自动只读聚合本机 **Claude Code**（`~/.claude/projects`）与 **OpenAI Codex CLI**（`~/.codex/sessions`）账本。
-- **一键复制 Markdown 复盘（`MD`）& 导出 CSV**：支持一键复制当前筛选看板或单会话上下文诊断的 Markdown 摘要，方便直接粘贴到日报、Notion 或飞书。
-- **高性能增量磁盘缓存 + O(1) 轮询**：持久化增量缓存至 `${PLUGIN_DATA}/transcript-cache-v3.json`，未变更时 5 秒轮询 `O(1)` 毫秒级返回。
-- **内置每日 9:00 早报 Automation & `agy` CLI `statusLine`**：自带定时早报任务，并提供 Antigravity CLI（`agy`）底部单行 24-bit 彩色状态栏。
+- **v5 10× 无损 Rollup 缓存 & 28 ms 终端 `statusLine`**：已完成（>6h）历史会话自动压缩为无损聚合桶（`transcript-cache-v5.json`），冷归档子 Agent 跳过冗余 `statSync`（1,250+ 会话冷启仅 **42 ms**、切筛选 **0.46 ms**），并支持 `agy` CLI **28 ms** 极速 24-bit 彩色状态条。
+- **一键复制 Markdown 复盘（`MD`）、CSV 导出 & 每日 9:00 早报 Automation**。
 
 ---
 
@@ -134,6 +146,12 @@ node ~/.gemini/config/plugins/token-tracker/scripts/statusline.mjs --style pill
 
 # 查看当前会话上下文窗口与掉缓存诊断（支持 --lang zh|en）
 node ~/.gemini/config/plugins/token-tracker/scripts/token_stats.mjs --context
+
+# 审计 Turn-0 启动上下文固定开销（Skills / MCP 工具目录 / 常驻规则排行）
+node ~/.gemini/config/plugins/token-tracker/scripts/token_stats.mjs --audit
+
+# 0 Token 本地提取当前会话交接摘要（自动脱敏密钥，开新对话直接粘贴续聊）
+node ~/.gemini/config/plugins/token-tracker/scripts/token_stats.mjs --handoff
 
 # 查看今日各模型消耗（或按客户端/工具来源筛选）
 node ~/.gemini/config/plugins/token-tracker/scripts/token_stats.mjs --today

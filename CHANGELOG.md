@@ -2,6 +2,24 @@
 
 All notable changes to **Token Tracker for Antigravity** are documented in this file.
 
+## [1.5.0] - 2026-11-28
+
+### Added
+- **Turn-0 Startup Context Bloat Audit (`--audit` & Clickable UI Rows)**: Click `Skills Index`, `MCP Tool Catalog`, or `User Rules / GEMINI.md` in either the Context Monitor side panel or Dashboard `Context` tab (or run `--audit`) to expand per-item startup token rankings and pinpoint which skills, MCP servers, or rules consume fixed Turn-0 budget.
+- **Live Prompt Cache TTL Countdown**: Displays a ticking countdown pill (`Cache 3m 42s` → amber `< 60s` → `TTL expired`) in both Context Monitor and Dashboard `Context` tab based on the last model turn and inferred model cache lifetime (`5m` default, `15m` when extended hits are observed).
+- **One-Click Zero-LLM Session Handoff Brief (`Handoff` / `--handoff`)**: Extracts the original goal, recent requests, created/modified files, recent commands, errors (with automatic API key/token secret masking), and latest progress directly from local transcripts (`0` LLM calls, `0` tokens) so you can paste seamlessly into a fresh conversation when context fills up.
+- **Sessions Role Filter & Auto Batch Folding**: Automatically collapses 3+ identical-prefix unparented batch/eval runs into expandable `Batch ×N` cards and adds `All | Main | Sub / Batch` filter pills in the Sessions tab.
+- **One-Line Installers & Release ZIP**: Added `install.sh` (macOS/Linux) and `install.ps1` (Windows PowerShell) plus pre-packaged Release ZIPs for zero-clone installation.
+
+### Performance
+- **Zero-Dependency MCP Apps Frontend Bridge (`-95%` Bundle Size)**: Replaced heavy `@modelcontextprotocol/ext-apps` + `zod` iframe bundles (`304–317 KB × 3`) with a spec-compliant zero-dep `mcp/mcp-app-lite.mjs` client (`8.3 KB / 14.1 KB / 20.8 KB`), cutting Inline Card HTML to `23.6 KB` (`-92.6%`) and Context Monitor HTML to `34.8 KB` (`-89.5%`).
+- **v5 10× Lossless Session Rollup Cache + Cold-Archive Skip-`statSync`**: Completed (>6h) sessions auto-compact into lossless `(date, hour, model)` & `(date, model, tool)` rollups (`transcript-cache-v5.json`, `-73.7%` vs v3), dropping cold 1,250-session scans to **`42 ms`** and rapid filter switches to **`0.46 ms`**, while frozen subagents (>24h) / >7d archives skip redundant `statSync` for `O(active)` scaling.
+- **28 ms `statusLine` via 1 KB `live-status.json` Snapshot**: Validated via 2 `O(1)` `statSync` guards, slashing CLI `statusline.mjs` latency from `100.8 ms` → **`27.7 ms`**.
+- **Incremental Byte-Offset Tail-Reads & IPC Payload Pruning**: Added `readAppendedCompleteLines` (`openSync`/`readSync`), `lightweight: true` stats mode (`8.7 KB` inline card payload), and `compactContextPayload()` (`-66%` Context Monitor IPC payload while keeping 100% of anomaly steps).
+
+### Fixed
+- **Zero-LLM `/context` PreInvocation Hook Reliability**: Worked around an upstream Antigravity runtime bug that silently dropped `PreInvocation` responses containing `systemMessage.metadata.user_markdown`, unwrapped `<USER_REQUEST>` slash-command envelopes, and added `O(1)` transcript tail fallback for structured slash chips — verified 0-LLM instant termination in real Antigravity chats.
+
 ## [1.4.0] - 2026-11-27
 
 ### Added

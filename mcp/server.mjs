@@ -288,7 +288,7 @@ function compactContextPayload(ctx, maxSteps = 120) {
 
 const server = new McpServer({
   name: 'token-tracker-dashboard',
-  version: '1.4.0',
+  version: '1.5.0',
 });
 
 // 1A. Full Dashboard UI Resource (`global` + `aux_pane`)
@@ -676,7 +676,7 @@ registerAppTool(
     title: 'Export Token or Context Markdown',
     description: 'Internal app-only tool to generate a Markdown summary for one-click clipboard copy.',
     inputSchema: {
-      mode: z.enum(['stats', 'context']).optional(),
+      mode: z.enum(['stats', 'context', 'handoff']).optional(),
       lang: z.enum(['zh', 'en']).optional(),
       conversationId: z.string().optional(),
       range: z.string().optional(),
@@ -691,6 +691,13 @@ registerAppTool(
   async (args = {}) => {
     const statsMod = await getStatsModule();
     const lang = args.lang || null;
+    if (args.mode === 'handoff') {
+      const brief = await statsMod.generateSessionHandoffBrief(args.conversationId || null, lang);
+      return {
+        content: [{ type: 'text', text: brief.markdown }],
+        structuredContent: { markdown: brief.markdown, filesCount: brief.filesCount || 0 },
+      };
+    }
     if (args.mode === 'context') {
       const ctx = await statsMod.analyzeConversationContext(args.conversationId || null);
       const markdown = statsMod.renderContextMarkdown(ctx, lang);

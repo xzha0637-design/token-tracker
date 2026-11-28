@@ -218,6 +218,35 @@
       font-variant-numeric: tabular-nums;
     }
     .cm-meta-row strong { color: var(--cm-fg-2); font-weight: 600; }
+    .cm-ttl-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      font-size: 10.5px;
+      font-weight: 600;
+      padding: 1px 7px;
+      border-radius: 999px;
+      font-variant-numeric: tabular-nums;
+      background: color-mix(in srgb, var(--cm-success) 13%, transparent);
+      color: #059669;
+    }
+    :root[data-theme="dark"] .cm-ttl-pill { color: var(--cm-success); }
+    .cm-ttl-pill.warn {
+      background: color-mix(in srgb, var(--cm-warn) 16%, transparent);
+      color: #b45309;
+    }
+    :root[data-theme="dark"] .cm-ttl-pill.warn { color: var(--cm-warn); }
+    .cm-ttl-pill.expired {
+      background: var(--cm-subtle);
+      color: var(--cm-muted);
+      font-weight: 500;
+    }
+    .cm-row.expandable { cursor: pointer; }
+    .cm-caret {
+      font-size: 9px;
+      color: var(--cm-muted);
+      flex: none;
+    }
 
     /* Breakdown List */
     .cm-sec-head {
@@ -460,6 +489,7 @@
       </div>
       <div class="cm-actions">
         <button type="button" class="cm-btn" id="cm-btn-lang" title="Switch EN / 中文">EN</button>
+        <button type="button" class="cm-btn" id="cm-btn-handoff" title="一键打包进度并复制交接 Prompt（开新对话续聊）">交接</button>
         <button type="button" class="cm-btn" id="cm-btn-md" title="复制 Markdown 诊断报告">MD</button>
         <button type="button" class="cm-btn" id="cm-btn-refresh" title="立即刷新">↻</button>
       </div>

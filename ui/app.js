@@ -54,6 +54,7 @@
     contextEtag: null,
     contextData: null,
     contextAnomalyFilter: null,
+    expandedStaticAudit: new Set(),
     etag: null,
     stats: null,
     fallbackCalendar: null,
@@ -76,6 +77,14 @@
     if (mdBtn) mdBtn.title = T('一键复制当前视图 Markdown 复盘', 'Copy current Markdown report');
     const ctxMdBtn = $('btn-ctx-copy-md');
     if (ctxMdBtn) ctxMdBtn.title = T('复制该会话上下文诊断 Markdown', 'Copy session context Markdown');
+    const ctxHoBtn = $('btn-ctx-handoff');
+    if (ctxHoBtn && ctxHoBtn.textContent !== '…' && ctxHoBtn.textContent !== '✓') {
+      ctxHoBtn.textContent = T('交接', 'Handoff');
+      ctxHoBtn.title = T(
+        '一键打包进度并复制交接 Prompt（0 Token 本地提取，开新对话无缝续聊）',
+        'Copy 0-LLM Session Handoff Brief for a fresh chat'
+      );
+    }
 
     // Activity card static labels
     const actTitle = document.querySelector('#activity-card .section-title');
@@ -1818,6 +1827,14 @@
 
     const gaugeBlock = $('ctx-gauge-block');
     if (gaugeBlock) {
+      const ttlInfo = (() => {
+        if (!c.lastCallTsMs) return { text: '', cls: '' };
+        const rem = (c.cacheTtlSec || 300) - Math.max(0, Math.floor((Date.now() - c.lastCallTsMs) / 1000));
+        if (rem <= 0) return { text: T('已过 TTL', 'TTL expired'), cls: ' expired' };
+        const m = Math.floor(rem / 60);
+        const s = String(rem % 60).padStart(2, '0');
+        return { text: T(`缓存保鲜 ${m}m ${s}s`, `Cache ${m}m ${s}s`), cls: rem < 60 ? ' warn' : '' };
+      })();
       gaugeBlock.innerHTML = `
         <div class="ctx-gauge-top">
           <div class="ctx-gauge-nums">
@@ -1828,6 +1845,7 @@
         </div>
         <div class="ctx-stacked-track" id="ctx-stacked-track">${segsHtml}</div>
         <div class="ctx-meta-strip">
+          ${ttlInfo.text ? `<span id="ctx-ttl-pill" class="ctx-ttl-pill${ttlInfo.cls}">${escapeHtml(ttlInfo.text)}</span><span>·</span>` : ''}
           <span>${T('原生窗口', 'Native')} <strong>${fmtShortTok(c.apiWindow)}</strong></span>
           <span>·</span>
           <span>${T('最新命中', 'Hit')} <strong>${fmtPct(c.latestCacheHitRate)}</strong></span>
@@ -1864,14 +1882,38 @@
       });
     }
 
-    // Breakdown list + expandable active tool-result pills
+    // Breakdown list + expandable active tool-result & Turn-0 startup audit pills
     const bdEl = $('ctx-breakdown-list');
     if (bdEl) {
       const items = (data.breakdown || []).filter((b) => b.tokens > 0 || b.key === 'user_rules');
       const topTools = Array.isArray(data.activeToolBreakdown) ? data.activeToolBreakdown : [];
+      const audit = data.staticAudit || {};
+      const auditChipsFor = (key) => {
+        if (key === 'skills' && Array.isArray(audit.skills) && audit.skills.length > 0) {
+          return audit.skills.slice(0, 10).map(
+            (s) =>
+              `<span class="ctx-tool-pill" title="${escapeHtml(s.source)} · ${T('完整文档约', 'full')} ${fmtShortTok(s.fullFileTokens)} tok">${escapeHtml(s.name)} ${fmtShortTok(s.tokens)}</span>`
+          );
+        }
+        if (key === 'mcp_catalog' && Array.isArray(audit.mcpServers) && audit.mcpServers.length > 0) {
+          return audit.mcpServers.slice(0, 10).map(
+            (m) =>
+              `<span class="ctx-tool-pill" title="${m.toolCount} ${T('个工具', 'tools')}">${escapeHtml(m.name)} (${m.toolCount}) ${fmtShortTok(m.tokens)}</span>`
+          );
+        }
+        if (key === 'user_rules' && Array.isArray(audit.rules) && audit.rules.length > 0) {
+          return audit.rules.slice(0, 10).map(
+            (r) => `<span class="ctx-tool-pill" title="${escapeHtml(r.scope)}">${escapeHtml(r.name)} ${fmtShortTok(r.tokens)}</span>`
+          );
+        }
+        return [];
+      };
       bdEl.innerHTML = items
         .map((b) => {
           const lbl = state.lang === 'en' ? CAT_LABELS_EN[b.key] || b.label : b.label;
+          const aChips = auditChipsFor(b.key);
+          const isExpandable = aChips.length > 0;
+          const isOpen = isExpandable && state.expandedStaticAudit.has(b.key);
           let bloatHtml = '';
           if (b.key === 'tool_results' && topTools.length > 0) {
             bloatHtml = `<div class="ctx-tool-bloat">${topTools
@@ -1881,13 +1923,16 @@
                   `<span class="ctx-tool-pill" title="${t.count}x · ${fmtPct(t.shareOfContext)}">${escapeHtml(t.name)} ${fmtShortTok(t.tokens)}</span>`
               )
               .join('')}</div>`;
+          } else if (isOpen) {
+            bloatHtml = `<div class="ctx-tool-bloat">${aChips.join('')}</div>`;
           }
           return `
-            <div class="ctx-bd-row">
+            <div class="ctx-bd-row${isExpandable ? ' is-expandable' : ''}"${isExpandable ? ` data-audit-key="${b.key}" title="${T('点击展开/收起启动上下文膨胀明细', 'Click to expand startup context audit')}"` : ''}>
               <div class="ctx-bd-left">
                 <span class="swatch" style="background:${b.color}"></span>
                 <span class="ctx-bd-name">${escapeHtml(lbl)}</span>
                 ${b.estimated ? `<span class="ctx-est-badge">${T('估算', 'est.')}</span>` : ''}
+                ${isExpandable ? `<span class="section-hint" style="font-size:10px">${isOpen ? '▾' : '▸'}</span>` : ''}
               </div>
               <div class="ctx-bd-right">
                 <strong>${fmtShortTok(b.tokens)}</strong>
@@ -1898,6 +1943,14 @@
           `;
         })
         .join('');
+      bdEl.querySelectorAll('.ctx-bd-row[data-audit-key]').forEach((row) => {
+        row.addEventListener('click', () => {
+          const k = row.dataset.auditKey;
+          if (state.expandedStaticAudit.has(k)) state.expandedStaticAudit.delete(k);
+          else state.expandedStaticAudit.add(k);
+          renderContextInspector(data);
+        });
+      });
     }
 
     renderContextCurve(data);
@@ -2875,6 +2928,29 @@
     }
   });
 
+  $('btn-ctx-handoff')?.addEventListener('click', async () => {
+    const btn = $('btn-ctx-handoff');
+    if (!btn || !window.__TOKEN_TRACKER_MCP__?.copyMarkdown) return;
+    const prev = T('交接', 'Handoff');
+    btn.textContent = '…';
+    try {
+      const ok = await window.__TOKEN_TRACKER_MCP__.copyMarkdown({
+        mode: 'handoff',
+        lang: state.lang,
+        conversationId: state.contextData?.conversationId || state.contextConvId || undefined,
+      });
+      if (ok) {
+        btn.textContent = '✓';
+        setTimeout(() => {
+          btn.textContent = T('交接', 'Handoff');
+        }, 1500);
+        return;
+      }
+    } finally {
+      if (btn.textContent === '…') btn.textContent = prev;
+    }
+  });
+
   $('btn-ctx-copy-md')?.addEventListener('click', async () => {
     const btn = $('btn-ctx-copy-md');
     if (!btn || !window.__TOKEN_TRACKER_MCP__?.copyMarkdown) return;
@@ -2968,6 +3044,23 @@
   });
 
   fetchStats({ force: true });
+  setInterval(() => {
+    if (document.hidden || state.tab !== 'context') return;
+    const c = state.contextData?.context;
+    const pill = $('ctx-ttl-pill');
+    if (!c?.lastCallTsMs || !pill) return;
+    const rem = (c.cacheTtlSec || 300) - Math.max(0, Math.floor((Date.now() - c.lastCallTsMs) / 1000));
+    pill.classList.remove('warn', 'expired');
+    if (rem <= 0) {
+      pill.classList.add('expired');
+      pill.textContent = T('已过 TTL', 'TTL expired');
+    } else {
+      if (rem < 60) pill.classList.add('warn');
+      const m = Math.floor(rem / 60);
+      const s = String(rem % 60).padStart(2, '0');
+      pill.textContent = T(`缓存保鲜 ${m}m ${s}s`, `Cache ${m}m ${s}s`);
+    }
+  }, 1000);
   state.pollTimer = setInterval(() => {
     if (!document.hidden) {
       fetchStats();

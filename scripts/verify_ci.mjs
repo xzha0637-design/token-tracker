@@ -191,6 +191,18 @@ try {
   assert.equal(ctxJson.anomalyCounts.cache_drop, 1);
   assert.equal(ctxJson.anomalyCounts.compaction, 1);
   assert.equal(ctxJson.anomalyCounts.error, 1);
+  assert.ok(ctxJson.context.cacheTtlSec >= 300, 'Expected cacheTtlSec metadata');
+  assert.ok(ctxJson.context.lastCallTsMs > 0, 'Expected lastCallTsMs for TTL countdown');
+  assert.ok(ctxJson.staticAudit && Array.isArray(ctxJson.staticAudit.skills), 'Expected staticAudit breakdown');
+
+  // Test --audit and --handoff CLI commands (including secret masking)
+  const auditJson = JSON.parse(
+    execFileSync('node', [join(ROOT, 'scripts/token_stats.mjs'), '--audit', '--json'], { env, encoding: 'utf8' })
+  );
+  assert.ok(auditJson.totals && typeof auditJson.totals.totalStartupTokens === 'number', 'Expected --audit totals');
+
+  const handoffEn = execFileSync('node', [join(ROOT, 'scripts/token_stats.mjs'), '--handoff', convId, '--lang', 'en'], { env, encoding: 'utf8' });
+  assert.ok(handoffEn.includes('Session Snapshot') && handoffEn.includes('Inspect repo structure'), 'Expected English handoff brief');
 
   const mdEn = execFileSync('node', [join(ROOT, 'scripts/token_stats.mjs'), '--context', convId, '--lang', 'en'], { env, encoding: 'utf8' });
   assert.ok(mdEn.includes('Context Window Analysis'), 'Expected English context markdown');
@@ -434,6 +446,12 @@ try {
     arguments: { mode: 'context', lang: 'en', conversationId: convId },
   });
   assert.ok(mdExport.result.structuredContent.markdown.includes('Context Window Analysis'));
+
+  const handoffExport = await call('tools/call', {
+    name: 'export_token_markdown',
+    arguments: { mode: 'handoff', lang: 'en', conversationId: convId },
+  });
+  assert.ok(handoffExport.result.structuredContent.markdown.includes('Session Snapshot'));
 
   const ctx1 = await call('tools/call', {
     name: 'get_conversation_context',

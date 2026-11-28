@@ -2993,8 +2993,9 @@ function scanLocalStaticContext(workspacePath = '') {
   let skillsChars = 0;
   let skillsCount = 0;
   const seenSkillNames = new Set();
+  const skillItems = [];
 
-  const scanSkillsRoot = (dir) => {
+  const scanSkillsRoot = (dir, sourceLabel) => {
     if (!dir || !existsSync(dir)) return;
     let entries = [];
     try {
@@ -3014,44 +3015,64 @@ function scanLocalStaticContext(workspacePath = '') {
       const sName = (nameMatch ? nameMatch[1].trim() : e.name).replace(/^["']|["']$/g, '');
       if (seenSkillNames.has(sName)) continue;
       seenSkillNames.add(sName);
-      skillsChars += fm.length + skillFile.length + 14;
+      const itemChars = fm.length + skillFile.length + 14;
+      skillsChars += itemChars;
       skillsCount += 1;
+      skillItems.push({
+        name: sName,
+        source: sourceLabel,
+        chars: itemChars,
+        tokens: Math.ceil(itemChars / 3.8),
+        fullFileTokens: Math.ceil(raw.length / 3.8),
+      });
     }
   };
 
   if (workspacePath) {
     for (const sub of ['.agents', '.agent', '_agents', '_agent']) {
-      scanSkillsRoot(join(workspacePath, sub, 'skills'));
+      scanSkillsRoot(join(workspacePath, sub, 'skills'), 'workspace');
     }
   }
-  scanSkillsRoot(join(cfgDir, 'skills'));
+  scanSkillsRoot(join(cfgDir, 'skills'), 'global');
+  scanSkillsRoot(join(home, '.agents', 'skills'), 'user:.agents');
+  scanSkillsRoot(join(agyDir, 'skills'), 'global');
   const pluginsDir = join(cfgDir, 'plugins');
   if (existsSync(pluginsDir)) {
     try {
       for (const p of readdirSync(pluginsDir, { withFileTypes: true })) {
-        if (p.isDirectory()) scanSkillsRoot(join(pluginsDir, p.name, 'skills'));
+        if (p.isDirectory()) scanSkillsRoot(join(pluginsDir, p.name, 'skills'), `plugin:${p.name}`);
       }
     } catch {}
   }
-  scanSkillsRoot(join(agyDir, 'builtin', 'skills'));
+  scanSkillsRoot(join(agyDir, 'builtin', 'skills'), 'builtin');
 
   // 2. MCP server tool catalog injected into <mcp_servers>
   let mcpChars = 0;
   let mcpServersCount = 0;
   let mcpToolsCount = 0;
+  const mcpItems = [];
   const mcpDir = join(agyDir, 'mcp');
   if (existsSync(mcpDir)) {
     try {
       for (const s of readdirSync(mcpDir, { withFileTypes: true })) {
         if (!s.isDirectory()) continue;
         mcpServersCount += 1;
-        mcpChars += s.name.length + 24;
+        let srvChars = s.name.length + 24;
+        let srvTools = 0;
         for (const f of readdirSync(join(mcpDir, s.name))) {
           if (f.endsWith('.json')) {
             mcpToolsCount += 1;
-            mcpChars += f.length + 2;
+            srvTools += 1;
+            srvChars += f.length + 2;
           }
         }
+        mcpChars += srvChars;
+        mcpItems.push({
+          name: s.name,
+          toolCount: srvTools,
+          chars: srvChars,
+          tokens: Math.ceil(srvChars / 3.8),
+        });
       }
     } catch {}
   }
@@ -3059,34 +3080,54 @@ function scanLocalStaticContext(workspacePath = '') {
   // 3. Always-on User Rules (GEMINI.md, AGENTS.md, rules/*.md)
   let rulesChars = 0;
   let rulesCount = 0;
-  const addRuleFile = (p) => {
+  const ruleItems = [];
+  const addRuleFile = (p, scope) => {
     if (!p || !existsSync(p)) return;
     const txt = readFileSafe(p);
     if (txt.trim()) {
       rulesChars += txt.length;
       rulesCount += 1;
+      ruleItems.push({
+        name: basename(p),
+        scope,
+        chars: txt.length,
+        tokens: Math.ceil(txt.length / 3.4),
+      });
     }
   };
-  const scanRulesDir = (dir) => {
+  const scanRulesDir = (dir, scope) => {
     if (!dir || !existsSync(dir)) return;
     try {
       for (const e of readdirSync(dir, { withFileTypes: true })) {
         if (e.isFile() && e.name.endsWith('.md')) {
-          addRuleFile(join(dir, e.name));
+          addRuleFile(join(dir, e.name), scope);
         }
       }
     } catch {}
   };
-  addRuleFile(join(home, '.gemini', 'GEMINI.md'));
-  addRuleFile(join(home, '.gemini', 'AGENTS.md'));
-  scanRulesDir(join(cfgDir, 'rules'));
+  addRuleFile(join(home, '.gemini', 'GEMINI.md'), 'global');
+  addRuleFile(join(home, '.gemini', 'AGENTS.md'), 'global');
+  scanRulesDir(join(cfgDir, 'rules'), 'global');
+  scanRulesDir(join(home, '.agents', 'rules'), 'user:.agents');
+  scanRulesDir(join(agyDir, 'rules'), 'global');
+  if (existsSync(pluginsDir)) {
+    try {
+      for (const p of readdirSync(pluginsDir, { withFileTypes: true })) {
+        if (p.isDirectory()) scanRulesDir(join(pluginsDir, p.name, 'rules'), `plugin:${p.name}`);
+      }
+    } catch {}
+  }
   if (workspacePath) {
-    addRuleFile(join(workspacePath, 'GEMINI.md'));
-    addRuleFile(join(workspacePath, 'AGENTS.md'));
+    addRuleFile(join(workspacePath, 'GEMINI.md'), 'workspace');
+    addRuleFile(join(workspacePath, 'AGENTS.md'), 'workspace');
     for (const sub of ['.agents', '.agent', '_agents', '_agent']) {
-      scanRulesDir(join(workspacePath, sub, 'rules'));
+      scanRulesDir(join(workspacePath, sub, 'rules'), 'workspace');
     }
   }
+
+  skillItems.sort((a, b) => b.tokens - a.tokens);
+  mcpItems.sort((a, b) => b.tokens - a.tokens);
+  ruleItems.sort((a, b) => b.tokens - a.tokens);
 
   const data = {
     skillsTokens: Math.ceil(skillsChars / 3.8),
@@ -3096,9 +3137,115 @@ function scanLocalStaticContext(workspacePath = '') {
     mcpToolsCount,
     rulesTokens: Math.ceil(rulesChars / 3.4),
     rulesCount,
+    audit: {
+      skills: skillItems.slice(0, 15),
+      mcpServers: mcpItems.slice(0, 12),
+      rules: ruleItems.slice(0, 12),
+    },
   };
   staticContextCache.set(key, { loadedAt: now, data });
   return data;
+}
+
+export function auditStaticContext(workspacePath = '') {
+  const res = scanLocalStaticContext(workspacePath);
+  return {
+    workspacePath: workspacePath || '',
+    totals: {
+      skillsTokens: res.skillsTokens,
+      skillsCount: res.skillsCount,
+      mcpTokens: res.mcpTokens,
+      mcpServersCount: res.mcpServersCount,
+      mcpToolsCount: res.mcpToolsCount,
+      rulesTokens: res.rulesTokens,
+      rulesCount: res.rulesCount,
+      totalStartupTokens: res.skillsTokens + res.mcpTokens + res.rulesTokens,
+    },
+    skills: res.audit.skills,
+    mcpServers: res.audit.mcpServers,
+    rules: res.audit.rules,
+  };
+}
+
+export function renderStaticAuditMarkdown(audit, langOpt = null) {
+  const lang = resolveLang(langOpt);
+  const t = audit.totals;
+  const lines = [];
+  if (lang === 'en') {
+    lines.push('# Startup Context Bloat Audit (Turn-0 Fixed Overhead)');
+    lines.push(
+      `Total measured customization overhead: **~${fmtNum(t.totalStartupTokens)} tokens** (${t.skillsCount} skills · ${t.mcpServersCount} MCP servers / ${t.mcpToolsCount} tools · ${t.rulesCount} rules)`
+    );
+    lines.push('');
+    lines.push('## Top Skills Index Overhead');
+    if (audit.skills.length === 0) {
+      lines.push('_No local skills detected._');
+    } else {
+      lines.push('| Skill | Source | Startup Index Est. | Full SKILL.md Est. |');
+      lines.push('| :--- | :--- | ---: | ---: |');
+      for (const s of audit.skills.slice(0, 12)) {
+        lines.push(`| \`${s.name}\` | ${s.source} | **${fmtNum(s.tokens)}** tok | ${fmtNum(s.fullFileTokens)} tok |`);
+      }
+    }
+    lines.push('');
+    lines.push('## MCP Tool Catalog Overhead');
+    if (audit.mcpServers.length === 0) {
+      lines.push('_No MCP servers detected._');
+    } else {
+      lines.push('| MCP Server | Tools | Startup Catalog Est. |');
+      lines.push('| :--- | ---: | ---: |');
+      for (const m of audit.mcpServers) {
+        lines.push(`| \`${m.name}\` | ${m.toolCount} | **${fmtNum(m.tokens)}** tok |`);
+      }
+    }
+    if (audit.rules.length > 0) {
+      lines.push('');
+      lines.push('## Always-On Rules / GEMINI.md');
+      lines.push('| Rule File | Scope | Est. Tokens |');
+      lines.push('| :--- | :--- | ---: |');
+      for (const r of audit.rules) {
+        lines.push(`| \`${r.name}\` | ${r.scope} | **${fmtNum(r.tokens)}** tok |`);
+      }
+    }
+    return lines.join('\n');
+  }
+
+  lines.push('# 启动上下文膨胀审计（Turn-0 固定开销）');
+  lines.push(
+    `本地扩展/规则合计固定开销：**约 ${fmtNum(t.totalStartupTokens)} tokens**（${t.skillsCount} 个 Skill · ${t.mcpServersCount} 个 MCP 服务 / ${t.mcpToolsCount} 工具 · ${t.rulesCount} 份常驻规则）`
+  );
+  lines.push('');
+  lines.push('## Skills 索引开销 Top');
+  if (audit.skills.length === 0) {
+    lines.push('_未检测到本地 Skill。_');
+  } else {
+    lines.push('| Skill 名称 | 来源 | 首轮索引估算 | 完整文档估算 |');
+    lines.push('| :--- | :--- | ---: | ---: |');
+    for (const s of audit.skills.slice(0, 12)) {
+      lines.push(`| \`${s.name}\` | ${s.source} | **${fmtNum(s.tokens)}** tok | ${fmtNum(s.fullFileTokens)} tok |`);
+    }
+  }
+  lines.push('');
+  lines.push('## MCP 工具列表开销');
+  if (audit.mcpServers.length === 0) {
+    lines.push('_未检测到 MCP 服务。_');
+  } else {
+    lines.push('| MCP 服务 | 工具数 | 首轮目录估算 |');
+    lines.push('| :--- | ---: | ---: |');
+    for (const m of audit.mcpServers) {
+      lines.push(`| \`${m.name}\` | ${m.toolCount} | **${fmtNum(m.tokens)}** tok |`);
+    }
+  }
+  if (audit.rules.length > 0) {
+    lines.push('');
+    lines.push('## 常驻规则 / GEMINI.md');
+    lines.push('| 规则文件 | 作用域 | 估算 Token |');
+    lines.push('| :--- | :--- | ---: |');
+    for (const r of audit.rules) {
+      lines.push(`| \`${r.name}\` | ${r.scope} | **${fmtNum(r.tokens)}** tok |`);
+    }
+  }
+  return lines.join('\n');
 }
 
 function formatTimeShort(iso) {
@@ -3884,6 +4031,17 @@ export async function analyzeConversationContext(targetConvId = null, options = 
 
   const finalizedTotals = finalizeBucket(sessionTotals);
 
+  // Infer Prompt Cache TTL: default 300s (5m); upgrade to 900s (15m) if this session observed a >=50% hit after >=6m idle
+  let cacheTtlSec = 300;
+  for (const s of steps) {
+    if (s.type === 'PLANNER_RESPONSE' && s.gapSec >= 360 && s.gapSec <= 1200 && s.cacheHitRate >= 0.5) {
+      cacheTtlSec = 900;
+      break;
+    }
+  }
+  const lastCallAt = prevPlanner?.createdAt || '';
+  const lastCallTsMs = lastCallAt ? Date.parse(lastCallAt) || 0 : 0;
+
   const result = {
     found: true,
     etag,
@@ -3918,8 +4076,12 @@ export async function analyzeConversationContext(targetConvId = null, options = 
       latestInputTokens: prevPlanner?.inputTokens || 0,
       latestCacheReadTokens: prevPlanner?.cacheReadTokens || 0,
       latestOutputTokens: prevPlanner?.outputTokens || 0,
+      lastCallAt,
+      lastCallTsMs,
+      cacheTtlSec,
     },
     breakdown,
+    staticAudit: localStatic.audit || { skills: [], mcpServers: [], rules: [] },
     activeToolBreakdown,
     sessionTotals: finalizedTotals,
     sessionTools,
@@ -3952,6 +4114,210 @@ const CAT_LABELS_EN = {
   user_rules: 'User Rules / GEMINI.md',
   errors: 'Error Messages',
 };
+
+function maskSecrets(text) {
+  if (!text || typeof text !== 'string') return '';
+  return text
+    .replace(/\b(sk-[a-zA-Z0-9_-]{12,}|AIza[0-9A-Za-z_-]{20,}|gh[pousr]_[A-Za-z0-9_]{20,}|xox[baprs]-[0-9A-Za-z-]{10,})\b/g, '[REDACTED_SECRET]')
+    .replace(/(Bearer\s+)[A-Za-z0-9._~+/=-]{16,}/gi, '$1[REDACTED]')
+    .replace(/((?:api[_-]?key|token|secret|password)\s*[=:]\s*['"]?)[^\s'",;]{8,}/gi, '$1[REDACTED]');
+}
+
+function unquoteArg(val) {
+  const s = String(val ?? '').trim();
+  if ((s.startsWith('"') && s.endsWith('"')) || (s.startsWith("'") && s.endsWith("'"))) {
+    try {
+      return JSON.parse(s);
+    } catch {
+      return s.slice(1, -1);
+    }
+  }
+  return s;
+}
+
+/**
+ * Generate a 0-LLM, secret-masked Session Handoff Brief directly from local transcript logs
+ * so users can paste progress into a fresh conversation when context fills up.
+ */
+export async function generateSessionHandoffBrief(targetConvId = null, langOpt = null) {
+  const lang = resolveLang(langOpt);
+  const ctx = await analyzeConversationContext(targetConvId, { skipRecentList: true });
+  if (!ctx || !ctx.found) {
+    return {
+      found: false,
+      markdown: lang === 'en' ? 'No conversation transcript found to pack.' : '未找到可打包交接的本地对话日志。',
+    };
+  }
+
+  // Locate transcript path for direct extraction of user requests, edited files, commands & latest reply
+  let readPath = null;
+  for (const appDir of findAntigravityAppDirs()) {
+    const logsDir = join(appDir, 'brain', ctx.conversationId, '.system_generated', 'logs');
+    const fullP = join(logsDir, 'transcript_full.jsonl');
+    const compactP = join(logsDir, 'transcript.jsonl');
+    if (existsSync(fullP)) {
+      readPath = fullP;
+      break;
+    }
+    if (existsSync(compactP)) {
+      readPath = compactP;
+      break;
+    }
+  }
+
+  const parsed = readPath ? parseContextLinesIncremental(readPath) : [];
+  const userRequests = [];
+  const modifiedFiles = new Set();
+  const recentCommands = [];
+  const recentErrors = [];
+  let latestReply = '';
+  let latestCheckpoint = '';
+  const wsPrefix = ctx.workspacePath ? ctx.workspacePath.replace(/[/\\]+$/, '') + '/' : '';
+
+  const cleanRel = (p) => {
+    const u = unquoteArg(p);
+    if (!u) return '';
+    return wsPrefix && u.startsWith(wsPrefix) ? u.slice(wsPrefix.length) : u;
+  };
+
+  for (const obj of parsed) {
+    if (obj.type === 'USER_INPUT' && typeof obj.content === 'string') {
+      const m = /<USER_REQUEST>([\s\S]*?)<\/USER_REQUEST>/i.exec(obj.content);
+      const text = (m ? m[1] : obj.content).replace(/\s+/g, ' ').trim();
+      if (text && !/^\/(?:context|ctx|compact)\b/i.test(text)) {
+        userRequests.push(maskSecrets(text).slice(0, 220));
+      }
+    } else if (obj.type === 'CHECKPOINT' && typeof obj.content === 'string') {
+      latestCheckpoint = maskSecrets(obj.content.trim()).slice(0, 600);
+    } else if (obj.type === 'ERROR_MESSAGE') {
+      const errRaw =
+        (typeof obj.error === 'string' ? obj.error : obj.error?.message || '') ||
+        (typeof obj.content === 'string' ? obj.content : '');
+      const clean = maskSecrets(errRaw.replace(/\s+/g, ' ').trim()).slice(0, 180);
+      if (clean) recentErrors.push(clean);
+    } else if (obj.type === 'PLANNER_RESPONSE') {
+      if (typeof obj.content === 'string' && obj.content.trim()) {
+        latestReply = maskSecrets(obj.content.trim());
+      }
+      if (Array.isArray(obj.tool_calls)) {
+        for (const tc of obj.tool_calls) {
+          const name = String(tc?.name || '');
+          const args = tc?.args || {};
+          if (
+            ['edit_file', 'write_file', 'replace_file_content', 'multi_replace_file_content', 'create_file'].includes(
+              name
+            )
+          ) {
+            const p = cleanRel(args.Path || args.TargetFile || args.path || '');
+            if (p) {
+              modifiedFiles.delete(p);
+              modifiedFiles.add(p);
+            }
+          } else if (name === 'run_command') {
+            const cmd = maskSecrets(unquoteArg(args.CommandLine || args.command || '').replace(/\s+/g, ' ').trim());
+            if (cmd) recentCommands.push(cmd.slice(0, 140));
+          }
+        }
+      }
+    }
+  }
+
+  const firstGoal = userRequests[0] || ctx.title;
+  const tailReqs = userRequests.length > 1 ? userRequests.slice(-3) : [];
+  const filesList = [...modifiedFiles].slice(-20);
+  const cmdsList = recentCommands.slice(-6);
+  const errsList = recentErrors.slice(-3);
+  const c = ctx.context;
+  const pct = (c.usedRatio * 100).toFixed(1);
+
+  const lines = [];
+  if (lang === 'en') {
+    lines.push(`Please continue our work from previous session \`${ctx.conversationId.slice(0, 8)}\` (${ctx.title}).`);
+    lines.push('');
+    lines.push('## Session Snapshot');
+    lines.push(
+      `- **Project**: ${ctx.workspaceName || '(global)'} · **Model**: ${ctx.modelDisplayName} · **Context**: ${fmtShort(c.currentTokens)} / ${fmtShort(c.effectiveLimit)} (${pct}%)`
+    );
+    lines.push(`- **Original Goal**: ${firstGoal}`);
+    if (tailReqs.length > 0) {
+      lines.push('');
+      lines.push('## Most Recent Requests');
+      for (const r of tailReqs) lines.push(`- ${r}`);
+    }
+    if (filesList.length > 0) {
+      lines.push('');
+      lines.push('## Files Created / Modified');
+      for (const f of filesList) lines.push(`- \`${f}\``);
+    }
+    if (cmdsList.length > 0) {
+      lines.push('');
+      lines.push('## Recent Commands Run');
+      for (const cmd of cmdsList) lines.push(`- \`${cmd}\``);
+    }
+    if (errsList.length > 0) {
+      lines.push('');
+      lines.push('## Recent Errors to Watch');
+      for (const e of errsList) lines.push(`- ${e}`);
+    }
+    if (latestReply) {
+      lines.push('');
+      lines.push('## Latest Completed Progress');
+      lines.push(latestReply.length > 700 ? latestReply.slice(0, 700) + '…' : latestReply);
+    } else if (latestCheckpoint) {
+      lines.push('');
+      lines.push('## Last Compaction Summary');
+      lines.push(latestCheckpoint);
+    }
+    lines.push('');
+    lines.push('Please review the current workspace state and confirm next steps before making further edits.');
+  } else {
+    lines.push(`请承接上一个会话 \`${ctx.conversationId.slice(0, 8)}\`（${ctx.title}）的进度继续推进：`);
+    lines.push('');
+    lines.push('## 会话快照');
+    lines.push(
+      `- **项目**：${ctx.workspaceName || '全局'} · **模型**：${ctx.modelDisplayName} · **原上下文水位**：${fmtShort(c.currentTokens)} / ${fmtShort(c.effectiveLimit)}（${pct}%）`
+    );
+    lines.push(`- **初始目标**：${firstGoal}`);
+    if (tailReqs.length > 0) {
+      lines.push('');
+      lines.push('## 最近指令');
+      for (const r of tailReqs) lines.push(`- ${r}`);
+    }
+    if (filesList.length > 0) {
+      lines.push('');
+      lines.push('## 已修改 / 创建的关键文件');
+      for (const f of filesList) lines.push(`- \`${f}\``);
+    }
+    if (cmdsList.length > 0) {
+      lines.push('');
+      lines.push('## 最近执行的命令');
+      for (const cmd of cmdsList) lines.push(`- \`${cmd}\``);
+    }
+    if (errsList.length > 0) {
+      lines.push('');
+      lines.push('## 近期需关注的报错');
+      for (const e of errsList) lines.push(`- ${e}`);
+    }
+    if (latestReply) {
+      lines.push('');
+      lines.push('## 上一轮最新进展');
+      lines.push(latestReply.length > 700 ? latestReply.slice(0, 700) + '…' : latestReply);
+    } else if (latestCheckpoint) {
+      lines.push('');
+      lines.push('## 最近压缩摘要');
+      lines.push(latestCheckpoint);
+    }
+    lines.push('');
+    lines.push('请先核对当前工作区文件状态，再继续下一步。');
+  }
+
+  return {
+    found: true,
+    conversationId: ctx.conversationId,
+    filesCount: filesList.length,
+    markdown: lines.join('\n'),
+  };
+}
 
 export function renderContextMarkdown(ctx, langOpt = null) {
   const lang = resolveLang(langOpt);
@@ -4576,6 +4942,9 @@ async function main() {
     dailyDigest: false,
     contextMode: false,
     contextConvId: null,
+    auditMode: false,
+    handoffMode: false,
+    handoffConvId: null,
     statusLine: false,
     style: 'pill',
     noColor: false,
@@ -4604,6 +4973,13 @@ async function main() {
       if (args[i + 1] && !args[i + 1].startsWith('-')) {
         opts.contextConvId = args[++i];
       }
+    } else if (a === '--audit') {
+      opts.auditMode = true;
+    } else if (a === '--handoff') {
+      opts.handoffMode = true;
+      if (args[i + 1] && !args[i + 1].startsWith('-')) {
+        opts.handoffConvId = args[++i];
+      }
     } else if (a === '--all') {
       opts.days = null;
       opts.date = null;
@@ -4628,6 +5004,8 @@ Options:
   --yesterday             Show yesterday's usage (local timezone)
   --daily-digest          Generate yesterday's daily digest with day-over-day comparison & top sessions
   --context [id]          Analyze context window breakdown & cache-drop forensics
+  --audit                 Audit Turn-0 startup context overhead (Skills, MCP catalogs, Rules)
+  --handoff [id]          Generate a 0-LLM secret-masked Session Handoff Brief for a new chat
   --statusline            Output single-line ANSI statusLine for Antigravity CLI (agy)
   --style pill|bar|compact Status line visual preset (default: pill)
   --no-color              Disable ANSI color codes in --statusline
@@ -4670,6 +5048,26 @@ Options:
           lang: opts.lang,
         })
       );
+    }
+    return;
+  }
+
+  if (opts.auditMode) {
+    const audit = auditStaticContext(process.cwd());
+    if (opts.format === 'json') {
+      console.log(JSON.stringify(audit, null, 2));
+    } else {
+      console.log(renderStaticAuditMarkdown(audit, opts.lang));
+    }
+    return;
+  }
+
+  if (opts.handoffMode) {
+    const brief = await generateSessionHandoffBrief(opts.handoffConvId, opts.lang);
+    if (opts.format === 'json') {
+      console.log(JSON.stringify(brief, null, 2));
+    } else {
+      console.log(brief.markdown);
     }
     return;
   }

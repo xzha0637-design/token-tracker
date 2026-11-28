@@ -48,46 +48,57 @@ When running multi-model workflows and parallel subagents in Antigravity, it's h
 
 | Surface | How to Open | Best For |
 | :--- | :--- | :--- |
-| **🖥️ Left Sidebar Full Page** (`global`) | Left sidebar → **Plugins → Token Tracker** | Wide 2-column analytics, Context Forensics, Tools & Thinking share, Workspaces |
-| **🧭 Chat Side Panel Context Monitor** (`aux_pane`) | Side panel **`+` → Context Monitor** (pin beside Chat) | Watching current conversation's remaining context, 10-category breakdown & cache drops live while chatting |
-| **💬 Instant `/context` & Interactive Cards** (`hook` + `inline`) | Type **`/context`** (~70 ms, 0 LLM calls, 0 tokens!) or **`/context card`** / **`/token-usage`** right in chat | Instant local context breakdown without waiting for the model, or full interactive HTML chart cards on demand |
+| **🖥️ Left Sidebar Full Page** (`global`) | Left sidebar → **Plugins → Token Tracker** | Wide 2-column analytics, Context Forensics, Startup Bloat Audit, Tools & Thinking share, Workspaces |
+| **🧭 Chat Side Panel Context Monitor** (`aux_pane`) | Side panel **`+` → Context Monitor** (pin beside Chat) | Live remaining context, Prompt Cache TTL countdown, clickable Turn-0 bloat audit, and 1-click Session Handoff |
+| **💬 Instant `/context` & Interactive Cards** (`hook` + `inline`) | Type **`/context`** (~45 ms, 0 LLM calls, 0 thinking!) or **`/context card`** / **`/token-usage`** right in chat | Instant local context breakdown without invoking the model, or lean interactive HTML chart cards on demand |
 
 ---
 
 ## 🚀 Quick Install (Zero `npm install`)
 
-Pre-bundled pure JavaScript runtime (`< 1 MB`) works immediately on **macOS, Linux, and Windows**:
+Pre-bundled pure JavaScript runtime (iframe bridges **8–21 KB**, zero external deps) works immediately on **macOS, Linux, and Windows**:
 
-### Option 1: Antigravity CLI (Recommended)
+### Option 1: One-Line Terminal Installer (No Clone Needed)
+
+**macOS / Linux:**
 
 ```bash
-agy plugin install https://github.com/xzha0637-design/token-tracker
+curl -fsSL https://raw.githubusercontent.com/xzha0637-design/token-tracker/main/install.sh | bash
 ```
 
-### Option 2: Direct Git Clone (Antigravity App)
+**Windows (PowerShell):**
+
+```powershell
+irm https://raw.githubusercontent.com/xzha0637-design/token-tracker/main/install.ps1 | iex
+```
+
+### Option 2: Antigravity CLI (`agy`) or Direct Git Clone
 
 ```bash
+# Via Antigravity CLI
+agy plugin install https://github.com/xzha0637-design/token-tracker
+
+# Or direct git clone
 git clone https://github.com/xzha0637-design/token-tracker.git ~/.gemini/config/plugins/token-tracker
 ```
 
-> Antigravity automatically discovers global plugins under `~/.gemini/config/plugins/` and starts `token-tracker_dashboard` immediately — click **Plugins → Token Tracker** in the left sidebar to open.
+> Or download [`token-tracker-v1.5.0.zip`](https://github.com/xzha0637-design/token-tracker/releases/latest) and extract it to `~/.gemini/config/plugins/token-tracker`. Antigravity automatically discovers global plugins under `~/.gemini/config/plugins/` — open **Plugins → Token Tracker** in the left sidebar!
 
 ---
 
 ## 🎯 Key Features
 
-- **Live Context Window Monitor (`aux_pane` & `/context`)**: Tracks exact current context usage vs. auto-compaction threshold (`~512K` for Gemini 4, `1M` native window), remaining capacity, and a **10-category breakdown** (Tool Results with per-tool bloat chips, System Prompt & Built-in Tools, Skills index, MCP catalog, User Rules, Checkpoint summary, Assistant output, User messages, System/Subagent messages, Errors).
+- **Live Context Window Monitor (`aux_pane` & `/context`)**: Tracks exact current context usage vs. auto-compaction threshold (`~512K` for Gemini 4, `1M` native window), remaining capacity, **live Prompt Cache TTL countdown** (`5m` / `15m`), and a **10-category breakdown** (Tool Results with per-tool bloat chips, System Prompt & Built-in Tools, Skills index, MCP catalog, User Rules, Checkpoint summary, Assistant output, User messages, System/Subagent messages, Errors).
+- **Turn-0 Startup Context Bloat Audit (`--audit` & Clickable Breakdown)**: Click `Skills Index`, `MCP Tool Catalog`, or `User Rules / GEMINI.md` in the Context panel (or run `--audit`) to see per-item startup token rankings and identify bloated plugins/skills.
+- **One-Click Session Handoff Brief (`Handoff` / `--handoff`)**: Local 0-LLM extraction of your original goal, modified files, recent commands, errors (with automatic secret masking), and latest progress — paste into a fresh chat whenever context fills up.
 - **Step-by-Step Session Forensics & Cache-Drop Diagnostics**: Click any conversation to inspect its turn-by-turn context growth and cache-hit curve, with automatic anomaly chips highlighting **cache drops (`>65% → <30%`)**, **idle TTL misses**, **model switches**, **`CHECKPOINT` compactions**, and **errors**.
 - **Tools & Thinking Share Breakdown**: Ranks top built-in, MCP, and subagent tools by call frequency and associated cost, and splits model output into **Thinking / Tool Calls / Reply** both globally and per model.
-- **30-Day Activity Heatmap**: Dot-matrix calendar with **Daily / Weekly / Cumulative** views, hover tooltips, and one-click date drill-down to 24-hour distribution.
-- **Adaptive Wide 2-Column Layout**: Automatically switches to a 2-column desktop analytics grid on wide viewports (`>= 1100px`) while folding gracefully into a compact single column in narrow side panels.
-- **Parent + Subagent Session Trees & Workspace Attribution**: Groups background subagent & Swarm shard transcripts under their root conversation and aggregates cost & cache hit rate by workspace directory.
-- **Configurable Model Pricing**: Single source of truth in `token_stats.mjs`, grouped by model family & sorted high-to-low in the in-app **定价 (Pricing)** editor, persisted to `${PLUGIN_DATA}/pricing.json` with live hot-reload.
-- **Bilingual UI & Hook (`EN / 中文`)**: Automatically follows your Antigravity host `locale`, with an instant topbar toggle (`EN / 中文`) across the Dashboard, Context Monitor, Inline Cards, and `/context` hook.
-- **Client Source & Cross-Agent Aggregation**: Filters by **Antigravity App / IDE / CLI** and automatically aggregates local **Claude Code** (`~/.claude/projects`) and **OpenAI Codex CLI** (`~/.codex/sessions`) sessions in read-only mode when present.
-- **One-Click Markdown Copy (`MD`) & CSV Export**: Copy filtered Dashboard summaries or single-session Context Forensics Markdown straight to your clipboard, or export standard CSV.
-- **Fast Incremental Disk Cache + O(1) Polling**: Persists parsed summaries to `${PLUGIN_DATA}/transcript-cache-v3.json` and short-circuits unchanged polls in ~5 ms even with 1,200+ sessions.
-- **Built-in Daily 9:00 AM Automation & `agy` CLI `statusLine`**: Ships with a scheduled daily digest automation (`Token Tracker 每日早报`) and a single-line 24-bit ANSI status bar for Antigravity CLI (`agy`).
+- **30-Day Activity Heatmap & Adaptive Wide 2-Column Layout**: Dot-matrix calendar with **Daily / Weekly / Cumulative** views, hover tooltips, 24-hour drill-down, and responsive wide desktop layout (`>= 1100px`).
+- **Parent + Subagent Trees, Batch Folding & Role Filters**: Groups subagent & Swarm shard transcripts under their root conversation, automatically folds identical-prefix headless batch/eval runs into expandable `Batch ×N` cards, and adds `All | Main | Sub / Batch` filtering.
+- **Configurable Model Pricing**: Single source of truth in `token_stats.mjs`, grouped by model family & sorted high-to-low in the in-app **Pricing** editor, persisted to `${PLUGIN_DATA}/pricing.json` with live hot-reload.
+- **Bilingual UI & Hook (`EN / 中文`) + Cross-Agent Aggregation**: Follows host `locale` with instant topbar switching (`EN / 中文`), and aggregates **Antigravity App / IDE / CLI** alongside read-only **Claude Code** (`~/.claude/projects`) and **OpenAI Codex CLI** (`~/.codex/sessions`) logs.
+- **v5 10× Lossless Rollup Engine & 28 ms `statusLine`**: Compacts completed (>6h) sessions into lossless `(date, hour, model)` rollups (`transcript-cache-v5.json`), skips `statSync` on frozen cold archives for `O(active)` scaling (`42 ms` cold / `0.46 ms` warm on 1,250+ sessions), and powers a **28 ms** 24-bit ANSI terminal `statusLine` via a 1 KB `live-status.json` snapshot.
+- **One-Click Markdown Copy (`MD`), CSV Export & Daily 9:00 AM Digest**: Export filtered summaries or context forensics straight to clipboard/CSV, plus built-in scheduled morning digest automation.
 
 ---
 
@@ -135,6 +146,12 @@ node ~/.gemini/config/plugins/token-tracker/scripts/statusline.mjs --style pill
 
 # Active conversation context window & cache-drop forensics (EN or ZH)
 node ~/.gemini/config/plugins/token-tracker/scripts/token_stats.mjs --context --lang en
+
+# Audit Turn-0 startup context overhead (Skills, MCP servers, Rules)
+node ~/.gemini/config/plugins/token-tracker/scripts/token_stats.mjs --audit --lang en
+
+# Generate a 0-LLM secret-masked Session Handoff Brief for a fresh chat
+node ~/.gemini/config/plugins/token-tracker/scripts/token_stats.mjs --handoff --lang en
 
 # Today's usage by model (or filter by client source)
 node ~/.gemini/config/plugins/token-tracker/scripts/token_stats.mjs --today
