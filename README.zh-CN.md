@@ -50,7 +50,7 @@
 | :--- | :--- | :--- |
 | **🖥️ 左侧栏全屏看板** (`global`) | 左侧栏 **Plugins → Token Tracker** | 双栏全屏查看热力图、趋势、上下文诊断、启动膨胀审计、工具/思考占比与项目账单 |
 | **🧭 Chat 右侧同屏上下文监控** (`aux_pane`) | Chat 右侧面板 **`+` → Context Monitor**（可右键 **Pin Tab** 固定） | 边聊边实时查看剩余上下文、**缓存保鲜倒计时**、10 类占比与**一键交接打包** |
-| **💬 Chat 秒出 `/context` & 交互卡片** (`hook` + `inline`) | 输入 **`/context`**（~45ms、0 模型思考秒出！）或 **`/context card`** / **`/token-usage`** | 无需等待模型思考即可在聊天流秒看剩余上下文，需要交互折线图时随时呼出超轻量卡片 |
+| **💬 全指令 0-LLM 秒出 & 交互卡片** (`hook` + `inline`) | 输入 **`/context`**、**`/context audit`**、**`/context handoff`** 或 **`/token-usage [7d]`**（~45ms、0 模型思考秒出！），后缀加 **`card`** 渲染交互图表卡片 | 无需等待模型思考即可秒看上下文、启动体检、交接包与用量统计，需要交互图表时随时呼出超轻量卡片 |
 
 ---
 
@@ -82,7 +82,7 @@ agy plugin install https://github.com/xzha0637-design/token-tracker
 git clone https://github.com/xzha0637-design/token-tracker.git ~/.gemini/config/plugins/token-tracker
 ```
 
-> 也可以直接从 [Releases](https://github.com/xzha0637-design/token-tracker/releases/latest) 下载 `token-tracker-v1.5.0.zip` 解压至 `~/.gemini/config/plugins/token-tracker`。安装后 Antigravity 自动发现插件，在 **左侧栏 → Plugins → Token Tracker** 直接打开。
+> 也可以直接从 [Releases](https://github.com/xzha0637-design/token-tracker/releases/latest) 下载 `token-tracker-v1.5.1.zip`（约 260 KB）解压至 `~/.gemini/config/plugins/token-tracker`。安装后 Antigravity 自动发现插件，在 **左侧栏 → Plugins → Token Tracker** 直接打开。
 
 ---
 
@@ -97,7 +97,7 @@ git clone https://github.com/xzha0637-design/token-tracker.git ~/.gemini/config/
 - **主对话 + Subagent 任务树、批量跑批自动折叠与角色筛选**：自动汇总后台 Subagent / Swarm 分片到所属主会话下，并将 ≥3 条同模板批量/评测短会话折叠为可展开的 `批量 ×N` 卡片，支持 `全部 | 主会话 | 子 Agent / 批量` 一键过滤。
 - **自定义模型参考单价 & 自动中英双语（`EN / 中文`）**：内置 Google AI Studio / Anthropic 官方标准参考价，支持面板热改（`${PLUGIN_DATA}/pricing.json`）与全端中英自动适配。
 - **多端来源区分 & 跨 Agent 聚合**：支持按 **Antigravity App / IDE / CLI** 筛选，并自动只读聚合本机 **Claude Code**（`~/.claude/projects`）与 **OpenAI Codex CLI**（`~/.codex/sessions`）账本。
-- **v5 10× 无损 Rollup 缓存 & 28 ms 终端 `statusLine`**：已完成（>6h）历史会话自动压缩为无损聚合桶（`transcript-cache-v5.json`），冷归档子 Agent 跳过冗余 `statSync`（1,250+ 会话冷启仅 **42 ms**、切筛选 **0.46 ms**），并支持 `agy` CLI **28 ms** 极速 24-bit 彩色状态条。
+- **v5 10× 无损 Rollup 缓存 & ~20 ms 零导入终端 `statusLine`**：已完成（>6h）历史会话自动压缩为无损聚合桶（`transcript-cache-v5.json`），冷归档子 Agent 跳过冗余 `statSync`（1,250+ 会话冷启仅 **42 ms**、切筛选 **0.46 ms**），Dashboard 前端构建自动压缩（`app.min.js` + `styles.min.css`），并支持 `agy` CLI **~20 ms** 极速零导入 24-bit 彩色状态条。
 - **一键复制 Markdown 复盘（`MD`）、CSV 导出 & 每日 9:00 早报 Automation**。
 
 ---

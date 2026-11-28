@@ -1,21 +1,20 @@
 #!/usr/bin/env node
 /**
- * PreInvocation Hook for Zero-Latency `/context` & `/ctx`.
+ * PreInvocation Hook for Zero-Latency Local Commands:
+ *   - `/context` | `/ctx` `[zh|en]` `[convPrefix]`  → instant Context Window breakdown
+ *   - `/context audit` | `/ctx audit` `[zh|en]`     → instant Turn-0 Startup Bloat Audit
+ *   - `/context handoff` | `/ctx handoff` `[zh|en]` `[convPrefix]` → 0-LLM Session Handoff Brief
+ *   - `/token-usage` `[today|yesterday|7d|30d|all|YYYY-MM-DD]` `[zh|en]` → instant Token Usage report
  *
- * Fast-exits without importing heavy modules on normal messages.
- * When the user invokes `/context` or `/ctx` — whether typed as plain text,
- * selected from the `/` Slash Command menu, wrapped in XML `<USER_REQUEST>`,
- * or namespaced `/token-tracker:context` — parses the local transcript directly
- * and injects a `systemMessage` step with `terminationBehavior: "terminate"`
- * (0 LLM calls, 0 tokens spent on generation, ~40ms instant response).
+ * Fast-exits with `{}` without importing heavy modules on normal messages.
+ * Any interactive-card request (`/context card`, `/token-usage card`, `ui`) or
+ * natural-language follow-up passes through untouched so the agent renders the
+ * interactive HTML/SVG MCP card or answers freely.
  *
  * NOTE: Intentionally omits `systemMessage.metadata.user_markdown` because
  * current Antigravity runtimes silently discard the entire hook response
  * (including `terminationBehavior: "terminate"`) when `systemMessage.metadata`
  * is populated due to an upstream protobuf reflection type mismatch.
- *
- * Typing `/context card`, `/context ui`, or natural-language follow-ups passes
- * through untouched so the agent renders the interactive HTML/SVG MCP card.
  */
 import { closeSync, openSync, readFileSync, readSync, statSync } from 'node:fs';
 
@@ -30,49 +29,92 @@ function extractCommandText(rawInput) {
     if (metaIdx !== -1) s = s.slice(0, metaIdx);
   }
   s = s.trim().replace(/\s+/g, ' ');
-  // Normalize mention-style slash chips like `@[context]` or `@[/context]`
-  s = s.replace(/^@\[\/?((?:token-tracker[:/])?(?:context|ctx))\]/i, '/$1');
+  // Normalize mention-style slash chips like `@[context]`, `@[/context]`, `@[/token-usage]`
+  s = s.replace(/^@\[\/?((?:token-tracker[:/])?(?:context|ctx|token-usage))\]/i, '/$1');
   return s;
 }
 
-function parseInstantContextCommand(input) {
-  // Match `/context`, `/ctx`, `/token-tracker:context`, `/token-tracker/context`
-  // with optional `zh|en` and/or conversation UUID prefix (in either order).
-  const m =
-    /^\/(?:(?:token-tracker[:/])?context|ctx)(?:\s+([a-z0-9-]+))?(?:\s+([a-z0-9-]+))?$/i.exec(
+function isUuidPrefix(arg) {
+  // Require 4-36 hex/hyphen chars AND either >=8 chars or contains a digit/hyphen
+  // so short English words (e.g. `card`, `cafe`, `ui`) pass through to the LLM.
+  return /^[a-f0-9-]{4,36}$/.test(arg) && (arg.length >= 8 || /[0-9-]/.test(arg));
+}
+
+function parseInstantCommand(input) {
+  // 1. `/context` | `/ctx` | `/token-tracker:context` [audit|handoff] [zh|en] [convPrefix]
+  const ctxMatch =
+    /^\/(?:(?:token-tracker[:/])?context|ctx)(?:\s+([a-z0-9-]+))?(?:\s+([a-z0-9-]+))?(?:\s+([a-z0-9-]+))?$/i.exec(
       input
     );
-  if (!m) return null;
+  if (ctxMatch) {
+    const tokens = [ctxMatch[1], ctxMatch[2], ctxMatch[3]].filter(Boolean);
+    let subMode = 'context'; // 'context' | 'audit' | 'handoff'
+    let explicitLang = null;
+    let explicitConvId = null;
 
-  let explicitLang = null;
-  let explicitConvId = null;
+    for (const rawArg of tokens) {
+      const arg = rawArg.toLowerCase();
+      if ((arg === 'audit' || arg === 'handoff') && subMode === 'context') {
+        subMode = arg;
+        continue;
+      }
+      if (arg === 'zh' || arg === 'en') {
+        if (explicitLang) return null;
+        explicitLang = arg;
+        continue;
+      }
+      if (subMode !== 'audit' && isUuidPrefix(arg)) {
+        if (explicitConvId) return null;
+        explicitConvId = arg;
+        continue;
+      }
+      // Any other token (e.g. `card`, `ui`, `help`, prose) falls through to the LLM + MCP card.
+      return null;
+    }
 
-  for (const rawArg of [m[1], m[2]]) {
-    if (!rawArg) continue;
-    const arg = rawArg.toLowerCase();
-    if (arg === 'zh' || arg === 'en') {
-      if (explicitLang) return null;
-      explicitLang = arg;
-      continue;
-    }
-    // Require UUID-like hex prefix: 4-36 hex/hyphen chars AND either >=8 chars or contains a digit/hyphen
-    // so short English words (e.g. `card`, `cafe`, `ui`) pass through to the LLM.
-    if (/^[a-f0-9-]{4,36}$/.test(arg) && (arg.length >= 8 || /[0-9-]/.test(arg))) {
-      if (explicitConvId) return null;
-      explicitConvId = arg;
-      continue;
-    }
-    // Any other token (e.g. `card`, `ui`, `help`) falls through to the LLM + MCP card.
-    return null;
+    return { kind: subMode, explicitLang, explicitConvId };
   }
 
-  return { explicitLang, explicitConvId };
+  // 2. `/token-usage` | `/token-tracker:token-usage` [today|1d|yesterday|7d|30d|all|YYYY-MM-DD] [zh|en]
+  const usageMatch =
+    /^\/(?:token-tracker[:/])?token-usage(?:\s+([a-z0-9-]+))?(?:\s+([a-z0-9-]+))?$/i.exec(input);
+  if (usageMatch) {
+    const tokens = [usageMatch[1], usageMatch[2]].filter(Boolean);
+    let range = null;
+    let date = null;
+    let explicitLang = null;
+
+    for (const rawArg of tokens) {
+      const arg = rawArg.toLowerCase();
+      if (arg === 'zh' || arg === 'en') {
+        if (explicitLang) return null;
+        explicitLang = arg;
+        continue;
+      }
+      if (['today', '1d', 'yesterday', '7d', '30d', 'all'].includes(arg)) {
+        if (range || date) return null;
+        range = arg;
+        continue;
+      }
+      if (/^\d{4}-\d{2}-\d{2}$/.test(arg)) {
+        if (range || date) return null;
+        date = arg;
+        continue;
+      }
+      // Any other token (e.g. `card`, `ui`, model queries, prose) passes through to the LLM.
+      return null;
+    }
+
+    return { kind: 'token-usage', range: range || (date ? null : 'today'), date, explicitLang };
+  }
+
+  return null;
 }
 
 /**
  * Fallback for structured Slash Command chips whose `payload.lastUserInput`
  * omits the chip text. Reads ONLY the last 8 KB of `transcriptPath` (~0.05 ms)
- * to check if the latest step is a `USER_INPUT` matching `/context`.
+ * to check if the latest step is a `USER_INPUT` matching one of our instant commands.
  */
 function readLatestUserInputFromTranscript(transcriptPath) {
   if (!transcriptPath || typeof transcriptPath !== 'string') return '';
@@ -87,7 +129,7 @@ function readLatestUserInputFromTranscript(transcriptPath) {
     const tail = buf.toString('utf8').trimEnd();
     const lastNl = tail.lastIndexOf('\n');
     const lastLine = lastNl === -1 ? tail : tail.slice(lastNl + 1);
-    if (!/\/(?:(?:token-tracker[:/])?context|ctx)\b/i.test(lastLine)) return '';
+    if (!/\/(?:(?:token-tracker[:/])?(?:context|token-usage)|ctx)\b/i.test(lastLine)) return '';
     const step = JSON.parse(lastLine);
     if (step && step.type === 'USER_INPUT' && typeof step.content === 'string') {
       return step.content;
@@ -126,15 +168,15 @@ try {
 }
 
 // Fast-exit on multi-step tool loop continuations (`invocationNum` is 0-indexed
-// in Antigravity Desktop and may be 1-indexed in CLI; a real `/context` turn
-// always terminates on its very first invocation).
+// in Antigravity Desktop and may be 1-indexed in CLI; instant slash commands
+// always terminate on their very first invocation).
 if (payload.invocationNum && payload.invocationNum > 1) {
   process.stdout.write('{}');
   process.exit(0);
 }
 
 let commandText = extractCommandText(payload.lastUserInput);
-let parsed = parseInstantContextCommand(commandText);
+let parsed = parseInstantCommand(commandText);
 
 // Fallback for structured Slash Command chips / skill-expanded inputs whose
 // `payload.lastUserInput` format differs from the raw `<USER_REQUEST>` text.
@@ -142,7 +184,7 @@ if (!parsed && payload.transcriptPath) {
   const transcriptUserContent = readLatestUserInputFromTranscript(payload.transcriptPath);
   if (transcriptUserContent) {
     commandText = extractCommandText(transcriptUserContent);
-    parsed = parseInstantContextCommand(commandText);
+    parsed = parseInstantCommand(commandText);
   }
 }
 
@@ -151,21 +193,66 @@ if (!parsed) {
   process.exit(0);
 }
 
-const { explicitLang, explicitConvId } = parsed;
-const targetConvId = explicitConvId || payload.conversationId || null;
+const lang = parsed.explicitLang || payload.locale || null;
 
 try {
-  const { analyzeConversationContext, renderInstantContextCard } = await import(
-    './token_stats.mjs'
-  );
-  const ctx = await analyzeConversationContext(targetConvId, {
-    skipRecentList: true,
-    strictMatch: Boolean(targetConvId),
-    transcriptPath: explicitConvId ? null : payload.transcriptPath || null,
-    workspacePaths: payload.workspacePaths || null,
-  });
+  const statsMod = await import('./token_stats.mjs');
+  let markdown = '';
 
-  const markdown = renderInstantContextCard(ctx, explicitLang || payload.locale || null);
+  if (parsed.kind === 'context') {
+    const targetConvId = parsed.explicitConvId || payload.conversationId || null;
+    const ctx = await statsMod.analyzeConversationContext(targetConvId, {
+      skipRecentList: true,
+      strictMatch: Boolean(targetConvId),
+      transcriptPath: parsed.explicitConvId ? null : payload.transcriptPath || null,
+      workspacePaths: payload.workspacePaths || null,
+    });
+    markdown = statsMod.renderInstantContextCard(ctx, lang);
+  } else if (parsed.kind === 'audit') {
+    const ws =
+      Array.isArray(payload.workspacePaths) && payload.workspacePaths.length > 0
+        ? String(payload.workspacePaths[0] || '')
+        : '';
+    const audit = statsMod.auditStaticContext(ws);
+    markdown = statsMod.renderStaticAuditMarkdown(audit, lang);
+  } else if (parsed.kind === 'handoff') {
+    const targetConvId = parsed.explicitConvId || payload.conversationId || null;
+    const brief = await statsMod.generateSessionHandoffBrief(targetConvId, lang);
+    const resolvedLang = statsMod.resolveLang(lang);
+    const header =
+      resolvedLang === 'en'
+        ? '> **Zero-LLM Session Handoff Brief** — Copy the block below into a fresh conversation (API keys & tokens auto-masked):\n\n'
+        : '> **0-LLM 会话交接包** — 复制以下内容粘贴到新对话即可无缝接力（敏感凭据已自动脱敏）：\n\n';
+    markdown = brief.found ? header + brief.markdown : brief.markdown;
+  } else if (parsed.kind === 'token-usage') {
+    let days = null;
+    let date = parsed.date || null;
+    if (!date && parsed.range === 'yesterday') {
+      date = statsMod.shiftDateKey(statsMod.getLocalTodayKey(), -1);
+    } else if (!date) {
+      if (parsed.range === 'today' || parsed.range === '1d') days = 1;
+      else if (parsed.range === '7d') days = 7;
+      else if (parsed.range === '30d') days = 30;
+      else if (parsed.range === 'all') days = null;
+    }
+    const stats = await statsMod.collectTokenStats({
+      days,
+      date,
+      lightweight: true,
+      topConversationsLimit: 5,
+    });
+    const resolvedLang = statsMod.resolveLang(lang);
+    const tip =
+      resolvedLang === 'en'
+        ? '\n\n> ⚡ *0-LLM instant report. Type `/token-usage card` for the interactive chart card, or open **Token Tracker** in the left sidebar.*'
+        : '\n\n> ⚡ *0-LLM 瞬出统计。输入 `/token-usage card` 渲染交互图表卡片，或在左侧栏打开 **Token Tracker** 全屏面板。*';
+    markdown = statsMod.renderMarkdownReport(stats, lang) + tip;
+  }
+
+  if (!markdown) {
+    process.stdout.write('{}');
+    process.exit(0);
+  }
 
   // Omit `metadata.user_markdown` to avoid Antigravity's upstream protobuf
   // reflection crash that silently drops the entire PreInvocation response.

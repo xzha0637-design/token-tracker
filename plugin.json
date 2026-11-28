@@ -1,8 +1,8 @@
 {
   "name": "token-tracker",
   "displayName": "Token Tracker",
-  "version": "1.5.0",
-  "description": "Local zero-config Antigravity analytics: 0-LLM instant /context hook, live Context Monitor with Cache TTL countdown, Turn-0 startup bloat audit, 1-click Session Handoff brief, v5 10x rollups, 28ms CLI statusLine, cross-agent (App/IDE/CLI/Claude Code/Codex) tracking, and bilingual EN/ZH UI.",
+  "version": "1.5.1",
+  "description": "Local zero-config Antigravity analytics: 0-LLM instant /context, /context audit, /context handoff & /token-usage hooks, live Context Monitor with Cache TTL countdown, Turn-0 startup bloat audit, v5 10x rollups, ~20ms CLI statusLine, cross-agent (App/IDE/CLI/Claude Code/Codex) tracking, and bilingual EN/ZH UI.",
   "logo": "assets/logo.svg",
   "repository": "https://github.com/xzha0637-design/token-tracker",
   "suggestedPrompts": [

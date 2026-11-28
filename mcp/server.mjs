@@ -29,6 +29,8 @@ const UI_DIR = join(PLUGIN_ROOT, 'ui');
 const BRIDGE_BUNDLE_PATH = join(MCP_DIR, 'dist', 'bridge.bundle.js');
 const INLINE_BRIDGE_BUNDLE_PATH = join(MCP_DIR, 'dist', 'inline-bridge.bundle.js');
 const CONTEXT_BRIDGE_BUNDLE_PATH = join(MCP_DIR, 'dist', 'context-card-bridge.bundle.js');
+const APP_MIN_JS_PATH = join(MCP_DIR, 'dist', 'app.min.js');
+const STYLES_MIN_CSS_PATH = join(MCP_DIR, 'dist', 'styles.min.css');
 
 const DASHBOARD_URI = 'ui://token-tracker/dashboard.html';
 const INLINE_CARD_URI = 'ui://token-tracker/inline-card.html';
@@ -137,13 +139,22 @@ function filesMtimeSig(paths) {
     .join('|');
 }
 
+function pickFreshMinified(rawPath, minPath) {
+  try {
+    const rawStat = statSync(rawPath);
+    const minStat = statSync(minPath);
+    // Allow 5s tolerance for git clone / archive extraction ordering
+    if (minStat.size > 0 && minStat.mtimeMs + 5000 >= rawStat.mtimeMs) {
+      return minPath;
+    }
+  } catch {}
+  return rawPath;
+}
+
 function buildDashboardHtml() {
-  const files = [
-    join(UI_DIR, 'index.html'),
-    join(UI_DIR, 'styles.css'),
-    join(UI_DIR, 'app.js'),
-    BRIDGE_BUNDLE_PATH,
-  ];
+  const cssPath = pickFreshMinified(join(UI_DIR, 'styles.css'), STYLES_MIN_CSS_PATH);
+  const jsPath = pickFreshMinified(join(UI_DIR, 'app.js'), APP_MIN_JS_PATH);
+  const files = [join(UI_DIR, 'index.html'), cssPath, jsPath, BRIDGE_BUNDLE_PATH];
   const sig = filesMtimeSig(files);
   const cached = htmlBuildCache.get('dashboard');
   if (cached && cached.sig === sig) return cached.html;
@@ -288,7 +299,7 @@ function compactContextPayload(ctx, maxSteps = 120) {
 
 const server = new McpServer({
   name: 'token-tracker-dashboard',
-  version: '1.5.0',
+  version: '1.5.1',
 });
 
 // 1A. Full Dashboard UI Resource (`global` + `aux_pane`)

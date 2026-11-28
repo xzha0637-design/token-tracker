@@ -7,9 +7,10 @@ description: Query and analyze daily Antigravity token usage broken down by exac
 
 This skill queries local Antigravity transcript logs (`~/.gemini/*/brain/*/.system_generated/logs/transcript.jsonl`) in read-only mode to compute exact daily token consumption broken down by model, in the user's local timezone.
 
-## Preferred: Interactive Inline Card (MCP App)
+## Instant Zero-LLM Mode vs. Interactive Inline Card
 
-When the `token-tracker_dashboard` MCP server is available in the Antigravity App:
+- **Instant Zero-LLM Mode (`/token-usage`, `/token-usage 7d`, `/token-usage yesterday`, `/token-usage 30d`, `/token-usage YYYY-MM-DD`, with optional `zh|en`)**: Handled automatically by `hooks.json` (`PreInvocation`) in ~50 ms with **0 LLM calls and 0 thinking** — returns today's or the requested range's exact per-model breakdown right inside Chat.
+- **Interactive Inline Card (`/token-usage card`, `/token-usage ui`, or natural-language questions)**: When the `token-tracker_dashboard` MCP server is available in the Antigravity App:
 
 - Call **`show_token_summary`** (with optional `{ range: "today" | "yesterday" | "7d" | "30d" | "all", date: "YYYY-MM-DD", model: "..." }`) to render an **interactive mini summary card** (bar chart, model shares, and range switcher) directly inline in chat, while returning the exact Markdown numbers for your concise summary.
 - To open the full interactive dashboard beside the conversation, call **`open_token_tracker`** (or let the user click **Plugins → Token Tracker** in the left sidebar or **Overview → Plugins** in the side panel).

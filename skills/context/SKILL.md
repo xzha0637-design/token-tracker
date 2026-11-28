@@ -9,7 +9,10 @@ Inspects local Antigravity transcripts (`transcript_full.jsonl` / `transcript.js
 
 ## Instant Mode vs. Interactive Card Mode
 
-- **Instant Zero-Token Mode (`/context` or `/ctx`)**: Handled automatically by `hooks.json` (`PreInvocation`) in ~70 ms with **0 LLM calls and 0 tokens** — prints the visual progress bar, remaining tokens, 10-category table, top tool bloat, and anomaly summary right inside Chat.
+- **Instant Zero-LLM Modes (0 LLM calls, 0 thinking, ~40–65 ms)**: Handled automatically by `hooks.json` (`PreInvocation`):
+  - **`/context` or `/ctx`** (`[zh|en]` `[convPrefix]`): prints the progress bar, remaining tokens, 10-category breakdown, top tool bloat, and anomaly summary right inside Chat.
+  - **`/context audit`** (`[zh|en]`): prints the Turn-0 startup context bloat audit (per-skill index + full size, per-MCP-server tool catalog, and user rules).
+  - **`/context handoff`** (`[zh|en]` `[convPrefix]`): packs a secret-masked, paste-ready Session Handoff Brief locally with 0 LLM calls.
 - **Interactive HTML/SVG Card Mode (`/context card`, `/context ui`, or natural-language questions)**: Call the MCP tool **immediately without reading any schema file first**:
 
   ```json

@@ -2,6 +2,17 @@
 
 All notable changes to **Token Tracker for Antigravity** are documented in this file.
 
+## [1.5.1] - 2026-11-28
+
+### Added
+- **Full-Command 0-LLM PreInvocation Hook**: Extended `scripts/context_hook.mjs` so `/context audit`, `/context handoff`, and `/token-usage` (`today` / `yesterday` / `7d` / `30d` / `all` / `YYYY-MM-DD`, with optional `zh|en`) all return instantly (~40–65 ms) with **0 LLM calls and 0 thinking**, while `/token-usage card`, `/context card`, and natural-language questions pass cleanly through to the LLM + interactive HTML card.
+
+### Performance
+- **Zero-Import ~20 ms `statusline.mjs` Fast Path**: Decoupled `scripts/statusline.mjs` from static `token_stats.mjs` import — on fresh `live-status.json` hits (validated by 2 `O(1)` `statSync` guards), it renders directly with pure `node:fs` without parsing the 179 KB analytics engine.
+- **Minified Dashboard Iframe Assets (`-28%`)**: Added `esbuild --minify` build targets (`mcp/dist/app.min.js` `85.7 KB` & `mcp/dist/styles.min.css` `28.7 KB`) automatically consumed by `mcp/server.mjs` (with automatic live fallback to raw `ui/` during local development), shrinking the full Dashboard HTML resource by ~52 KB.
+- **Lean Release ZIP (`1.3 MB` → `~260 KB`, `-80%`)**: Added `.gitattributes` `export-ignore` to omit non-runtime README preview PNGs and lockfiles from `git archive` release packages while keeping full documentation images on GitHub.
+- **Refreshed v1.5 Preview Screenshots**: Re-captured crisp screenshots showcasing the live Cache TTL countdown pill, expanded Turn-0 Startup Bloat Audit, and 1-click Session Handoff button.
+
 ## [1.5.0] - 2026-11-28
 
 ### Added

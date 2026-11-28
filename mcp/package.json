@@ -1,6 +1,6 @@
 {
   "name": "token-tracker-mcp-app",
-  "version": "1.5.0",
+  "version": "1.5.1",
   "private": true,
   "type": "module",
   "description": "MCP App server exposing Token Tracker and Context Monitor across global sidebar, side panel, and inline chat cards in Antigravity",
@@ -8,8 +8,10 @@
     "build:bridge": "esbuild bridge.mjs --bundle --format=iife --platform=browser --target=es2022 --minify --outfile=dist/bridge.bundle.js",
     "build:inline": "esbuild inline-bridge.mjs --bundle --format=iife --platform=browser --target=es2022 --minify --outfile=dist/inline-bridge.bundle.js",
     "build:context": "esbuild context-card-bridge.mjs --bundle --format=iife --platform=browser --target=es2022 --minify --outfile=dist/context-card-bridge.bundle.js",
+    "build:ui-js": "esbuild ../ui/app.js --minify --target=es2022 --outfile=dist/app.min.js",
+    "build:ui-css": "esbuild ../ui/styles.css --minify --outfile=dist/styles.min.css",
     "build:server": "esbuild server.mjs --bundle --format=esm --platform=node --target=node20 --minify --banner:js=\"import { createRequire as __createRequire } from 'node:module'; const require = __createRequire(import.meta.url);\" --outfile=dist/server.bundle.mjs",
-    "build": "npm run build:bridge && npm run build:inline && npm run build:context && npm run build:server"
+    "build": "npm run build:bridge && npm run build:inline && npm run build:context && npm run build:ui-js && npm run build:ui-css && npm run build:server"
   },
   "dependencies": {
     "@modelcontextprotocol/ext-apps": "^1.0.0",

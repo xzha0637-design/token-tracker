@@ -50,7 +50,7 @@ When running multi-model workflows and parallel subagents in Antigravity, it's h
 | :--- | :--- | :--- |
 | **🖥️ Left Sidebar Full Page** (`global`) | Left sidebar → **Plugins → Token Tracker** | Wide 2-column analytics, Context Forensics, Startup Bloat Audit, Tools & Thinking share, Workspaces |
 | **🧭 Chat Side Panel Context Monitor** (`aux_pane`) | Side panel **`+` → Context Monitor** (pin beside Chat) | Live remaining context, Prompt Cache TTL countdown, clickable Turn-0 bloat audit, and 1-click Session Handoff |
-| **💬 Instant `/context` & Interactive Cards** (`hook` + `inline`) | Type **`/context`** (~45 ms, 0 LLM calls, 0 thinking!) or **`/context card`** / **`/token-usage`** right in chat | Instant local context breakdown without invoking the model, or lean interactive HTML chart cards on demand |
+| **💬 Instant 0-LLM Commands & Cards** (`hook` + `inline`) | Type **`/context`**, **`/context audit`**, **`/context handoff`**, or **`/token-usage [7d]`** (~45 ms, 0 LLM calls, 0 thinking!) — or append **`card`** for interactive HTML charts | Instant zero-token local analytics without invoking the model, or lean interactive HTML cards on demand |
 
 ---
 
@@ -82,7 +82,7 @@ agy plugin install https://github.com/xzha0637-design/token-tracker
 git clone https://github.com/xzha0637-design/token-tracker.git ~/.gemini/config/plugins/token-tracker
 ```
 
-> Or download [`token-tracker-v1.5.0.zip`](https://github.com/xzha0637-design/token-tracker/releases/latest) and extract it to `~/.gemini/config/plugins/token-tracker`. Antigravity automatically discovers global plugins under `~/.gemini/config/plugins/` — open **Plugins → Token Tracker** in the left sidebar!
+> Or download [`token-tracker-v1.5.1.zip`](https://github.com/xzha0637-design/token-tracker/releases/latest) (~260 KB) and extract it to `~/.gemini/config/plugins/token-tracker`. Antigravity automatically discovers global plugins under `~/.gemini/config/plugins/` — open **Plugins → Token Tracker** in the left sidebar!
 
 ---
 
@@ -97,7 +97,7 @@ git clone https://github.com/xzha0637-design/token-tracker.git ~/.gemini/config/
 - **Parent + Subagent Trees, Batch Folding & Role Filters**: Groups subagent & Swarm shard transcripts under their root conversation, automatically folds identical-prefix headless batch/eval runs into expandable `Batch ×N` cards, and adds `All | Main | Sub / Batch` filtering.
 - **Configurable Model Pricing**: Single source of truth in `token_stats.mjs`, grouped by model family & sorted high-to-low in the in-app **Pricing** editor, persisted to `${PLUGIN_DATA}/pricing.json` with live hot-reload.
 - **Bilingual UI & Hook (`EN / 中文`) + Cross-Agent Aggregation**: Follows host `locale` with instant topbar switching (`EN / 中文`), and aggregates **Antigravity App / IDE / CLI** alongside read-only **Claude Code** (`~/.claude/projects`) and **OpenAI Codex CLI** (`~/.codex/sessions`) logs.
-- **v5 10× Lossless Rollup Engine & 28 ms `statusLine`**: Compacts completed (>6h) sessions into lossless `(date, hour, model)` rollups (`transcript-cache-v5.json`), skips `statSync` on frozen cold archives for `O(active)` scaling (`42 ms` cold / `0.46 ms` warm on 1,250+ sessions), and powers a **28 ms** 24-bit ANSI terminal `statusLine` via a 1 KB `live-status.json` snapshot.
+- **v5 10× Lossless Rollup Engine & ~20 ms Zero-Import `statusLine`**: Compacts completed (>6h) sessions into lossless `(date, hour, model)` rollups (`transcript-cache-v5.json`), skips `statSync` on frozen cold archives for `O(active)` scaling (`42 ms` cold / `0.46 ms` warm on 1,250+ sessions), minifies Dashboard UI assets (`app.min.js` + `styles.min.css`), and powers a **~20 ms** 24-bit ANSI terminal `statusLine` via a zero-import `live-status.json` fast path.
 - **One-Click Markdown Copy (`MD`), CSV Export & Daily 9:00 AM Digest**: Export filtered summaries or context forensics straight to clipboard/CSV, plus built-in scheduled morning digest automation.
 
 ---

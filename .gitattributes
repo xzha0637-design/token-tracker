@@ -1,0 +1,6 @@
+# Exclude non-runtime documentation screenshots and repo metadata from release ZIP archives (`git archive`)
+assets/preview-*.png export-ignore
+mcp/package-lock.json export-ignore
+.github export-ignore
+.gitattributes export-ignore
+.gitignore export-ignore

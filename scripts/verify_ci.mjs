@@ -35,6 +35,7 @@ for (const rel of [
   'mcp/inline-bridge.mjs',
   'mcp/context-card-bridge.mjs',
   'mcp/dist/server.bundle.mjs',
+  'mcp/dist/app.min.js',
 ]) {
   execFileSync('node', ['--check', join(ROOT, rel)], { stdio: 'inherit' });
 }
@@ -47,6 +48,8 @@ for (const bRel of [
   const bytes = readFileSync(join(ROOT, bRel)).length;
   assert.ok(bytes < 32 * 1024, `Expected lean iframe bundle (<32 KB) for ${bRel}, got ${(bytes / 1024).toFixed(1)} KB`);
 }
+assert.ok(readFileSync(join(ROOT, 'mcp/dist/app.min.js')).length < 95 * 1024, 'Expected minified app.min.js < 95 KB');
+assert.ok(readFileSync(join(ROOT, 'mcp/dist/styles.min.css')).length < 34 * 1024, 'Expected minified styles.min.css < 34 KB');
 console.log('  ✓ All JS/MJS files passed node --check');
 
 // 2. Build isolated fixture HOME
@@ -372,7 +375,46 @@ try {
   });
   const parsedEmpty = JSON.parse(rEmpty.stdout);
   assert.equal(parsedEmpty.terminationBehavior, 'terminate');
-  console.log('  ✓ Instant /context hook (normal, XML slash envelope, multi-turn, namespaced, EN/ZH, card/word passthrough, empty chat) passed');
+
+  // Verify v1.5.1 multi-command 0-LLM hooks: /context audit, /context handoff, /token-usage
+  const rAudit = spawnSync('node', [join(ROOT, 'scripts/context_hook.mjs')], {
+    env,
+    input: JSON.stringify({ conversationId: convId, invocationNum: 1, lastUserInput: '/context audit en', transcriptPath: tp }),
+    encoding: 'utf8',
+  });
+  const parsedAudit = JSON.parse(rAudit.stdout);
+  assert.equal(parsedAudit.terminationBehavior, 'terminate');
+  assert.ok(parsedAudit.injectSteps[0].systemMessage.systemMessage.includes('Startup Context Bloat Audit'));
+
+  const rHandoff = spawnSync('node', [join(ROOT, 'scripts/context_hook.mjs')], {
+    env,
+    input: JSON.stringify({ conversationId: convId, invocationNum: 1, lastUserInput: '/context handoff en', transcriptPath: tp }),
+    encoding: 'utf8',
+  });
+  const parsedHandoff = JSON.parse(rHandoff.stdout);
+  assert.equal(parsedHandoff.terminationBehavior, 'terminate');
+  assert.ok(parsedHandoff.injectSteps[0].systemMessage.systemMessage.includes('Session Snapshot'));
+
+  for (const usageCmd of ['/token-usage en', '/token-usage 7d en', '/token-usage yesterday zh', '/token-tracker:token-usage today en']) {
+    const rUsage = spawnSync('node', [join(ROOT, 'scripts/context_hook.mjs')], {
+      env,
+      input: JSON.stringify({ conversationId: convId, invocationNum: 1, lastUserInput: usageCmd, transcriptPath: tp }),
+      encoding: 'utf8',
+    });
+    const parsedUsage = JSON.parse(rUsage.stdout);
+    assert.equal(parsedUsage.terminationBehavior, 'terminate', `Expected 0-LLM hook termination for ${usageCmd}`);
+    assert.equal(parsedUsage.injectSteps[0].systemMessage.metadata, undefined);
+  }
+
+  for (const usagePass of ['/token-usage card', '/token-usage ui', '/token-usage 今天哪个模型最贵？']) {
+    const rUsagePass = spawnSync('node', [join(ROOT, 'scripts/context_hook.mjs')], {
+      env,
+      input: JSON.stringify({ conversationId: convId, invocationNum: 1, lastUserInput: usagePass, transcriptPath: tp }),
+      encoding: 'utf8',
+    });
+    assert.equal(rUsagePass.stdout.trim(), '{}', `Expected passthrough for ${usagePass}`);
+  }
+  console.log('  ✓ Instant 0-LLM hooks (/context, audit, handoff, /token-usage, XML chips, card/prose passthrough) passed');
 
   // 5. E2E MCP Server stdio protocol & vm.Script verification
   step('5. Verify bundled MCP server tools, HTML scripts & Markdown export');
@@ -436,6 +478,9 @@ try {
   ]) {
     const r = await call('resources/read', { uri });
     const html = r.result.contents[0].text;
+    if (uri === 'ui://token-tracker/dashboard.html') {
+      assert.ok(html.length < 150 * 1024, `Expected minified dashboard HTML < 150 KB, got ${(html.length / 1024).toFixed(1)} KB`);
+    }
     const scripts = [...html.matchAll(/<script>([\s\S]*?)<\/script>/gi)];
     assert.ok(scripts.length >= 1, `Expected inline scripts in ${uri}`);
     scripts.forEach((m, i) => new vm.Script(m[1], { filename: `${uri}#script${i}` }));
