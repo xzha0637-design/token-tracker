@@ -195,7 +195,8 @@ function renderPicker(data) {
   );
   for (const c of list) {
     const isSel = state.pinnedConvId && state.pinnedConvId === c.conversationId;
-    const tag = c.isSubagent ? T('[子] ', '[Sub] ') : '';
+    const isCodex = c.source === 'codex' || String(c.conversationId || '').startsWith('codex:');
+    const tag = isCodex ? '[Codex] ' : c.isSubagent ? T('[子] ', '[Sub] ') : '';
     const ws = c.workspaceName ? ` · ${c.workspaceName}` : '';
     const label = `${tag}${c.title || c.conversationId.slice(0, 8)}${ws}`;
     opts.push(
@@ -591,7 +592,7 @@ function render() {
       : T('右侧面板 `+` → Context Monitor 可固定侧栏', 'Pin `+` → Context Monitor beside Chat');
 }
 
-const app = new App({ name: 'Token Tracker Context Monitor', version: '1.5.1' }, {});
+const app = new App({ name: 'Token Tracker Context Monitor', version: '1.6.0' }, {});
 
 app.onhostcontextchanged = (ctx) => applyHostCtx(ctx);
 

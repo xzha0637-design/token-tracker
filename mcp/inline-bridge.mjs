@@ -371,7 +371,7 @@ function syncActivePills() {
   });
 }
 
-const app = new App({ name: 'Token Tracker Card', version: '1.5.1' }, {});
+const app = new App({ name: 'Token Tracker Card', version: '1.6.0' }, {});
 
 app.onhostcontextchanged = (ctx) => applyHostCtx(ctx);
 

@@ -2,6 +2,18 @@
 
 All notable changes to **Token Tracker for Antigravity** are documented in this file.
 
+## [1.6.0] - 2026-11-28
+
+### Added
+- **Direct OpenAI Codex Session Reader & Cross-Agent Handoff (Codex → Antigravity)**:
+  - **Dual-engine 100% read-only Codex parser**: Reads both modern Codex SQLite storage (`~/.codex/state_*.sqlite` + `thread_history_*.sqlite` via zero-dependency Node `node:sqlite`) and classic Codex CLI JSONL rollouts (`~/.codex/sessions/**/*.jsonl` & `archived_sessions/**/*.jsonl`), extracting workspace `cwd`, Git branch, original goal, recent requests, created/modified files (`[A]`/`[M]`/`[D]`), shell commands + exit codes, errors (auto-masked), and latest agent progress.
+  - **0-LLM `/codex` Instant Hook + Zero-Copy `/codex resume` Skill (`skills/codex-handoff/SKILL.md`)**:
+    - Type `/codex` (~40 ms, 0 LLM calls) to list your latest 10 Codex sessions (`#1..#10`).
+    - Type `/codex 1` or `/codex <id>` (0 LLM calls) to print a secret-masked handoff brief immediately.
+    - Type `/codex resume 1` (or ask naturally to continue a Codex task) to absorb the Codex session directly into the active Antigravity conversation with **zero copy-paste**.
+  - **Context Monitor & Dashboard UI Integration**: Recent `[Codex]` sessions appear directly in the Context Monitor and Dashboard `Context` dropdowns for context inspection & 1-click `Handoff`, plus a direct `Handoff / 交接` button on Codex rows in the `Sessions` tab.
+  - **CLI Commands**: Added `--codex-list`, `--codex-handoff [1|<id>]`, `--handoff codex:<id>`, and `--context codex:<id>`.
+
 ## [1.5.1] - 2026-11-28
 
 ### Added

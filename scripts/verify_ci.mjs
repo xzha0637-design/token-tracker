@@ -153,7 +153,7 @@ writeFileSync(
   ].join('\n') + '\n'
 );
 
-// Codex CLI fixture
+// Codex CLI JSONL fixture
 const codexDir = join(fakeHome, '.codex', 'sessions', '2026', '11');
 mkdirSync(codexDir, { recursive: true });
 writeFileSync(
@@ -161,6 +161,8 @@ writeFileSync(
   [
     JSON.stringify({ type: 'session_meta', timestamp: todayIso, payload: { id: 'cx-1', cwd: '/demo/codex-app' } }),
     JSON.stringify({ type: 'turn_context', timestamp: todayIso, payload: { model: 'gpt-5-codex' } }),
+    JSON.stringify({ type: 'event_msg', timestamp: todayIso, payload: { type: 'user_message', message: 'Build Codex JSONL parser' } }),
+    JSON.stringify({ type: 'event_msg', timestamp: todayIso, payload: { type: 'agent_message', message: 'Implemented parser and verified unit tests.' } }),
     JSON.stringify({
       type: 'event_msg',
       timestamp: todayIso,
@@ -173,6 +175,98 @@ writeFileSync(
     }),
   ].join('\n') + '\n'
 );
+
+// Modern Codex SQLite fixture (state_5.sqlite + thread_history_1.sqlite) when Node >= 22.5 supports node:sqlite
+let hasNodeSqlite = false;
+try {
+  const { DatabaseSync } = await import('node:sqlite');
+  if (DatabaseSync) {
+    hasNodeSqlite = true;
+    const nowSec = Math.floor(Date.now() / 1000);
+    const nowMs = Date.now();
+    const stateDb = new DatabaseSync(join(fakeHome, '.codex', 'state_5.sqlite'));
+    stateDb.exec(`
+      CREATE TABLE threads (
+        id TEXT PRIMARY KEY, rollout_path TEXT, created_at INTEGER, updated_at INTEGER,
+        updated_at_ms INTEGER, cwd TEXT, title TEXT, tokens_used INTEGER, archived INTEGER,
+        git_branch TEXT, first_user_message TEXT, model TEXT, preview TEXT
+      );
+    `);
+    stateDb
+      .prepare(
+        `INSERT INTO threads VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      )
+      .run(
+        'cx-sqlite-11112222',
+        '',
+        nowSec - 120,
+        nowSec,
+        nowMs,
+        '/demo/codex-sqlite-proj',
+        'Refactor auth middleware in Codex',
+        84500,
+        0,
+        'feat/auth-refactor',
+        'Refactor auth middleware and add JWT verification',
+        'gpt-6.2-astra',
+        'Refactor auth middleware'
+      );
+    stateDb.close();
+
+    const histDb = new DatabaseSync(join(fakeHome, '.codex', 'thread_history_1.sqlite'));
+    histDb.exec(`
+      CREATE TABLE thread_turns (
+        thread_id TEXT, turn_id TEXT, rollout_ordinal INTEGER, status TEXT,
+        error_json TEXT, started_at INTEGER, completed_at INTEGER, duration_ms INTEGER
+      );
+      CREATE TABLE thread_items (
+        thread_id TEXT, turn_id TEXT, item_id TEXT, rollout_ordinal INTEGER,
+        created_at_ms INTEGER, item_json TEXT, item_type TEXT
+      );
+    `);
+    histDb
+      .prepare('INSERT INTO thread_turns VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+      .run('cx-sqlite-11112222', 'turn-1', 1, 'completed', null, nowSec - 60, nowSec, 12000);
+    const insItem = histDb.prepare('INSERT INTO thread_items VALUES (?, ?, ?, ?, ?, ?, ?)');
+    insItem.run(
+      'cx-sqlite-11112222',
+      'turn-1',
+      'i1',
+      1,
+      nowMs - 50000,
+      JSON.stringify({ type: 'userMessage', content: [{ type: 'text', text: 'Refactor auth middleware and add JWT verification with key sk-1234567890abcdefghij123456' }] }),
+      'userMessage'
+    );
+    insItem.run(
+      'cx-sqlite-11112222',
+      'turn-1',
+      'i2',
+      2,
+      nowMs - 40000,
+      JSON.stringify({ type: 'fileChange', changes: [{ path: '/demo/codex-sqlite-proj/src/auth.ts', kind: 'update', diff: '+jwtVerify()' }] }),
+      'fileChange'
+    );
+    insItem.run(
+      'cx-sqlite-11112222',
+      'turn-1',
+      'i3',
+      3,
+      nowMs - 30000,
+      JSON.stringify({ type: 'commandExecution', command: 'npm test', exitCode: 1, aggregatedOutput: 'Error: expected 200 got 401' }),
+      'commandExecution'
+    );
+    insItem.run(
+      'cx-sqlite-11112222',
+      'turn-1',
+      'i4',
+      4,
+      nowMs - 10000,
+      JSON.stringify({ type: 'agentMessage', text: 'Updated src/auth.ts; remaining 1 unit test failure on 401 refresh path.' }),
+      'agentMessage'
+    );
+    histDb.close();
+  }
+} catch {}
 
 try {
   // 3. Test CLI stats, cross-agent aggregation, context, and statusLine
@@ -206,6 +300,24 @@ try {
 
   const handoffEn = execFileSync('node', [join(ROOT, 'scripts/token_stats.mjs'), '--handoff', convId, '--lang', 'en'], { env, encoding: 'utf8' });
   assert.ok(handoffEn.includes('Session Snapshot') && handoffEn.includes('Inspect repo structure'), 'Expected English handoff brief');
+
+  // Test v1.6.0 Codex session reader, context analysis, and Codex -> Antigravity handoff (SQLite + JSONL)
+  const codexList = JSON.parse(
+    execFileSync('node', [join(ROOT, 'scripts/token_stats.mjs'), '--codex-list', '--json'], { env, encoding: 'utf8' })
+  );
+  assert.ok(codexList.length >= (hasNodeSqlite ? 2 : 1), 'Expected local Codex sessions from --codex-list');
+  const codexHandoff1 = execFileSync('node', [join(ROOT, 'scripts/token_stats.mjs'), '--codex-handoff', '1', '--lang', 'en'], { env, encoding: 'utf8' });
+  assert.ok(codexHandoff1.includes('Codex Session Snapshot'), 'Expected Codex handoff brief');
+  if (hasNodeSqlite) {
+    assert.ok(codexHandoff1.includes('src/auth.ts'), 'Expected SQLite fileChange path in Codex handoff');
+    assert.ok(codexHandoff1.includes('npm test') && codexHandoff1.includes('exit 1'), 'Expected command & non-zero exit in Codex handoff');
+    assert.ok(!codexHandoff1.includes('sk-1234567890abcdefghij123456'), 'Expected secret masking in Codex handoff');
+    const codexCtx = JSON.parse(
+      execFileSync('node', [join(ROOT, 'scripts/token_stats.mjs'), '--context', 'codex:cx-sqlite-11112222', '--json'], { env, encoding: 'utf8' })
+    );
+    assert.equal(codexCtx.found, true);
+    assert.equal(codexCtx.source, 'codex');
+  }
 
   const mdEn = execFileSync('node', [join(ROOT, 'scripts/token_stats.mjs'), '--context', convId, '--lang', 'en'], { env, encoding: 'utf8' });
   assert.ok(mdEn.includes('Context Window Analysis'), 'Expected English context markdown');
@@ -406,7 +518,7 @@ try {
     assert.equal(parsedUsage.injectSteps[0].systemMessage.metadata, undefined);
   }
 
-  for (const usagePass of ['/token-usage card', '/token-usage ui', '/token-usage 今天哪个模型最贵？']) {
+  for (const usagePass of ['/token-usage card', '/token-usage ui', '/token-usage 今天哪个模型最贵？', '/codex resume 1', '/codex 把最近的对话接过来']) {
     const rUsagePass = spawnSync('node', [join(ROOT, 'scripts/context_hook.mjs')], {
       env,
       input: JSON.stringify({ conversationId: convId, invocationNum: 1, lastUserInput: usagePass, transcriptPath: tp }),
@@ -414,7 +526,18 @@ try {
     });
     assert.equal(rUsagePass.stdout.trim(), '{}', `Expected passthrough for ${usagePass}`);
   }
-  console.log('  ✓ Instant 0-LLM hooks (/context, audit, handoff, /token-usage, XML chips, card/prose passthrough) passed');
+
+  for (const codexCmd of ['/codex en', '/codex list zh', '/codex 1 en', '/codex handoff 1 zh']) {
+    const rCx = spawnSync('node', [join(ROOT, 'scripts/context_hook.mjs')], {
+      env,
+      input: JSON.stringify({ conversationId: convId, invocationNum: 1, lastUserInput: codexCmd, transcriptPath: tp }),
+      encoding: 'utf8',
+    });
+    const parsedCx = JSON.parse(rCx.stdout);
+    assert.equal(parsedCx.terminationBehavior, 'terminate', `Expected 0-LLM hook termination for ${codexCmd}`);
+    assert.equal(parsedCx.injectSteps[0].systemMessage.metadata, undefined);
+  }
+  console.log('  ✓ Instant 0-LLM hooks (/context, audit, handoff, /token-usage, /codex, XML chips, resume/card passthrough) passed');
 
   // 5. E2E MCP Server stdio protocol & vm.Script verification
   step('5. Verify bundled MCP server tools, HTML scripts & Markdown export');

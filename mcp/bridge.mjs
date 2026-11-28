@@ -10,7 +10,7 @@ import {
   applyHostStyleVariables,
 } from './mcp-app-lite.mjs';
 
-const app = new App({ name: 'Token Tracker', version: '1.5.1' }, {});
+const app = new App({ name: 'Token Tracker', version: '1.6.0' }, {});
 
 let applyInitialArgsFn = null;
 let pendingInitialArgs = null;

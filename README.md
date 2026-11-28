@@ -50,7 +50,7 @@ When running multi-model workflows and parallel subagents in Antigravity, it's h
 | :--- | :--- | :--- |
 | **🖥️ Left Sidebar Full Page** (`global`) | Left sidebar → **Plugins → Token Tracker** | Wide 2-column analytics, Context Forensics, Startup Bloat Audit, Tools & Thinking share, Workspaces |
 | **🧭 Chat Side Panel Context Monitor** (`aux_pane`) | Side panel **`+` → Context Monitor** (pin beside Chat) | Live remaining context, Prompt Cache TTL countdown, clickable Turn-0 bloat audit, and 1-click Session Handoff |
-| **💬 Instant 0-LLM Commands & Cards** (`hook` + `inline`) | Type **`/context`**, **`/context audit`**, **`/context handoff`**, or **`/token-usage [7d]`** (~45 ms, 0 LLM calls, 0 thinking!) — or append **`card`** for interactive HTML charts | Instant zero-token local analytics without invoking the model, or lean interactive HTML cards on demand |
+| **💬 Instant 0-LLM Commands & Codex Handoff** (`hook` + `inline`) | Type **`/context`**, **`/context audit`**, **`/context handoff`**, **`/token-usage [7d]`**, or **`/codex [1]`** (~45 ms, 0 LLM calls!) — or **`/codex resume 1`** to pull a Codex session straight into Antigravity | Instant zero-token local analytics, seamless Codex → Antigravity task continuation, or interactive HTML cards (`card`) |
 
 ---
 
@@ -82,7 +82,7 @@ agy plugin install https://github.com/xzha0637-design/token-tracker
 git clone https://github.com/xzha0637-design/token-tracker.git ~/.gemini/config/plugins/token-tracker
 ```
 
-> Or download [`token-tracker-v1.5.1.zip`](https://github.com/xzha0637-design/token-tracker/releases/latest) (~260 KB) and extract it to `~/.gemini/config/plugins/token-tracker`. Antigravity automatically discovers global plugins under `~/.gemini/config/plugins/` — open **Plugins → Token Tracker** in the left sidebar!
+> Or download [`token-tracker-v1.6.0.zip`](https://github.com/xzha0637-design/token-tracker/releases/latest) (~340 KB) and extract it to `~/.gemini/config/plugins/token-tracker`. Antigravity automatically discovers global plugins under `~/.gemini/config/plugins/` — open **Plugins → Token Tracker** in the left sidebar!
 
 ---
 
@@ -90,7 +90,7 @@ git clone https://github.com/xzha0637-design/token-tracker.git ~/.gemini/config/
 
 - **Live Context Window Monitor (`aux_pane` & `/context`)**: Tracks exact current context usage vs. auto-compaction threshold (`~512K` for Gemini 4, `1M` native window), remaining capacity, **live Prompt Cache TTL countdown** (`5m` / `15m`), and a **10-category breakdown** (Tool Results with per-tool bloat chips, System Prompt & Built-in Tools, Skills index, MCP catalog, User Rules, Checkpoint summary, Assistant output, User messages, System/Subagent messages, Errors).
 - **Turn-0 Startup Context Bloat Audit (`--audit` & Clickable Breakdown)**: Click `Skills Index`, `MCP Tool Catalog`, or `User Rules / GEMINI.md` in the Context panel (or run `--audit`) to see per-item startup token rankings and identify bloated plugins/skills.
-- **One-Click Session Handoff Brief (`Handoff` / `--handoff`)**: Local 0-LLM extraction of your original goal, modified files, recent commands, errors (with automatic secret masking), and latest progress — paste into a fresh chat whenever context fills up.
+- **One-Click Session & Codex → Antigravity Handoff (`Handoff` / `/codex` / `--codex-handoff`)**: Local 0-LLM extraction of your original goal, modified files, recent commands, errors (with automatic secret masking), and latest progress from both Antigravity transcripts and local **OpenAI Codex** sessions (`~/.codex/state_*.sqlite` + `thread_history_*.sqlite` & JSONL rollouts). Type `/codex` to list recent Codex chats, `/codex 1` to print a brief, or `/codex resume 1` to hand off directly into Antigravity without copy-paste.
 - **Step-by-Step Session Forensics & Cache-Drop Diagnostics**: Click any conversation to inspect its turn-by-turn context growth and cache-hit curve, with automatic anomaly chips highlighting **cache drops (`>65% → <30%`)**, **idle TTL misses**, **model switches**, **`CHECKPOINT` compactions**, and **errors**.
 - **Tools & Thinking Share Breakdown**: Ranks top built-in, MCP, and subagent tools by call frequency and associated cost, and splits model output into **Thinking / Tool Calls / Reply** both globally and per model.
 - **30-Day Activity Heatmap & Adaptive Wide 2-Column Layout**: Dot-matrix calendar with **Daily / Weekly / Cumulative** views, hover tooltips, 24-hour drill-down, and responsive wide desktop layout (`>= 1100px`).

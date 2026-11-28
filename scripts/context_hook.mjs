@@ -5,6 +5,8 @@
  *   - `/context audit` | `/ctx audit` `[zh|en]`     → instant Turn-0 Startup Bloat Audit
  *   - `/context handoff` | `/ctx handoff` `[zh|en]` `[convPrefix]` → 0-LLM Session Handoff Brief
  *   - `/token-usage` `[today|yesterday|7d|30d|all|YYYY-MM-DD]` `[zh|en]` → instant Token Usage report
+ *   - `/codex` `[list|1..60|<idPrefix>|handoff <target>]` `[zh|en]` → 0-LLM Codex session list / handoff brief
+ *     (`/codex resume ...` passes through to the LLM + `codex-handoff` skill for zero-copy continuation!)
  *
  * Fast-exits with `{}` without importing heavy modules on normal messages.
  * Any interactive-card request (`/context card`, `/token-usage card`, `ui`) or
@@ -29,8 +31,8 @@ function extractCommandText(rawInput) {
     if (metaIdx !== -1) s = s.slice(0, metaIdx);
   }
   s = s.trim().replace(/\s+/g, ' ');
-  // Normalize mention-style slash chips like `@[context]`, `@[/context]`, `@[/token-usage]`
-  s = s.replace(/^@\[\/?((?:token-tracker[:/])?(?:context|ctx|token-usage))\]/i, '/$1');
+  // Normalize mention-style slash chips like `@[context]`, `@[/context]`, `@[/token-usage]`, `@[/codex]`
+  s = s.replace(/^@\[\/?((?:token-tracker[:/])?(?:context|ctx|token-usage|codex(?:-handoff)?))\]/i, '/$1');
   return s;
 }
 
@@ -108,6 +110,60 @@ function parseInstantCommand(input) {
     return { kind: 'token-usage', range: range || (date ? null : 'today'), date, explicitLang };
   }
 
+  // 3. `/codex` | `/codex-handoff` | `/token-tracker:codex` [list|handoff] [1..60|<idPrefix>] [zh|en]
+  // Note: `/codex resume ...` or natural language intentionally returns null to pass through to the LLM!
+  const codexMatch =
+    /^\/(?:token-tracker[:/])?codex(?:-handoff)?(?:\s+([a-z0-9:-]+))?(?:\s+([a-z0-9:-]+))?(?:\s+([a-z0-9:-]+))?$/i.exec(
+      input
+    );
+  if (codexMatch) {
+    const tokens = [codexMatch[1], codexMatch[2], codexMatch[3]].filter(Boolean);
+    let subMode = null; // 'codex-list' | 'codex-handoff'
+    let target = null;
+    let explicitLang = null;
+
+    for (const rawArg of tokens) {
+      const arg = rawArg.toLowerCase();
+      if (arg === 'zh' || arg === 'en') {
+        if (explicitLang) return null;
+        explicitLang = arg;
+        continue;
+      }
+      if (arg === 'list') {
+        if (subMode) return null;
+        subMode = 'codex-list';
+        continue;
+      }
+      if (arg === 'handoff') {
+        if (subMode) return null;
+        subMode = 'codex-handoff';
+        continue;
+      }
+      if (/^\d{1,2}$/.test(arg) && parseInt(arg, 10) >= 1 && parseInt(arg, 10) <= 60) {
+        if (target) return null;
+        target = arg;
+        if (!subMode) subMode = 'codex-handoff';
+        continue;
+      }
+      const cleanId = arg.replace(/^codex:/, '');
+      if (isUuidPrefix(cleanId)) {
+        if (target) return null;
+        target = cleanId;
+        if (!subMode) subMode = 'codex-handoff';
+        continue;
+      }
+      // Anything else (e.g. `resume`, natural-language continuation) passes through to the LLM!
+      return null;
+    }
+
+    if (subMode === 'codex-list' && target) return null;
+    return {
+      kind: subMode || 'codex-list',
+      codexTarget: target || '1',
+      explicitLang,
+    };
+  }
+
   return null;
 }
 
@@ -129,7 +185,7 @@ function readLatestUserInputFromTranscript(transcriptPath) {
     const tail = buf.toString('utf8').trimEnd();
     const lastNl = tail.lastIndexOf('\n');
     const lastLine = lastNl === -1 ? tail : tail.slice(lastNl + 1);
-    if (!/\/(?:(?:token-tracker[:/])?(?:context|token-usage)|ctx)\b/i.test(lastLine)) return '';
+    if (!/\/(?:(?:token-tracker[:/])?(?:context|token-usage|codex(?:-handoff)?)|ctx)\b/i.test(lastLine)) return '';
     const step = JSON.parse(lastLine);
     if (step && step.type === 'USER_INPUT' && typeof step.content === 'string') {
       return step.content;
@@ -247,6 +303,21 @@ try {
         ? '\n\n> ⚡ *0-LLM instant report. Type `/token-usage card` for the interactive chart card, or open **Token Tracker** in the left sidebar.*'
         : '\n\n> ⚡ *0-LLM 瞬出统计。输入 `/token-usage card` 渲染交互图表卡片，或在左侧栏打开 **Token Tracker** 全屏面板。*';
     markdown = statsMod.renderMarkdownReport(stats, lang) + tip;
+  } else if (parsed.kind === 'codex-list') {
+    const sessions = await statsMod.listCodexSessions({ limit: 10 });
+    markdown = statsMod.renderCodexSessionListMarkdown(sessions, lang);
+  } else if (parsed.kind === 'codex-handoff') {
+    const brief = await statsMod.generateCodexHandoffBrief(parsed.codexTarget || '1', lang);
+    const resolvedLang = statsMod.resolveLang(lang);
+    const header =
+      resolvedLang === 'en'
+        ? '> **0-LLM Codex → Antigravity Handoff Brief** — Copy below, or type `/codex resume ' +
+          (parsed.codexTarget || '1') +
+          '` to let Antigravity continue directly without copy-paste:\n\n'
+        : '> **0-LLM Codex → Antigravity 交接包** — 可直接复制下方内容，或输入 `/codex resume ' +
+          (parsed.codexTarget || '1') +
+          '` 让 Antigravity 免复制直接接手继续做：\n\n';
+    markdown = brief.found ? header + brief.markdown : brief.markdown;
   }
 
   if (!markdown) {

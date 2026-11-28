@@ -299,7 +299,7 @@ function compactContextPayload(ctx, maxSteps = 120) {
 
 const server = new McpServer({
   name: 'token-tracker-dashboard',
-  version: '1.5.1',
+  version: '1.6.0',
 });
 
 // 1A. Full Dashboard UI Resource (`global` + `aux_pane`)

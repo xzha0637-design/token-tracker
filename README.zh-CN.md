@@ -50,7 +50,7 @@
 | :--- | :--- | :--- |
 | **🖥️ 左侧栏全屏看板** (`global`) | 左侧栏 **Plugins → Token Tracker** | 双栏全屏查看热力图、趋势、上下文诊断、启动膨胀审计、工具/思考占比与项目账单 |
 | **🧭 Chat 右侧同屏上下文监控** (`aux_pane`) | Chat 右侧面板 **`+` → Context Monitor**（可右键 **Pin Tab** 固定） | 边聊边实时查看剩余上下文、**缓存保鲜倒计时**、10 类占比与**一键交接打包** |
-| **💬 全指令 0-LLM 秒出 & 交互卡片** (`hook` + `inline`) | 输入 **`/context`**、**`/context audit`**、**`/context handoff`** 或 **`/token-usage [7d]`**（~45ms、0 模型思考秒出！），后缀加 **`card`** 渲染交互图表卡片 | 无需等待模型思考即可秒看上下文、启动体检、交接包与用量统计，需要交互图表时随时呼出超轻量卡片 |
+| **💬 全指令 0-LLM 秒出 & Codex 交接** (`hook` + `inline`) | 输入 **`/context`**、**`/context audit`**、**`/context handoff`**、**`/token-usage [7d]`**、**`/codex [1]`**（~45ms、0 思考秒出！），或 **`/codex resume 1`** 免复制接手 Codex 任务 | 无需等待模型思考即可秒看上下文与用量、直接承接本地 Codex 对话进度，后缀加 `card` 渲染交互卡片 |
 
 ---
 
@@ -82,7 +82,7 @@ agy plugin install https://github.com/xzha0637-design/token-tracker
 git clone https://github.com/xzha0637-design/token-tracker.git ~/.gemini/config/plugins/token-tracker
 ```
 
-> 也可以直接从 [Releases](https://github.com/xzha0637-design/token-tracker/releases/latest) 下载 `token-tracker-v1.5.1.zip`（约 260 KB）解压至 `~/.gemini/config/plugins/token-tracker`。安装后 Antigravity 自动发现插件，在 **左侧栏 → Plugins → Token Tracker** 直接打开。
+> 也可以直接从 [Releases](https://github.com/xzha0637-design/token-tracker/releases/latest) 下载 `token-tracker-v1.6.0.zip`（约 340 KB）解压至 `~/.gemini/config/plugins/token-tracker`。安装后 Antigravity 自动发现插件，在 **左侧栏 → Plugins → Token Tracker** 直接打开。
 
 ---
 
@@ -90,7 +90,7 @@ git clone https://github.com/xzha0637-design/token-tracker.git ~/.gemini/config/
 
 - **实时上下文窗口监控（`aux_pane` 同屏侧栏 + `/context` 秒出）**：精确显示当前对话已用上下文、距自动压缩线（Gemini 4 约 `512K` / 原生窗口 `1M`）剩余容量、**Prompt Cache 实时保鲜倒计时（5m / 15m）**，以及 **10 类上下文构成占比**。
 - **启动上下文膨胀审计（`--audit` & 面板点击展开）**：在上下文面板直接点击 `Skills 索引`、`MCP 工具列表` 或 `User Rules / GEMINI.md`（或命令行运行 `--audit`），即可展开逐项开销排行，揪出每轮吃掉固定预算的臃肿插件或规则。
-- **一键「打包进度 · 开新对话」（0-LLM 交接摘要 / `--handoff`）**：上下文逼近上限或掉缓存时，点一下「交接」按钮即可 0 Token 本地提取原始目标、已修改文件清单、最近命令、脱敏报错与最新进展，粘贴到新对话无缝续聊。
+- **一键交接 & Codex → Antigravity 跨工具无缝接力（`交接` / `/codex` / `--codex-handoff`）**：0-LLM 纯本地只读提取 Antigravity 会话与本地 **OpenAI Codex** 会话（兼容新版 `~/.codex/state_*.sqlite` + `thread_history_*.sqlite` 与旧版 JSONL）的原始目标、修改文件、执行命令、脱敏报错与最新进展；输入 `/codex` 秒看最近 Codex 对话，`/codex 1` 秒出交接包，`/codex resume 1` 免复制粘贴直接由 Antigravity 接手继续干。
 - **单会话逐轮拆解 & 掉缓存诊断**：点击任意会话即可查看逐轮上下文增长曲线与缓存命中率折线，自动标注并支持一键筛选 **`缓存骤降`**、**`静默超时`**、**`中途切模型`**、**`上下文压缩`** 与 **`报错`** 节点。
 - **工具调用 & 思考占比分析**：统计 Top 内置工具 / MCP / 子代理调用频次与关联消耗，并将模型输出拆解为 **思考 (Thinking) / 工具调用参数 / 正文回复**。
 - **Codex 风格 30 天 `Token 活动` 热力图**：支持 **每天点阵 / 每周柱状 / 30 天累计曲线** 三视图，点击任意日期下钻该日 24 小时每小时分布。

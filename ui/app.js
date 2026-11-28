@@ -1799,7 +1799,8 @@
       for (const item of list) {
         const isSel = state.contextConvId === item.conversationId;
         if (isSel) hasPinned = true;
-        const prefix = item.isSubagent ? '[子] ' : '';
+        const isCodex = item.source === 'codex' || String(item.conversationId || '').startsWith('codex:');
+        const prefix = isCodex ? '[Codex] ' : item.isSubagent ? '[子] ' : '';
         const ws = item.workspaceName ? ` · ${item.workspaceName}` : '';
         opts.push(
           `<option value="${escapeHtml(item.conversationId)}"${isSel ? ' selected' : ''}>${escapeHtml(prefix + (item.title || item.conversationId.slice(0, 8)) + ws)}</option>`
@@ -2301,6 +2302,31 @@
         inspectConversation(row.dataset.inspectConv);
       });
     });
+    container.querySelectorAll('button[data-handoff-conv]').forEach((btn) => {
+      btn.addEventListener('click', async (ev) => {
+        ev.stopPropagation();
+        const convId = btn.dataset.handoffConv;
+        if (!convId || !window.__TOKEN_TRACKER_MCP__?.copyMarkdown) return;
+        const prev = btn.textContent;
+        btn.textContent = '…';
+        try {
+          const ok = await window.__TOKEN_TRACKER_MCP__.copyMarkdown({
+            mode: 'handoff',
+            lang: state.lang,
+            conversationId: convId,
+          });
+          if (ok) {
+            btn.textContent = '✓';
+            setTimeout(() => {
+              btn.textContent = prev;
+            }, 1400);
+            return;
+          }
+        } finally {
+          if (btn.textContent === '…') btn.textContent = prev;
+        }
+      });
+    });
     container.querySelectorAll('button[data-open-conv]').forEach((btn) => {
       if (!canJump && window.__TOKEN_TRACKER_MCP__?.isMcpApp) {
         btn.title = '复制会话 ID（侧边栏视图支持一键跳转）';
@@ -2504,7 +2530,7 @@
                     <div class="session-out">~${fmtUsd(cost)}</div>
                   </div>
                   <button type="button" class="inspect-btn" data-inspect-conv="${escapeHtml(targetConvId)}" title="${T('查看上下文窗口占比与掉缓存诊断', 'Inspect context window')}">${T('诊断', 'Inspect')}</button>
-                  <button type="button" class="jump-btn" data-open-conv="${escapeHtml(targetConvId)}" title="${T('打开主会话', 'Open session')}">↗</button>
+                  ${String(targetConvId).startsWith('codex:') ? `<button type="button" class="inspect-btn" data-handoff-conv="${escapeHtml(targetConvId)}" title="${T('复制 Codex → Antigravity 交接包', 'Copy Codex → Antigravity Handoff Brief')}">${T('交接', 'Handoff')}</button>` : `<button type="button" class="jump-btn" data-open-conv="${escapeHtml(targetConvId)}" title="${T('打开主会话', 'Open session')}">↗</button>`}
                 </div>
               </div>
               ${childrenHtml}
@@ -2584,8 +2610,8 @@
                 <div class="session-val">${fmtScalarVal(v)}</div>
                 <div class="session-out">~${fmtUsd(cost)}</div>
               </div>
-              <button type="button" class="inspect-btn" data-inspect-conv="${escapeHtml(s.conversationId)}" title="查看上下文窗口占比与掉缓存诊断">诊断</button>
-              <button type="button" class="jump-btn" data-open-conv="${escapeHtml(s.conversationId)}" title="打开会话">↗</button>
+              <button type="button" class="inspect-btn" data-inspect-conv="${escapeHtml(s.conversationId)}" title="${T('查看上下文窗口占比与掉缓存诊断', 'Inspect context window')}">${T('诊断', 'Inspect')}</button>
+              ${String(s.conversationId).startsWith('codex:') ? `<button type="button" class="inspect-btn" data-handoff-conv="${escapeHtml(s.conversationId)}" title="${T('复制 Codex → Antigravity 交接包', 'Copy Codex → Antigravity Handoff Brief')}">${T('交接', 'Handoff')}</button>` : `<button type="button" class="jump-btn" data-open-conv="${escapeHtml(s.conversationId)}" title="${T('打开会话', 'Open session')}">↗</button>`}
             </div>
           </div>
         `;
