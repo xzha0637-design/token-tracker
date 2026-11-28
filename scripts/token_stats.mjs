@@ -95,11 +95,19 @@ export function getPricingFilePath() {
 }
 
 function getDiskCachePath() {
+  return join(getPluginDataDir(), 'transcript-cache-v5.json');
+}
+
+function getLegacyV4DiskCachePath() {
   return join(getPluginDataDir(), 'transcript-cache-v4.json');
 }
 
 function getLegacyV3DiskCachePath() {
   return join(getPluginDataDir(), 'transcript-cache-v3.json');
+}
+
+function getLiveStatusPath() {
+  return join(getPluginDataDir(), 'live-status.json');
 }
 
 export function resolveLang(explicitLang = null) {
@@ -529,6 +537,247 @@ let phase1ScanCache = {
   totalBytes: 0,
 };
 const PHASE1_SCAN_TTL_MS = 2500;
+const ROLLUP_AGE_MS = 6 * 3600 * 1000;
+const FROZEN_SUBAGENT_AGE_MS = 24 * 3600 * 1000;
+const FROZEN_ANY_AGE_MS = 7 * 24 * 3600 * 1000;
+const FULL_STAT_REVERIFY_MS = 10 * 60 * 1000;
+let lastFullStatSweepMs = 0;
+
+// In-memory mirror of <1 KB live-status.json for ~30ms CLI statusLine fast hits
+let liveStatusMem = null;
+let lastLiveStatusWriteMs = 0;
+
+function compactFileEntryIfEligible(entry, nowMs) {
+  if (!entry || entry.compacted || !Array.isArray(entry.records) || entry.records.length === 0) {
+    return false;
+  }
+  if (!entry.mtimeMs || nowMs - entry.mtimeMs < ROLLUP_AGE_MS) return false;
+  const cutoff = nowMs - ROLLUP_AGE_MS;
+  for (let i = 0; i < entry.records.length; i++) {
+    if ((entry.records[i].tsMs || 0) >= cutoff) return false;
+  }
+
+  const rollupMap = new Map();
+  const toolMap = new Map();
+
+  for (const r of entry.records) {
+    const rKey = `${r.date}|${r.hour}|${r.model}`;
+    const rCalls = r.calls || 1;
+    const rCtx = r.lastContextTokens ?? r.inputTokens + r.cacheReadTokens;
+    const rTs = r.tsMs || 0;
+    const rFirstTs = r.firstTsMs || rTs;
+    let bucket = rollupMap.get(rKey);
+    if (!bucket) {
+      bucket = {
+        conversationId: entry.convId,
+        product: entry.product,
+        workspacePath: entry.workspacePath || '',
+        createdAt: '',
+        tsMs: rTs,
+        firstTsMs: rFirstTs,
+        date: r.date,
+        hour: r.hour,
+        model: r.model,
+        inputTokens: r.inputTokens,
+        cacheReadTokens: r.cacheReadTokens,
+        outputTokens: r.outputTokens,
+        thinkingTokens: r.thinkingTokens || 0,
+        toolCallTokens: r.toolCallTokens || 0,
+        replyTokens: r.replyTokens || 0,
+        calls: rCalls,
+        lastContextTokens: rCtx,
+        tools: [],
+        firstUserSnippet: entry.snippet || r.firstUserSnippet || '',
+      };
+      rollupMap.set(rKey, bucket);
+    } else {
+      bucket.inputTokens += r.inputTokens;
+      bucket.cacheReadTokens += r.cacheReadTokens;
+      bucket.outputTokens += r.outputTokens;
+      bucket.thinkingTokens += r.thinkingTokens || 0;
+      bucket.toolCallTokens += r.toolCallTokens || 0;
+      bucket.replyTokens += r.replyTokens || 0;
+      bucket.calls += rCalls;
+      if (rFirstTs && (!bucket.firstTsMs || rFirstTs < bucket.firstTsMs)) {
+        bucket.firstTsMs = rFirstTs;
+      }
+      if (rTs >= bucket.tsMs) {
+        bucket.tsMs = rTs;
+        bucket.lastContextTokens = rCtx;
+      }
+    }
+
+    if (Array.isArray(r.tools) && r.tools.length > 0) {
+      const nTools = r.tools.length;
+      const shareIn = r.inputTokens / nTools;
+      const shareCr = r.cacheReadTokens / nTools;
+      const shareOut = r.outputTokens / nTools;
+      const seenInTurn = new Set();
+      for (const toolName of r.tools) {
+        const tKey = `${r.date}|${r.model}|${toolName}`;
+        let te = toolMap.get(tKey);
+        if (!te) {
+          te = {
+            date: r.date,
+            model: r.model,
+            tool: toolName,
+            calls: 0,
+            turns: 0,
+            inputTokens: 0,
+            cacheReadTokens: 0,
+            outputTokens: 0,
+          };
+          toolMap.set(tKey, te);
+        }
+        te.calls += 1;
+        if (!seenInTurn.has(toolName)) {
+          te.turns += 1;
+          seenInTurn.add(toolName);
+        }
+        te.inputTokens += shareIn;
+        te.cacheReadTokens += shareCr;
+        te.outputTokens += shareOut;
+      }
+    }
+  }
+
+  entry.records = [...rollupMap.values()];
+  entry.toolRollups = [...toolMap.values()].map((te) => ({
+    date: te.date,
+    model: te.model,
+    tool: te.tool,
+    calls: te.calls,
+    turns: te.turns,
+    inputTokens: Math.round(te.inputTokens),
+    cacheReadTokens: Math.round(te.cacheReadTokens),
+    outputTokens: Math.round(te.outputTokens),
+  }));
+  entry.compacted = true;
+  entry.byteOffset = 0;
+  return true;
+}
+
+function getPrimaryBrainDirMtimeMs(appDirs = null) {
+  const dirs = appDirs || findAntigravityAppDirs();
+  let sum = 0;
+  for (const d of dirs) {
+    try {
+      sum += Math.floor(statSync(join(d, 'brain')).mtimeMs);
+    } catch {}
+  }
+  return sum;
+}
+
+function writeLiveStatusSnapshot({ today = null, todayTotals = null, ctx = null, force = false } = {}) {
+  const now = Date.now();
+  if (!force && now - lastLiveStatusWriteMs < 2500) return;
+  const curToday = today || getLocalTodayKey();
+  const base =
+    liveStatusMem && liveStatusMem.today === curToday
+      ? { ...liveStatusMem }
+      : { v: 1, today: curToday, writtenAt: now, brainDirMtimeMs: 0, todayTotals: null, latestConv: null };
+
+  base.writtenAt = now;
+  base.brainDirMtimeMs = getPrimaryBrainDirMtimeMs();
+  if (todayTotals) {
+    base.todayTotals = {
+      totalTokens: todayTotals.totalTokens || 0,
+      estCostUsd: todayTotals.estCostUsd || 0,
+      cacheHitRate: todayTotals.cacheHitRate || 0,
+      calls: todayTotals.calls || 0,
+    };
+    base.todayWrittenAt = now;
+  }
+  if (ctx && ctx.found && ctx.conversationId) {
+    // Locate transcript path & current mtime/size for O(1) validation on statusLine read
+    let checkPath = null;
+    let mtimeMs = 0;
+    let size = 0;
+    for (const appDir of findAntigravityAppDirs()) {
+      const logsDir = join(appDir, 'brain', ctx.conversationId, '.system_generated', 'logs');
+      const fullP = join(logsDir, 'transcript_full.jsonl');
+      const compactP = join(logsDir, 'transcript.jsonl');
+      try {
+        const s = statSync(fullP);
+        checkPath = fullP;
+        mtimeMs = Math.floor(s.mtimeMs);
+        size = s.size;
+        break;
+      } catch {}
+      try {
+        const s = statSync(compactP);
+        checkPath = compactP;
+        mtimeMs = Math.floor(s.mtimeMs);
+        size = s.size;
+        break;
+      } catch {}
+    }
+    if (checkPath) {
+      base.latestConv = {
+        conversationId: ctx.conversationId,
+        checkPath,
+        mtimeMs,
+        size,
+        modelDisplayName: ctx.modelDisplayName,
+        model: ctx.model,
+        context: ctx.context,
+      };
+    }
+  }
+  if (!base.todayTotals && !base.latestConv) return;
+  liveStatusMem = base;
+  lastLiveStatusWriteMs = now;
+  try {
+    const dataDir = getPluginDataDir();
+    mkdirSync(dataDir, { recursive: true });
+    const p = getLiveStatusPath();
+    const tmp = `${p}.${process.pid}.tmp`;
+    writeFileSync(tmp, JSON.stringify(base), 'utf-8');
+    renameSync(tmp, p);
+  } catch {}
+}
+
+function readLiveStatusFast({ convId = null, transcriptPath = null, source = null } = {}) {
+  if (source) return null;
+  try {
+    const p = getLiveStatusPath();
+    if (!existsSync(p)) return null;
+    const snap = JSON.parse(readFileSync(p, 'utf-8'));
+    const today = getLocalTodayKey();
+    if (!snap || snap.v !== 1 || snap.today !== today || !snap.todayTotals || !snap.latestConv) {
+      return null;
+    }
+    const lc = snap.latestConv;
+    if (convId && lc.conversationId !== convId && !lc.conversationId.startsWith(convId)) {
+      return null;
+    }
+    if (transcriptPath && dirname(transcriptPath) !== dirname(lc.checkPath)) {
+      return null;
+    }
+    // 2 O(1) statSync guards: brain dir (new chats) + active transcript file (new turns)
+    const curBrainMtime = getPrimaryBrainDirMtimeMs();
+    if (curBrainMtime !== snap.brainDirMtimeMs) return null;
+    const st = statSync(lc.checkPath);
+    if (Math.floor(st.mtimeMs) !== lc.mtimeMs || st.size !== lc.size) return null;
+    // Also expire todayTotals after 20s in case another concurrent chat updated
+    if (Date.now() - (snap.todayWrittenAt || snap.writtenAt || 0) > 20_000) return null;
+    return {
+      ctx: {
+        found: true,
+        conversationId: lc.conversationId,
+        model: lc.model,
+        modelDisplayName: lc.modelDisplayName,
+        context: lc.context,
+      },
+      todayStats: {
+        today,
+        totals: snap.todayTotals,
+      },
+    };
+  } catch {
+    return null;
+  }
+}
 
 // Optional SQLite metadata cache for conversation titles & parent links (mtime/WAL guarded)
 let metaCache = { loadedAt: 0, sig: '', byId: new Map() };
@@ -574,13 +823,116 @@ function getTimezoneKey() {
 function hydrateDiskCacheOnce(tzKey) {
   if (diskCacheLoaded) return;
   diskCacheLoaded = true;
-  const v4Path = getDiskCachePath();
+  const v5Path = getDiskCachePath();
+  const v4Path = getLegacyV4DiskCachePath();
   const v3Path = getLegacyV3DiskCachePath();
-  const cachePath = existsSync(v4Path) ? v4Path : existsSync(v3Path) ? v3Path : null;
+  const cachePath = existsSync(v5Path)
+    ? v5Path
+    : existsSync(v4Path)
+      ? v4Path
+      : existsSync(v3Path)
+        ? v3Path
+        : null;
   if (!cachePath) return;
   try {
     const raw = JSON.parse(readFileSync(cachePath, 'utf-8'));
     if (!raw || raw.tz !== tzKey || !raw.files || typeof raw.files !== 'object') {
+      return;
+    }
+
+    if (raw.v === 5) {
+      const modelsTbl = Array.isArray(raw.models) ? raw.models : [];
+      const toolsTbl = Array.isArray(raw.tools) ? raw.tools : [];
+      const datesTbl = Array.isArray(raw.dates) ? raw.dates : [];
+      for (const [filePath, entry] of Object.entries(raw.files)) {
+        if (!entry) continue;
+        const convId = entry.c || '';
+        const product = entry.p || 'antigravity';
+        const snippet = entry.u || '';
+        const wsPath = entry.w || '';
+        if (Array.isArray(entry.k)) {
+          // Lossless compacted rollup entry (~10x fewer rows than raw per-call records)
+          const records = entry.k.map((row) => ({
+            conversationId: convId,
+            product,
+            workspacePath: wsPath,
+            createdAt: '',
+            date: datesTbl[row[0]] || '',
+            hour: row[1] || 0,
+            model: modelsTbl[row[2]] || 'unknown',
+            calls: row[3] || 1,
+            inputTokens: row[4] || 0,
+            cacheReadTokens: row[5] || 0,
+            outputTokens: row[6] || 0,
+            thinkingTokens: row[7] || 0,
+            toolCallTokens: row[8] || 0,
+            replyTokens: row[9] || 0,
+            tsMs: row[10] || 0,
+            firstTsMs: row[11] || row[10] || 0,
+            lastContextTokens: row[12] || 0,
+            tools: [],
+            firstUserSnippet: snippet,
+          }));
+          const toolRollups = Array.isArray(entry.t)
+            ? entry.t.map((tr) => ({
+                date: datesTbl[tr[0]] || '',
+                model: modelsTbl[tr[1]] || 'unknown',
+                tool: toolsTbl[tr[2]] || 'unknown_tool',
+                calls: tr[3] || 0,
+                turns: tr[4] || 0,
+                inputTokens: tr[5] || 0,
+                cacheReadTokens: tr[6] || 0,
+                outputTokens: tr[7] || 0,
+              }))
+            : [];
+          fileCache.set(filePath, {
+            mtimeMs: entry.m || 0,
+            size: entry.s || 0,
+            convId,
+            product,
+            snippet,
+            workspacePath: wsPath,
+            compacted: true,
+            records,
+            toolRollups,
+          });
+        } else if (Array.isArray(entry.r)) {
+          const records = entry.r.map((row) => {
+            const toolIdxs = row[10];
+            const tools = Array.isArray(toolIdxs)
+              ? toolIdxs.map((idx) => toolsTbl[idx] || 'unknown_tool')
+              : [];
+            return {
+              conversationId: convId,
+              product,
+              workspacePath: wsPath,
+              createdAt: '',
+              tsMs: row[0] || 0,
+              date: datesTbl[row[1]] || '',
+              hour: row[2] || 0,
+              model: modelsTbl[row[3]] || 'unknown',
+              inputTokens: row[4] || 0,
+              cacheReadTokens: row[5] || 0,
+              outputTokens: row[6] || 0,
+              thinkingTokens: row[7] || 0,
+              toolCallTokens: row[8] || 0,
+              replyTokens: row[9] || 0,
+              tools,
+              firstUserSnippet: snippet,
+            };
+          });
+          fileCache.set(filePath, {
+            mtimeMs: entry.m || 0,
+            size: entry.s || 0,
+            convId,
+            product,
+            snippet,
+            workspacePath: wsPath,
+            compacted: false,
+            records,
+          });
+        }
+      }
       return;
     }
 
@@ -625,9 +977,11 @@ function hydrateDiskCacheOnce(tzKey) {
           product,
           snippet,
           workspacePath: wsPath,
+          compacted: false,
           records,
         });
       }
+      diskCacheDirty = true;
       return;
     }
 
@@ -664,6 +1018,7 @@ function hydrateDiskCacheOnce(tzKey) {
           product,
           snippet,
           workspacePath: wsPath,
+          compacted: false,
           records,
         });
       }
@@ -675,8 +1030,14 @@ function hydrateDiskCacheOnce(tzKey) {
 }
 
 function flushDiskCacheIfDirty(tzKey, { force = false } = {}) {
-  if (!diskCacheDirty) return;
   const now = Date.now();
+  // Automatically compact any newly aged-out (>6h) files into lossless rollups
+  for (const entry of fileCache.values()) {
+    if (compactFileEntryIfEligible(entry, now)) {
+      diskCacheDirty = true;
+    }
+  }
+  if (!diskCacheDirty) return;
   if (
     !force &&
     process.env.TOKEN_TRACKER_LONG_LIVED === '1' &&
@@ -691,7 +1052,7 @@ function flushDiskCacheIfDirty(tzKey, { force = false } = {}) {
   const dataDir = getPluginDataDir();
   try {
     mkdirSync(dataDir, { recursive: true });
-    // v4 string-interning tables cut cache JSON size by ~65% and speed up cold JSON.parse ~3x
+    // v5 string-interning + 10x lossless rollups for completed (>6h) sessions
     const modelsTbl = [];
     const modelIdx = new Map();
     const internModel = (m) => {
@@ -734,7 +1095,37 @@ function flushDiskCacheIfDirty(tzKey, { force = false } = {}) {
         m: entry.mtimeMs,
         s: entry.size,
         c: entry.convId,
-        r: entry.records.map((r) => {
+      };
+      if (entry.compacted) {
+        item.k = entry.records.map((r) => [
+          internDate(r.date),
+          r.hour,
+          internModel(r.model),
+          r.calls || 1,
+          r.inputTokens,
+          r.cacheReadTokens,
+          r.outputTokens,
+          r.thinkingTokens || 0,
+          r.toolCallTokens || 0,
+          r.replyTokens || 0,
+          r.tsMs || 0,
+          r.firstTsMs || r.tsMs || 0,
+          r.lastContextTokens || 0,
+        ]);
+        if (Array.isArray(entry.toolRollups) && entry.toolRollups.length > 0) {
+          item.t = entry.toolRollups.map((tr) => [
+            internDate(tr.date),
+            internModel(tr.model),
+            internTool(tr.tool),
+            tr.calls,
+            tr.turns,
+            tr.inputTokens,
+            tr.cacheReadTokens,
+            tr.outputTokens,
+          ]);
+        }
+      } else {
+        item.r = entry.records.map((r) => {
           const row = [
             r.tsMs,
             internDate(r.date),
@@ -758,8 +1149,8 @@ function flushDiskCacheIfDirty(tzKey, { force = false } = {}) {
             row.push(th);
           }
           return row;
-        }),
-      };
+        });
+      }
       if (entry.product && entry.product !== 'antigravity') item.p = entry.product;
       if (entry.snippet) item.u = entry.snippet;
       if (entry.workspacePath) item.w = entry.workspacePath;
@@ -768,7 +1159,7 @@ function flushDiskCacheIfDirty(tzKey, { force = false } = {}) {
     const tmpPath = `${cachePath}.${process.pid}.tmp`;
     writeFileSync(
       tmpPath,
-      JSON.stringify({ v: 4, tz: tzKey, models: modelsTbl, tools: toolsTbl, dates: datesTbl, files: filesObj }),
+      JSON.stringify({ v: 5, tz: tzKey, models: modelsTbl, tools: toolsTbl, dates: datesTbl, files: filesObj }),
       'utf-8'
     );
     renameSync(tmpPath, cachePath);
@@ -778,6 +1169,7 @@ function flushDiskCacheIfDirty(tzKey, { force = false } = {}) {
         'transcript-cache-v1.json',
         'transcript-cache-v2.json',
         'transcript-cache-v3.json',
+        'transcript-cache-v4.json',
       ]) {
         try {
           const p = join(dataDir, oldFile);
@@ -946,6 +1338,7 @@ function parseTranscriptFile(filePath, convId, product, preStat = null) {
   // O(deltaBytes) incremental tail-read when the active append-only transcript grew
   const canTailRead =
     cached &&
+    !cached.compacted &&
     cached.byteOffset > 0 &&
     st.size > cached.byteOffset &&
     (st.ino === 0 || !cached.ino || cached.ino === st.ino);
@@ -1087,6 +1480,7 @@ function parseTranscriptFile(filePath, convId, product, preStat = null) {
     lastSettingsModel,
     lastExplicitModel,
     firstExplicitModel,
+    compacted: false,
     records,
   });
   diskCacheDirty = true;
@@ -1414,7 +1808,7 @@ function addRecordToBucket(bucket, rec, preCost = null) {
   bucket.estCostUsd += cost.estCostUsd;
   bucket.freshCostUsd += cost.freshCostUsd;
   bucket.savedByCacheUsd += cost.savedByCacheUsd;
-  bucket.calls += 1;
+  bucket.calls += rec.calls || 1;
   bucket._convs.add(rec.conversationId);
 }
 
@@ -1566,6 +1960,9 @@ export async function collectTokenStats(options = {}) {
   } else {
     const seenFiles = new Set();
     scannedEntries = [];
+    const needFullStatSweep =
+      forceRescan ||
+      (lastFullStatSweepMs > 0 && nowMs - lastFullStatSweepMs >= FULL_STAT_REVERIFY_MS);
 
     for (const appDir of appDirs) {
       const product = basename(appDir);
@@ -1580,6 +1977,27 @@ export async function collectTokenStats(options = {}) {
         if (!entry.isDirectory()) continue;
         const convId = entry.name;
         const transcriptPath = join(brainDir, convId, '.system_generated', 'logs', 'transcript.jsonl');
+        const cachedEntry = fileCache.get(transcriptPath);
+        // O(active) cold-archive fast path: skip statSync on frozen completed subagents (>24h) or >7d sessions
+        if (!needFullStatSweep && cachedEntry && cachedEntry.compacted) {
+          const ageMs = nowMs - (cachedEntry.mtimeMs || 0);
+          const isSub = Boolean(convMeta.get(convId)?.parentId);
+          if ((isSub && ageMs >= FROZEN_SUBAGENT_AGE_MS) || ageMs >= FROZEN_ANY_AGE_MS) {
+            totalTranscriptFiles += 1;
+            totalBytes += cachedEntry.size || 0;
+            if (cachedEntry.mtimeMs > latestMtime) latestMtime = cachedEntry.mtimeMs;
+            seenFiles.add(transcriptPath);
+            if (cachedEntry.records.length > 0) {
+              scannedEntries.push({
+                convId,
+                product,
+                recs: cachedEntry.records,
+                toolRollups: cachedEntry.toolRollups || null,
+              });
+            }
+            continue;
+          }
+        }
         let st;
         try {
           st = statSync(transcriptPath);
@@ -1591,14 +2009,41 @@ export async function collectTokenStats(options = {}) {
         if (st.mtimeMs > latestMtime) latestMtime = st.mtimeMs;
         seenFiles.add(transcriptPath);
         const recs = parseTranscriptFile(transcriptPath, convId, product, st);
+        const updatedEntry = fileCache.get(transcriptPath);
         if (recs.length > 0) {
-          scannedEntries.push({ convId, product, recs });
+          scannedEntries.push({
+            convId,
+            product,
+            recs,
+            toolRollups: updatedEntry?.toolRollups || null,
+          });
         }
       }
     }
 
     // Optional Cross-Agent Read-Only Scan (Claude Code & OpenAI Codex CLI; 0ms if absent)
     for (const item of collectCrossAgentFiles()) {
+      const cachedEntry = fileCache.get(item.path);
+      if (
+        !needFullStatSweep &&
+        cachedEntry &&
+        cachedEntry.compacted &&
+        nowMs - (cachedEntry.mtimeMs || 0) >= FROZEN_ANY_AGE_MS
+      ) {
+        totalTranscriptFiles += 1;
+        totalBytes += cachedEntry.size || 0;
+        if (cachedEntry.mtimeMs > latestMtime) latestMtime = cachedEntry.mtimeMs;
+        seenFiles.add(item.path);
+        if (cachedEntry.records.length > 0) {
+          scannedEntries.push({
+            convId: cachedEntry.convId,
+            product: item.type,
+            recs: cachedEntry.records,
+            toolRollups: cachedEntry.toolRollups || null,
+          });
+        }
+        continue;
+      }
       let st;
       try {
         st = statSync(item.path);
@@ -1613,13 +2058,21 @@ export async function collectTokenStats(options = {}) {
         item.type === 'claude-code'
           ? parseClaudeCodeFile(item.path, st)
           : parseCodexSessionFile(item.path, st);
+      const updatedEntry = fileCache.get(item.path);
       if (recs.length > 0) {
         scannedEntries.push({
           convId: recs[0].conversationId,
           product: item.type,
           recs,
+          toolRollups: updatedEntry?.toolRollups || null,
         });
       }
+    }
+
+    if (needFullStatSweep) {
+      lastFullStatSweepMs = nowMs;
+    } else if (lastFullStatSweepMs === 0) {
+      lastFullStatSweepMs = nowMs;
     }
 
     // Evict deleted files from cache
@@ -1631,7 +2084,7 @@ export async function collectTokenStats(options = {}) {
       }
     }
 
-    // Persist incremental transcript cache to disk if any file changed
+    // Persist incremental transcript cache to disk if any file changed (auto-compacts >6h entries)
     flushDiskCacheIfDirty(tzKey);
 
     phase1ScanCache = {
@@ -1664,6 +2117,7 @@ export async function collectTokenStats(options = {}) {
 
   const rolling5hBucket = emptyBucket();
   const allRecords = [];
+  const activeToolRollups = []; // { convId, tr } from compacted entries
   const calendarStartDate = shiftDateKey(today, -35);
   const calendarByDayMap = new Map(); // date -> { total: bucket, models: Map<model, bucket> }
   let calendarTotalTokens = 0;
@@ -1671,7 +2125,7 @@ export async function collectTokenStats(options = {}) {
   const allSourcesSet = new Set();
   const recentConvCandidates = [];
 
-  for (const { convId, product, recs } of scannedEntries) {
+  for (const { convId, product, recs, toolRollups } of scannedEntries) {
     const srcKey = String(product || 'antigravity').toLowerCase();
     allSourcesSet.add(srcKey);
     if (sourceFilter && srcKey !== sourceFilter) continue;
@@ -1686,7 +2140,9 @@ export async function collectTokenStats(options = {}) {
     }
 
     let latestConvRec = null;
+    let convTotalCalls = 0;
     for (const r of recs) {
+      convTotalCalls += r.calls || 1;
       allSeenModels.add(r.model);
       if (modelFilter) {
         const disp = formatModelDisplayName(r.model).toLowerCase();
@@ -1698,7 +2154,7 @@ export async function collectTokenStats(options = {}) {
         latestConvRec = r;
       }
       const recTs = r.tsMs || Date.parse(r.createdAt) || 0;
-      const inRolling = recTs >= fiveHoursAgoMs && recTs <= nowMs + 60_000;
+      const inRolling = !r.calls && recTs >= fiveHoursAgoMs && recTs <= nowMs + 60_000;
       const inCal = !lightweight && r.date >= calendarStartDate && r.date <= today;
       const inRange = (!startDate || r.date >= startDate) && (!endDate || r.date <= endDate);
       if (inRolling || inCal || inRange) {
@@ -1719,6 +2175,19 @@ export async function collectTokenStats(options = {}) {
         if (inRange) {
           allRecords.push({ rec: r, cost: recCost });
         }
+      }
+    }
+
+    if (!lightweight && Array.isArray(toolRollups) && toolRollups.length > 0) {
+      for (const tr of toolRollups) {
+        if ((startDate && tr.date < startDate) || (endDate && tr.date > endDate)) continue;
+        if (modelFilter) {
+          const disp = formatModelDisplayName(tr.model).toLowerCase();
+          if (!tr.model.toLowerCase().includes(modelFilter) && !disp.includes(modelFilter)) {
+            continue;
+          }
+        }
+        activeToolRollups.push({ convId, tr });
       }
     }
 
@@ -1743,10 +2212,12 @@ export async function collectTokenStats(options = {}) {
         lastDate: latestConvRec.date,
         lastModel: latestConvRec.model,
         lastModelDisplayName: formatModelDisplayName(latestConvRec.model),
-        lastContextTokens: latestConvRec.inputTokens + latestConvRec.cacheReadTokens,
+        lastContextTokens:
+          latestConvRec.lastContextTokens ??
+          latestConvRec.inputTokens + latestConvRec.cacheReadTokens,
         compactAt: limits.compactAt,
         apiWindow: limits.apiWindow,
-        calls: recs.length,
+        calls: convTotalCalls,
         isSubagent,
       });
     }
@@ -1855,11 +2326,11 @@ export async function collectTokenStats(options = {}) {
       byConvMap.set(rec.conversationId, {
         bucket: emptyBucket(),
         models: new Map(),
-        firstTsMs: rec.tsMs || 0,
+        firstTsMs: rec.firstTsMs || rec.tsMs || 0,
         lastTsMs: rec.tsMs || 0,
         lastAt: rec.createdAt || '',
         lastDate: rec.date,
-        lastContextTokens: rec.inputTokens + rec.cacheReadTokens,
+        lastContextTokens: rec.lastContextTokens ?? rec.inputTokens + rec.cacheReadTokens,
         lastModel: rec.model,
         product: rec.product,
         snippet: rec.firstUserSnippet || '',
@@ -1870,17 +2341,53 @@ export async function collectTokenStats(options = {}) {
       addRecordToBucket(cEntry.bucket, rec, recCost);
       if (!cEntry.models.has(rec.model)) cEntry.models.set(rec.model, emptyBucket());
       addRecordToBucket(cEntry.models.get(rec.model), rec, recCost);
+      const rFirstTs = rec.firstTsMs || rec.tsMs || 0;
       const rTs = rec.tsMs || 0;
-      if (rTs && (!cEntry.firstTsMs || rTs < cEntry.firstTsMs)) cEntry.firstTsMs = rTs;
+      if (rFirstTs && (!cEntry.firstTsMs || rFirstTs < cEntry.firstTsMs)) cEntry.firstTsMs = rFirstTs;
       if (rTs >= cEntry.lastTsMs) {
         cEntry.lastTsMs = rTs;
         cEntry.lastAt = rec.createdAt || '';
         cEntry.lastDate = rec.date;
-        cEntry.lastContextTokens = rec.inputTokens + rec.cacheReadTokens;
+        cEntry.lastContextTokens = rec.lastContextTokens ?? rec.inputTokens + rec.cacheReadTokens;
         cEntry.lastModel = rec.model;
       }
       if (!cEntry.snippet && rec.firstUserSnippet) cEntry.snippet = rec.firstUserSnippet;
     }
+  }
+
+  // Merge lossless tool rollups from compacted (>6h) sessions
+  for (const { convId, tr } of activeToolRollups) {
+    const cat = classifyToolCategory(tr.tool);
+    totalToolCalls += tr.calls;
+    if (cat === 'mcp') mcpCalls += tr.calls;
+    else if (cat === 'subagent') subagentCalls += tr.calls;
+    else builtinCalls += tr.calls;
+
+    if (!byToolMap.has(tr.tool)) {
+      byToolMap.set(tr.tool, {
+        name: tr.tool,
+        category: cat,
+        calls: 0,
+        turns: 0,
+        totalTokens: 0,
+        outputTokens: 0,
+        estCostUsd: 0,
+        _convs: new Set(),
+      });
+    }
+    const te = byToolMap.get(tr.tool);
+    const { estCostUsd } = estimateCostUsd(
+      tr.model,
+      tr.inputTokens,
+      tr.cacheReadTokens,
+      tr.outputTokens
+    );
+    te.calls += tr.calls;
+    te.turns += tr.turns;
+    te.totalTokens += tr.inputTokens + tr.cacheReadTokens + tr.outputTokens;
+    te.outputTokens += tr.outputTokens;
+    te.estCostUsd += estCostUsd;
+    te._convs.add(convId);
   }
 
   const byTool = [...byToolMap.values()]
@@ -2103,53 +2610,165 @@ export async function collectTokenStats(options = {}) {
     }
   }
 
-  const allTrees = [...treeMap.values()]
-    .map((tNode) => {
-      const rootMeta = convMeta.get(tNode.rootId);
-      const rootConv = byConvMap.get(tNode.rootId);
-      const title =
-        rootMeta?.title ||
-        rootMeta?.preview ||
-        rootConv?.snippet ||
-        tNode.children[0]?.title ||
-        tNode.rootId.slice(0, 12);
-      const sortedSubs = tNode.children.sort((a, b) => b.totalTokens - a.totalTokens);
-      const subagentGroups = groupSubagentsByRole(sortedSubs);
-      // Keep subagents lean (UI renders subagentGroups; subagents only used for search/fallback)
-      const leanSubagents = sortedSubs.slice(0, 12).map((s) => ({
-        conversationId: s.conversationId,
-        title: s.title,
-        agentName: s.agentName,
+  const rawTrees = [...treeMap.values()].map((tNode) => {
+    const rootMeta = convMeta.get(tNode.rootId);
+    const rootConv = byConvMap.get(tNode.rootId);
+    const title =
+      rootMeta?.title ||
+      rootMeta?.preview ||
+      rootConv?.snippet ||
+      tNode.children[0]?.title ||
+      tNode.rootId.slice(0, 12);
+    const sortedSubs = tNode.children.sort((a, b) => b.totalTokens - a.totalTokens);
+    const subagentGroups = groupSubagentsByRole(sortedSubs);
+    // Keep subagents lean (UI renders subagentGroups; subagents only used for search/fallback)
+    const leanSubagents = sortedSubs.slice(0, 12).map((s) => ({
+      conversationId: s.conversationId,
+      title: s.title,
+      agentName: s.agentName,
+      totalTokens: s.totalTokens,
+      freshTokens: s.freshTokens,
+      outputTokens: s.outputTokens,
+      estCostUsd: s.estCostUsd,
+      calls: s.calls,
+    }));
+    return {
+      conversationId: tNode.rootId,
+      title,
+      workspaceName: tNode.workspaceName || rootMeta?.workspace?.name || '',
+      product: tNode.product,
+      lastDate: tNode.lastDate,
+      lastAt: tNode.lastAt || (tNode.lastTsMs ? new Date(tNode.lastTsMs).toISOString() : ''),
+      ...finalizeBucket(tNode.totalBucket),
+      self: finalizeBucket(tNode.selfBucket),
+      subagentTotals: finalizeBucket(tNode.subBucket),
+      subagentCount: sortedSubs.length,
+      subagentGroups,
+      subagents: leanSubagents,
+      models: [...tNode.models.entries()]
+        .map(([modelId, b]) => ({
+          model: modelId,
+          displayName: formatModelDisplayName(modelId),
+          ...finalizeBucket(b),
+        }))
+        .sort((a, b) => b.totalTokens - a.totalTokens)
+        .slice(0, 4),
+    };
+  });
+
+  // Auto-fold unparented batch/eval headless sessions (>=3 standalone runs sharing the same title prefix)
+  const batchBuckets = new Map();
+  const keptTrees = [];
+  for (const t of rawTrees) {
+    if (t.subagentCount > 0) {
+      keptTrees.push(t);
+      continue;
+    }
+    const normKey = String(t.title || '')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .toLowerCase()
+      .slice(0, 36);
+    if (normKey.length >= 10) {
+      if (!batchBuckets.has(normKey)) batchBuckets.set(normKey, []);
+      batchBuckets.get(normKey).push(t);
+    } else {
+      keptTrees.push(t);
+    }
+  }
+  for (const items of batchBuckets.values()) {
+    if (items.length < 3) {
+      for (const it of items) keptTrees.push(it);
+      continue;
+    }
+    items.sort((a, b) => b.totalTokens - a.totalTokens);
+    const lead = items[0];
+    const aggBucket = emptyBucket();
+    const modelMap = new Map();
+    let lastDate = lead.lastDate;
+    let lastAt = lead.lastAt;
+    for (const it of items) {
+      aggBucket.inputTokens += it.inputTokens || 0;
+      aggBucket.cacheReadTokens += it.cacheReadTokens || 0;
+      aggBucket.outputTokens += it.outputTokens || 0;
+      aggBucket.thinkingTokens += it.thinkingTokens || 0;
+      aggBucket.toolCallTokens += it.toolCallTokens || 0;
+      aggBucket.replyTokens += it.replyTokens || 0;
+      aggBucket.freshTokens += it.freshTokens || 0;
+      aggBucket.totalTokens += it.totalTokens || 0;
+      aggBucket.estCostUsd += it.estCostUsd || 0;
+      aggBucket.freshCostUsd += it.freshCostUsd || 0;
+      aggBucket.savedByCacheUsd += it.savedByCacheUsd || 0;
+      aggBucket.calls += it.calls || 0;
+      aggBucket._convs.add(it.conversationId);
+      if (it.lastAt > lastAt) {
+        lastAt = it.lastAt;
+        lastDate = it.lastDate;
+      }
+      for (const m of it.models || []) {
+        if (!modelMap.has(m.model)) {
+          modelMap.set(m.model, { model: m.model, displayName: m.displayName, bucket: emptyBucket() });
+        }
+        const mb = modelMap.get(m.model).bucket;
+        mb.inputTokens += m.inputTokens || 0;
+        mb.cacheReadTokens += m.cacheReadTokens || 0;
+        mb.outputTokens += m.outputTokens || 0;
+        mb.thinkingTokens += m.thinkingTokens || 0;
+        mb.toolCallTokens += m.toolCallTokens || 0;
+        mb.replyTokens += m.replyTokens || 0;
+        mb.freshTokens += m.freshTokens || 0;
+        mb.totalTokens += m.totalTokens || 0;
+        mb.estCostUsd += m.estCostUsd || 0;
+        mb.freshCostUsd += m.freshCostUsd || 0;
+        mb.savedByCacheUsd += m.savedByCacheUsd || 0;
+        mb.calls += m.calls || 0;
+      }
+    }
+    const finalized = finalizeBucket(aggBucket);
+    const leanInstances = items.slice(0, 12).map((s) => ({
+      conversationId: s.conversationId,
+      title: s.title,
+      agentName: '',
+      totalTokens: s.totalTokens,
+      freshTokens: s.freshTokens,
+      outputTokens: s.outputTokens,
+      estCostUsd: s.estCostUsd,
+      calls: s.calls,
+    }));
+    keptTrees.push({
+      conversationId: `batch:${lead.conversationId}`,
+      primaryConversationId: lead.conversationId,
+      isBatchGroup: true,
+      batchCount: items.length,
+      title: lead.title,
+      workspaceName: lead.workspaceName || '',
+      product: lead.product,
+      lastDate,
+      lastAt,
+      ...finalized,
+      self: finalizeBucket(emptyBucket()),
+      subagentTotals: finalized,
+      subagentCount: items.length,
+      subagentGroups: items.slice(0, 10).map((s, idx) => ({
+        role: `#${idx + 1} · ${s.conversationId.slice(0, 8)}`,
+        count: 1,
         totalTokens: s.totalTokens,
         freshTokens: s.freshTokens,
         outputTokens: s.outputTokens,
         estCostUsd: s.estCostUsd,
         calls: s.calls,
-      }));
-      return {
-        conversationId: tNode.rootId,
-        title,
-        workspaceName: tNode.workspaceName || rootMeta?.workspace?.name || '',
-        product: tNode.product,
-        lastDate: tNode.lastDate,
-        lastAt: tNode.lastAt || (tNode.lastTsMs ? new Date(tNode.lastTsMs).toISOString() : ''),
-        ...finalizeBucket(tNode.totalBucket),
-        self: finalizeBucket(tNode.selfBucket),
-        subagentTotals: finalizeBucket(tNode.subBucket),
-        subagentCount: sortedSubs.length,
-        subagentGroups,
-        subagents: leanSubagents,
-        models: [...tNode.models.entries()]
-          .map(([modelId, b]) => ({
-            model: modelId,
-            displayName: formatModelDisplayName(modelId),
-            ...finalizeBucket(b),
-          }))
-          .sort((a, b) => b.totalTokens - a.totalTokens)
-          .slice(0, 4),
-      };
-    })
-    .sort((a, b) => b.totalTokens - a.totalTokens);
+        topConversationId: s.conversationId,
+        sampleTitle: `${s.lastDate.slice(5)} · ${s.conversationId.slice(0, 8)} (${s.calls} calls)`,
+      })),
+      subagents: leanInstances,
+      models: [...modelMap.values()]
+        .map((m) => ({ model: m.model, displayName: m.displayName, ...finalizeBucket(m.bucket) }))
+        .sort((a, b) => b.totalTokens - a.totalTokens)
+        .slice(0, 4),
+    });
+  }
+
+  const allTrees = keptTrees.sort((a, b) => b.totalTokens - a.totalTokens);
 
   const matchedTrees = searchFilter
     ? allTrees.filter(
@@ -2269,6 +2888,21 @@ export async function collectTokenStats(options = {}) {
     aggCache.delete(oldestKey);
   }
   aggCache.set(aggKey, { snapshotSig, stats: result });
+
+  // Opportunistically keep <1 KB live-status.json fresh when long-lived MCP server computes unfiltered today stats
+  if (
+    process.env.TOKEN_TRACKER_LONG_LIVED === '1' &&
+    !modelFilter &&
+    !workspaceFilter &&
+    !sourceFilter &&
+    !searchFilter
+  ) {
+    if (days === 1 && !date) {
+      writeLiveStatusSnapshot({ today, todayTotals: totals });
+    } else if (!lightweight && calendarByDayMap.has(today)) {
+      writeLiveStatusSnapshot({ today, todayTotals: finalizeBucket(calendarByDayMap.get(today).total) });
+    }
+  }
 
   return result;
 }
@@ -3300,6 +3934,9 @@ export async function analyzeConversationContext(targetConvId = null, options = 
     contextAnalysisCache.delete(oldest);
   }
   contextAnalysisCache.set(target.convId, { etag, result });
+  if (process.env.TOKEN_TRACKER_LONG_LIVED === '1' && !options.skipRecentList) {
+    writeLiveStatusSnapshot({ ctx: result });
+  }
   return result;
 }
 
@@ -3556,6 +4193,12 @@ export async function collectStatusLineData({
   transcriptPath = null,
   source = null,
 } = {}) {
+  // Ultra-fast ~3ms path via <1 KB live-status.json validated by 2 O(1) statSync guards
+  const fastHit = readLiveStatusFast({ convId, transcriptPath, source });
+  if (fastHit) {
+    return fastHit;
+  }
+
   reloadPricingOverridesIfNeeded();
   const today = getLocalTodayKey();
   const [yy, mm, dd] = today.split('-').map(Number);
@@ -3636,11 +4279,16 @@ export async function collectStatusLineData({
     transcriptPath: resolvedTp,
   });
 
+  const finalizedToday = finalizeBucket(todayBucket);
+  if (!sourceFilter) {
+    writeLiveStatusSnapshot({ today, todayTotals: finalizedToday, ctx, force: true });
+  }
+
   return {
     ctx,
     todayStats: {
       today,
-      totals: finalizeBucket(todayBucket),
+      totals: finalizedToday,
     },
   };
 }

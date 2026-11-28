@@ -37,6 +37,7 @@
     range: 'today',
     activityMode: 'daily', // 'daily' | 'weekly' | 'cumulative'
     sessionMode: 'tree', // 'tree' | 'flat'
+    sessionRole: 'all', // 'all' | 'main' | 'sub'
     toolCategory: 'all', // 'all' | 'builtin' | 'mcp' | 'subagent'
     searchQuery: '',
     searchDebounce: null,
@@ -166,6 +167,10 @@
     const smLabels = { tree: T('任务树', 'Task Tree'), flat: T('平铺', 'Flat') };
     $('session-mode-group')?.querySelectorAll('.text-tab').forEach((b) => {
       if (smLabels[b.dataset.sessMode]) b.textContent = smLabels[b.dataset.sessMode];
+    });
+    const srLabels = { all: T('全部', 'All'), main: T('主会话', 'Main'), sub: T('子 Agent / 批量', 'Sub / Batch') };
+    $('session-role-group')?.querySelectorAll('.text-tab').forEach((b) => {
+      if (srLabels[b.dataset.sessRole]) b.textContent = srLabels[b.dataset.sessRole];
     });
 
     // Pricing modal
@@ -447,7 +452,7 @@
     return `${base}（${weekdayLabel(dateKey)}）`;
   }
 
-  function buildApiUrl(path, includeEtag = true) {
+  function buildApiUrl(path, includeEtag = true, forceRescan = false) {
     const params = new URLSearchParams();
     params.set('range', state.range);
     if (state.selectedDate) params.set('date', state.selectedDate);
@@ -456,6 +461,7 @@
     if (state.selectedSource) params.set('source', state.selectedSource);
     if (state.searchQuery) params.set('search', state.searchQuery);
     if (includeEtag && state.etag) params.set('etag', state.etag);
+    if (forceRescan) params.set('forceRescan', '1');
     return `${path}?${params.toString()}`;
   }
 
@@ -482,13 +488,13 @@
 
   let statsFetchInFlight = false;
 
-  async function fetchStats({ force = false } = {}) {
+  async function fetchStats({ force = false, forceRescan = false } = {}) {
     if (!force && statsFetchInFlight) return;
     if (force) state.etag = null;
     statsFetchInFlight = true;
     try {
       const fetcher = window.sidecar?.fetch || fetch;
-      const res = await fetcher(buildApiUrl('/api/stats', !force), { method: 'GET' });
+      const res = await fetcher(buildApiUrl('/api/stats', !force, forceRescan), { method: 'GET' });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const raw = await res.json();
       if (raw.unchanged) return;
@@ -2317,6 +2323,11 @@
 
     if (state.sessionMode === 'tree' && Array.isArray(stats.topConversationTrees)) {
       let trees = [...stats.topConversationTrees];
+      if (state.sessionRole === 'main') {
+        trees = trees.filter((t) => !t.isBatchGroup);
+      } else if (state.sessionRole === 'sub') {
+        trees = trees.filter((t) => t.isBatchGroup || (t.subagentCount || 0) > 0);
+      }
       if (q && (!stats.sessionSearchSummary || stats.sessionSearchSummary.query !== q)) {
         trees = trees.filter(
           (t) =>
@@ -2332,10 +2343,10 @@
       }
       trees.sort((a, b) => metricVal(b) - metricVal(a));
       $('count-sessions').textContent = trees.length ? String(trees.length) : '';
-      $('sessions-hint').textContent = '按总 Token 排序';
+      $('sessions-hint').textContent = T('按总 Token 排序', 'Sorted by total tokens');
 
       if (trees.length === 0) {
-        el.innerHTML = `<div class="empty-state">${q ? '未找到匹配该关键词的会话' : '暂无会话记录'}</div>`;
+        el.innerHTML = `<div class="empty-state">${q ? T('未找到匹配该关键词的会话', 'No matching conversations') : T('暂无会话记录', 'No conversations')}</div>`;
         return;
       }
 
@@ -2349,31 +2360,34 @@
           const barColor = primaryModel ? colorForModel(primaryModel.model) : 'var(--tt-primary)';
           const { cost } = computeObjCost(tNode);
 
+          const targetConvId = tNode.primaryConversationId || tNode.conversationId;
           const hasSubs = (tNode.subagentCount || 0) > 0;
           const expanded = state.expandedTrees.has(tNode.conversationId);
           let subBadgeHtml = '';
-          if (hasSubs) {
+          if (tNode.isBatchGroup) {
+            subBadgeHtml = `<button type="button" class="tree-toggle-pill" data-toggle-tree="${escapeHtml(tNode.conversationId)}">${expanded ? '▾' : '▸'} ${T(`批量 ×${tNode.batchCount}`, `Batch ×${tNode.batchCount}`)}</button>`;
+          } else if (hasSubs) {
             const subTotalV = tNode.subagentTotals
               ? metricVal(tNode.subagentTotals)
               : tNode.subagents.reduce((acc, s) => acc + metricVal(s), 0);
             const subSharePct = v > 0 ? Math.round((subTotalV / v) * 100) : 0;
-            subBadgeHtml = `<button type="button" class="tree-toggle-pill" data-toggle-tree="${escapeHtml(tNode.conversationId)}">${expanded ? '▾' : '▸'} ${tNode.subagentCount} 个 Subagent · 占 ${subSharePct}%</button>`;
+            subBadgeHtml = `<button type="button" class="tree-toggle-pill" data-toggle-tree="${escapeHtml(tNode.conversationId)}">${expanded ? '▾' : '▸'} ${tNode.subagentCount} ${T('个 Subagent · 占', 'subagents ·')} ${subSharePct}%</button>`;
           }
 
           let childrenHtml = '';
           if (hasSubs && expanded) {
             const selfV = metricVal(tNode.self);
             const selfRow =
-              (tNode.self?.calls || 0) > 0
+              !tNode.isBatchGroup && (tNode.self?.calls || 0) > 0
                 ? `
                   <div class="tree-child-row">
                     <div class="tree-child-left">
-                      <span class="sub-tag">主对话</span>
-                      <span class="tree-child-name">主会话本体直接调用（${fmtNum(tNode.self.calls)} 次）</span>
+                      <span class="sub-tag">${T('主对话', 'Main')}</span>
+                      <span class="tree-child-name">${T(`主会话本体直接调用（${fmtNum(tNode.self.calls)} 次）`, `Direct main turns (${fmtNum(tNode.self.calls)} calls)`)}</span>
                     </div>
                     <div class="tree-child-right">
                       <strong>${fmtScalarVal(selfV)}</strong>
-                      <button type="button" class="jump-btn" style="width:22px;height:22px;font-size:11px" data-open-conv="${escapeHtml(tNode.conversationId)}" title="打开主会话">↗</button>
+                      <button type="button" class="jump-btn" style="width:22px;height:22px;font-size:11px" data-open-conv="${escapeHtml(targetConvId)}" title="${T('打开主会话', 'Open session')}">↗</button>
                     </div>
                   </div>`
                 : '';
@@ -2385,10 +2399,14 @@
             const groupRows = groups
               .map((g) => {
                 const isMulti = g.count > 1;
-                const tagText = isMulti ? `×${g.count}` : '子 Agent';
+                const tagText = tNode.isBatchGroup
+                  ? T('实例', 'Run')
+                  : isMulti
+                    ? `×${g.count}`
+                    : T('子 Agent', 'Sub');
                 const labelText = isMulti
-                  ? `${g.role}（共 ${g.count} 个实例 · ${fmtNum(g.calls)} 次调用）`
-                  : `${g.sampleTitle || g.role}（${fmtNum(g.calls)} 次调用）`;
+                  ? `${g.role}（${T(`共 ${g.count} 个实例 · ${fmtNum(g.calls)} 次调用`, `${g.count} runs · ${fmtNum(g.calls)} calls`)}）`
+                  : `${g.sampleTitle || g.role}`;
                 return `
                   <div class="tree-child-row">
                     <div class="tree-child-left">
@@ -2397,7 +2415,7 @@
                     </div>
                     <div class="tree-child-right">
                       <strong>${fmtScalarVal(metricVal(g))}</strong>
-                      <button type="button" class="jump-btn" style="width:22px;height:22px;font-size:11px" data-open-conv="${escapeHtml(g.topConversationId)}" title="${isMulti ? '打开该角色消耗最高的一个会话' : '打开该 Subagent 会话'}">↗</button>
+                      <button type="button" class="jump-btn" style="width:22px;height:22px;font-size:11px" data-open-conv="${escapeHtml(g.topConversationId)}" title="${T('打开该会话', 'Open session')}">↗</button>
                     </div>
                   </div>`;
               })
@@ -2408,7 +2426,7 @@
 
           return `
             <div class="session-tree-group">
-              <div class="session-item inspectable" data-inspect-conv="${escapeHtml(tNode.conversationId)}" title="点击查看该会话的上下文占比与逐轮掉缓存诊断">
+              <div class="session-item inspectable" data-inspect-conv="${escapeHtml(targetConvId)}" title="${T('点击查看该会话的上下文占比与逐轮掉缓存诊断', 'Click to inspect context breakdown & cache forensics')}">
                 <span class="session-rank">${idx + 1}</span>
                 <div class="session-body">
                   <div class="session-top">
@@ -2419,9 +2437,9 @@
                     <span>${escapeHtml(tNode.lastDate.slice(5))}</span>
                     ${tNode.workspaceName ? `<span>·</span><span>📁 ${escapeHtml(tNode.workspaceName)}</span>` : ''}
                     <span>·</span>
-                    <span>${fmtNum(tNode.calls)} 次</span>
+                    <span>${fmtNum(tNode.calls)} ${T('次', 'calls')}</span>
                     <span>·</span>
-                    <span>缓存 ${fmtPct(tNode.cacheHitRate)}</span>
+                    <span>${T('缓存', 'Hit')} ${fmtPct(tNode.cacheHitRate)}</span>
                   </div>
                   <div class="session-bar-track">
                     <div class="session-bar-fill" style="width:${barPct}%; background:${barColor}"></div>
@@ -2432,8 +2450,8 @@
                     <div class="session-val">${fmtScalarVal(v)}</div>
                     <div class="session-out">~${fmtUsd(cost)}</div>
                   </div>
-                  <button type="button" class="inspect-btn" data-inspect-conv="${escapeHtml(tNode.conversationId)}" title="查看上下文窗口占比与掉缓存诊断">诊断</button>
-                  <button type="button" class="jump-btn" data-open-conv="${escapeHtml(tNode.conversationId)}" title="打开主会话">↗</button>
+                  <button type="button" class="inspect-btn" data-inspect-conv="${escapeHtml(targetConvId)}" title="${T('查看上下文窗口占比与掉缓存诊断', 'Inspect context window')}">${T('诊断', 'Inspect')}</button>
+                  <button type="button" class="jump-btn" data-open-conv="${escapeHtml(targetConvId)}" title="${T('打开主会话', 'Open session')}">↗</button>
                 </div>
               </div>
               ${childrenHtml}
@@ -2456,6 +2474,11 @@
 
     // Flat mode
     let sessions = [...(stats.topConversations || [])];
+    if (state.sessionRole === 'main') {
+      sessions = sessions.filter((s) => !s.isSubagent);
+    } else if (state.sessionRole === 'sub') {
+      sessions = sessions.filter((s) => s.isSubagent);
+    }
     if (q && (!stats.sessionSearchSummary || stats.sessionSearchSummary.query !== q)) {
       sessions = sessions.filter(
         (s) =>
@@ -2776,6 +2799,20 @@
     });
   });
 
+  $('session-role-group')?.querySelectorAll('.text-tab').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      state.sessionRole = btn.dataset.sessRole || 'all';
+      $('session-role-group')
+        .querySelectorAll('.text-tab')
+        .forEach((b) => {
+          const active = b === btn;
+          b.classList.toggle('active', active);
+          b.setAttribute('aria-selected', String(active));
+        });
+      if (state.stats) renderSessions(state.stats);
+    });
+  });
+
   document.querySelectorAll('.view-tab').forEach((tabBtn) => {
     tabBtn.addEventListener('click', () => {
       switchTab(tabBtn.dataset.tab);
@@ -2877,8 +2914,8 @@
 
   $('btn-refresh').addEventListener('click', () => {
     if (window.__TOKEN_TRACKER_MCP__?.isMcpApp) {
-      $('live-text').textContent = '刷新中…';
-      fetchStats({ force: true });
+      $('live-text').textContent = T('刷新中…', 'Refreshing…');
+      fetchStats({ force: true, forceRescan: true });
       if (state.tab === 'context') fetchConversationContext({ force: true });
     } else {
       window.location.reload();

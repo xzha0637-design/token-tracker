@@ -80,10 +80,10 @@ const connectPromise = app
 function parseStatsArgs(urlStr) {
   const u = new URL(urlStr, 'http://localhost');
   const args = {};
-  for (const key of ['range', 'date', 'model', 'workspace', 'source', 'search', 'etag']) {
+  for (const key of ['range', 'date', 'model', 'workspace', 'source', 'search', 'etag', 'forceRescan']) {
     const val = u.searchParams.get(key);
     if (val !== null && val !== '') {
-      args[key] = val;
+      args[key] = key === 'forceRescan' ? val === '1' || val === 'true' : val;
     }
   }
   return args;

@@ -197,7 +197,44 @@ try {
 
   const slOut = execFileSync('node', [join(ROOT, 'scripts/statusline.mjs'), '--style', 'bar', '--no-color', '--lang', 'en'], { env, encoding: 'utf8' });
   assert.ok(slOut.includes('24.0K/512.0K'), `Unexpected statusLine output: ${slOut}`);
-  console.log('  ✓ Cross-agent parsing, exact context breakdown, EN/ZH markdown & statusLine passed');
+  // Second statusLine call should hit live-status.json fast snapshot identically
+  const slOut2 = execFileSync('node', [join(ROOT, 'scripts/statusline.mjs'), '--style', 'bar', '--no-color', '--lang', 'en'], { env, encoding: 'utf8' });
+  assert.equal(slOut2, slOut, 'live-status.json fast hit must match fresh statusLine output identically');
+
+  // Verify v5 lossless rollup compaction (>6h aged session) & unparented batch folding (>=3 identical prefixes)
+  const oldIso = new Date(Date.now() - 48 * 3600 * 1000).toISOString();
+  const oldMtime = new Date(Date.now() - 48 * 3600 * 1000);
+  const { utimesSync } = await import('node:fs');
+  for (let b = 0; b < 4; b++) {
+    const bid = `aaaa000${b}-1111-2222-3333-444444444444`;
+    const bDir = join(fakeHome, '.gemini', 'antigravity', 'brain', bid, '.system_generated', 'logs');
+    mkdirSync(bDir, { recursive: true });
+    const bPath = join(bDir, 'transcript.jsonl');
+    const bLines = [
+      { step_index: 0, source: 'USER_EXPLICIT', type: 'USER_INPUT', created_at: oldIso, content: '<USER_REQUEST>Automated eval batch runner task prompt</USER_REQUEST>' },
+      { step_index: 1, source: 'MODEL', type: 'PLANNER_RESPONSE', created_at: oldIso, model: 'gemini-4-neon-xhigh', input_tokens: 1000, cache_read_tokens: 2000, output_tokens: 100, tool_calls: [{ name: 'read_file' }] },
+      { step_index: 2, source: 'MODEL', type: 'PLANNER_RESPONSE', created_at: oldIso, model: 'gemini-4-neon-xhigh', input_tokens: 500, cache_read_tokens: 2500, output_tokens: 150, tool_calls: [{ name: 'read_file' }] },
+    ].map((x) => JSON.stringify(x)).join('\n') + '\n';
+    writeFileSync(bPath, bLines);
+    utimesSync(bPath, oldMtime, oldMtime);
+  }
+  const allBefore = JSON.parse(
+    execFileSync('node', [join(ROOT, 'scripts/token_stats.mjs'), '--all', '--json'], { env, encoding: 'utf8' })
+  );
+  // Second process hydrates directly from compacted v5 rollups & must produce 100% identical totals & tools
+  const allAfter = JSON.parse(
+    execFileSync('node', [join(ROOT, 'scripts/token_stats.mjs'), '--all', '--json'], { env, encoding: 'utf8' })
+  );
+  assert.equal(allAfter.totals.totalTokens, allBefore.totals.totalTokens, 'v5 rollup must preserve exact totalTokens');
+  assert.equal(allAfter.totals.calls, allBefore.totals.calls, 'v5 rollup must preserve exact call count');
+  assert.equal(allAfter.totals.estCostUsd, allBefore.totals.estCostUsd, 'v5 rollup must preserve exact estCostUsd');
+  assert.equal(allAfter.toolSummary.totalToolCalls, allBefore.toolSummary.totalToolCalls, 'v5 rollup must preserve exact tool calls');
+  const batchTree = allAfter.topConversationTrees.find((t) => t.isBatchGroup);
+  assert.ok(batchTree && batchTree.batchCount === 4, 'Expected 4 identical-prefix standalone sessions to fold into a batch group');
+  const v5Cache = JSON.parse(readFileSync(join(env.TOKEN_TRACKER_DATA_DIR, 'transcript-cache-v5.json'), 'utf8'));
+  assert.equal(v5Cache.v, 5, 'Expected transcript-cache-v5.json');
+  assert.ok(Object.values(v5Cache.files).some((e) => Array.isArray(e.k)), 'Expected >6h files to be compacted into k rollups');
+  console.log('  ✓ Cross-agent parsing, exact context breakdown, v5 rollups, batch folding, EN/ZH & statusLine passed');
 
   // 4. Test PreInvocation Hook
   step('4. Verify instant /context PreInvocation hook');

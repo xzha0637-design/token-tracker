@@ -595,6 +595,7 @@ registerAppTool(
       search: z.string().optional(),
       etag: z.string().optional(),
       lightweight: z.boolean().optional(),
+      forceRescan: z.boolean().optional(),
     },
     _meta: { ui: { visibility: ['app'] } },
   },
@@ -602,6 +603,7 @@ registerAppTool(
     const statsMod = await getStatsModule();
     const opts = parseQueryOptions(args, statsMod);
     if (args.lightweight) opts.lightweight = true;
+    if (args.forceRescan) opts.forceRescan = true;
     const stats = await statsMod.collectTokenStats(opts);
     if (args.etag && args.etag === stats.etag) {
       return {

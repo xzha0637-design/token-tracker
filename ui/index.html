@@ -233,6 +233,11 @@
           </div>
           <div class="session-search-bar">
             <input type="search" id="session-search" class="session-search-input" placeholder="搜索会话标题、Subagent 角色或项目名…" autocomplete="off" />
+            <div class="text-tabs" role="tablist" aria-label="会话类型筛选" id="session-role-group">
+              <button type="button" role="tab" class="text-tab active" data-sess-role="all" aria-selected="true">全部</button>
+              <button type="button" role="tab" class="text-tab" data-sess-role="main" aria-selected="false">主会话</button>
+              <button type="button" role="tab" class="text-tab" data-sess-role="sub" aria-selected="false">子 Agent / 批量</button>
+            </div>
             <span class="session-search-summary hidden" id="session-search-summary"></span>
           </div>
           <div id="sessions-list" class="session-list"></div>
