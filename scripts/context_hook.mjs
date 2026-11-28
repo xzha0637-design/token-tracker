@@ -4,12 +4,15 @@
  *
  * Fast-exits without importing heavy modules on normal messages.
  * When the user invokes `/context` or `/ctx` — whether typed as plain text,
- * selected from the `/` Slash Command menu (where `lastUserInput` may omit
- * the structured chip and leave only whitespace/args), wrapped in XML
- * `<USER_REQUEST>`, or namespaced `/token-tracker:context` — parses the local
- * transcript directly and injects `metadata.user_markdown` with
- * `systemMessage: ""` and `terminationBehavior: "terminate"` (0 LLM calls,
- * 0 tokens, ~40ms instant response right inside Chat).
+ * selected from the `/` Slash Command menu, wrapped in XML `<USER_REQUEST>`,
+ * or namespaced `/token-tracker:context` — parses the local transcript directly
+ * and injects a `systemMessage` step with `terminationBehavior: "terminate"`
+ * (0 LLM calls, 0 tokens spent on generation, ~40ms instant response).
+ *
+ * NOTE: Intentionally omits `systemMessage.metadata.user_markdown` because
+ * current Antigravity runtimes silently discard the entire hook response
+ * (including `terminationBehavior: "terminate"`) when `systemMessage.metadata`
+ * is populated due to an upstream protobuf reflection type mismatch.
  *
  * Typing `/context card`, `/context ui`, or natural-language follow-ups passes
  * through untouched so the agent renders the interactive HTML/SVG MCP card.
@@ -67,11 +70,9 @@ function parseInstantContextCommand(input) {
 }
 
 /**
- * When the user clicks `/context` from Antigravity's Slash Command autocomplete
- * menu, it may be stored as a structured chip rather than plain text in
- * `payload.lastUserInput` (leaving `lastUserInput` empty or with only trailing
- * args like `en`). Read ONLY the last 8 KB of `transcriptPath` (~0.05 ms) to
- * check whether the immediately preceding step is a `USER_INPUT` `/context`.
+ * Fallback for structured Slash Command chips whose `payload.lastUserInput`
+ * omits the chip text. Reads ONLY the last 8 KB of `transcriptPath` (~0.05 ms)
+ * to check if the latest step is a `USER_INPUT` matching `/context`.
  */
 function readLatestUserInputFromTranscript(transcriptPath) {
   if (!transcriptPath || typeof transcriptPath !== 'string') return '';
@@ -124,8 +125,9 @@ try {
   process.exit(0);
 }
 
-// Fast-exit on multi-step tool loop continuations (`invocationNum > 1`);
-// a real `/context` turn always terminates on `invocationNum === 1`.
+// Fast-exit on multi-step tool loop continuations (`invocationNum` is 0-indexed
+// in Antigravity Desktop and may be 1-indexed in CLI; a real `/context` turn
+// always terminates on its very first invocation).
 if (payload.invocationNum && payload.invocationNum > 1) {
   process.stdout.write('{}');
   process.exit(0);
@@ -135,8 +137,7 @@ let commandText = extractCommandText(payload.lastUserInput);
 let parsed = parseInstantContextCommand(commandText);
 
 // Fallback for structured Slash Command chips / skill-expanded inputs whose
-// `payload.lastUserInput` format differs from the raw `<USER_REQUEST>` text:
-// probe only the last 8 KB of `transcriptPath` (~0.05 ms) on invocation 1.
+// `payload.lastUserInput` format differs from the raw `<USER_REQUEST>` text.
 if (!parsed && payload.transcriptPath) {
   const transcriptUserContent = readLatestUserInputFromTranscript(payload.transcriptPath);
   if (transcriptUserContent) {
@@ -166,15 +167,14 @@ try {
 
   const markdown = renderInstantContextCard(ctx, explicitLang || payload.locale || null);
 
+  // Omit `metadata.user_markdown` to avoid Antigravity's upstream protobuf
+  // reflection crash that silently drops the entire PreInvocation response.
   process.stdout.write(
     JSON.stringify({
       injectSteps: [
         {
           systemMessage: {
-            systemMessage: '',
-            metadata: {
-              user_markdown: markdown,
-            },
+            systemMessage: markdown,
           },
         },
       ],

@@ -206,8 +206,8 @@ try {
   });
   const parsedEn = JSON.parse(rInstantEn.stdout);
   assert.equal(parsedEn.terminationBehavior, 'terminate');
-  assert.equal(parsedEn.injectSteps[0].systemMessage.systemMessage, '');
-  assert.ok(parsedEn.injectSteps[0].systemMessage.metadata.user_markdown.includes('Context Window'));
+  assert.equal(parsedEn.injectSteps[0].systemMessage.metadata, undefined, 'Must omit metadata to prevent upstream Antigravity hook drop');
+  assert.ok(parsedEn.injectSteps[0].systemMessage.systemMessage.includes('Context Window'));
 
   const rCard = spawnSync('node', [join(ROOT, 'scripts/context_hook.mjs')], {
     env,
@@ -221,7 +221,7 @@ try {
     env,
     input: JSON.stringify({
       conversationId: convId,
-      invocationNum: 1,
+      invocationNum: 0,
       lastUserInput:
         '<USER_REQUEST>\n/context \n</USER_REQUEST>\n<ADDITIONAL_METADATA>\n/context is a [Slash Command]:\n<SKILL>context</SKILL>\n</ADDITIONAL_METADATA>',
       transcriptPath: tp,
@@ -230,7 +230,7 @@ try {
   });
   const parsedXml = JSON.parse(rXmlSlash.stdout);
   assert.equal(parsedXml.terminationBehavior, 'terminate', 'XML-wrapped /context must be intercepted');
-  assert.ok(parsedXml.injectSteps[0].systemMessage.metadata.user_markdown.includes('24.0K'));
+  assert.ok(parsedXml.injectSteps[0].systemMessage.systemMessage.includes('24.0K'));
 
   // Structured Slash Command chip omitted from lastUserInput (blank or arg-only), resolved via transcript tail
   const tpWithSlashTail = join(agyLogsDir, 'transcript_slash_tail.jsonl');
@@ -253,7 +253,7 @@ try {
       env,
       input: JSON.stringify({
         conversationId: convId,
-        invocationNum: 1,
+        invocationNum: 0,
         lastUserInput: strippedInput,
         transcriptPath: tpWithSlashTail,
       }),
@@ -261,7 +261,7 @@ try {
     });
     const parsedChip = JSON.parse(rChip.stdout);
     assert.equal(parsedChip.terminationBehavior, 'terminate', `Chip-stripped input ${JSON.stringify(strippedInput)} must be intercepted via transcript tail`);
-    assert.ok(parsedChip.injectSteps[0].systemMessage.metadata.user_markdown.includes('Context Window'));
+    assert.ok(parsedChip.injectSteps[0].systemMessage.systemMessage.includes('Context Window'));
   }
 
   // Mention-style chip `@[/context]` and namespaced `/token-tracker:context`
