@@ -6140,6 +6140,7 @@ export async function listCodexSessionsRich({
     pairsByCodex.set(cid, entry);
   }
   for (const [cid, info] of Object.entries(wmData.byCodexId || {})) {
+    if (!info?.antigravityConvId) continue;
     const entry = pairsByCodex.get(cid) || { pairIds: [], latestAgyConvId: null };
     if (Number.isFinite(info?.pairId) && !entry.pairIds.includes(info.pairId)) {
       entry.pairIds.push(info.pairId);
@@ -6152,8 +6153,15 @@ export async function listCodexSessionsRich({
     const tmp = isTempWorkspacePath(s.workspacePath);
     const matched = matchAntigravityProject(s.workspacePath, projMap.byPath);
     const titleKey = String(s.title || '').trim().toLowerCase();
-    const pairInfo = pairsByCodex.get(String(s.rawId || '').toLowerCase()) || null;
-    const migratedConvId = projMap.migratedByTitle.get(titleKey) || pairInfo?.latestAgyConvId || null;
+    const cidLower = String(s.rawId || '').toLowerCase();
+    const wmEntry = wmData.byCodexId?.[cidLower] || null;
+    const unlinkedSet = new Set(Array.isArray(wmEntry?.unlinkedConvIds) ? wmEntry.unlinkedConvIds : []);
+    const pairInfo = pairsByCodex.get(cidLower) || null;
+    const rawMigratedId = projMap.migratedByTitle.get(titleKey) || null;
+    const migratedConvId =
+      (rawMigratedId && !unlinkedSet.has(rawMigratedId) ? rawMigratedId : null) ||
+      pairInfo?.latestAgyConvId ||
+      null;
     const pairIds = pairInfo ? [...pairInfo.pairIds].sort((a, b) => a - b) : [];
     const ageMs = s.updatedAtMs ? Math.max(0, now - s.updatedAtMs) : Infinity;
     const daysAgo = Number.isFinite(ageMs) ? Math.floor(ageMs / 86400_000) : 999;
@@ -6925,9 +6933,15 @@ export async function migrateCodexSessionsToAntigravity({
   const created = [];
   const skipped = [];
   const errors = [];
+  const wmSnapshot = loadCodexMigrationWatermarks();
 
   for (const s of targets) {
-    const existingConvId = existingByCodexId.get(s.rawId.toLowerCase());
+    const cidLower = s.rawId.toLowerCase();
+    const unlinkedIds = Array.isArray(wmSnapshot.byCodexId?.[cidLower]?.unlinkedConvIds)
+      ? wmSnapshot.byCodexId[cidLower].unlinkedConvIds
+      : [];
+    const rawExistingConvId = existingByCodexId.get(cidLower);
+    const existingConvId = rawExistingConvId && !unlinkedIds.includes(rawExistingConvId) ? rawExistingConvId : null;
     if (existingConvId && !force) {
       skipped.push({
         rawId: s.rawId,
@@ -7039,6 +7053,19 @@ function getCodexMigrationsFilePath() {
   return join(getPluginDataDir(), 'codex-migrations.json');
 }
 
+function findSmallestAvailablePairId(data) {
+  const used = new Set();
+  for (const v of Object.values(data?.links || {})) {
+    if (Number.isFinite(v?.pairId) && v.pairId > 0) used.add(v.pairId);
+  }
+  for (const v of Object.values(data?.byCodexId || {})) {
+    if (v?.antigravityConvId && Number.isFinite(v?.pairId) && v.pairId > 0) used.add(v.pairId);
+  }
+  let candidate = 1;
+  while (used.has(candidate)) candidate++;
+  return candidate;
+}
+
 function loadCodexMigrationWatermarks() {
   try {
     const p = getCodexMigrationsFilePath();
@@ -7047,14 +7074,7 @@ function loadCodexMigrationWatermarks() {
     if (parsed && typeof parsed === 'object') {
       const byCodexId = parsed.byCodexId && typeof parsed.byCodexId === 'object' ? parsed.byCodexId : {};
       const links = parsed.links && typeof parsed.links === 'object' ? parsed.links : {};
-      let maxPair = 0;
-      for (const v of Object.values(links)) {
-        if (Number.isFinite(v?.pairId) && v.pairId > maxPair) maxPair = v.pairId;
-      }
-      for (const v of Object.values(byCodexId)) {
-        if (Number.isFinite(v?.pairId) && v.pairId > maxPair) maxPair = v.pairId;
-      }
-      const nextPairId = Math.max(Number(parsed.nextPairId) || 1, maxPair + 1);
+      const nextPairId = findSmallestAvailablePairId({ byCodexId, links });
       return { version: 2, nextPairId, byCodexId, links };
     }
   } catch {}
@@ -7067,7 +7087,7 @@ function peekNextPairId() {
 
 export function allocateNextPairId() {
   const data = loadCodexMigrationWatermarks();
-  const id = data.nextPairId;
+  const id = findSmallestAvailablePairId(data);
   data.nextPairId = id + 1;
   try {
     atomicWriteJson(getCodexMigrationsFilePath(), data);
@@ -7154,9 +7174,7 @@ export function ensureCodexPairLink({
         }
       }
       if (!assignedPairId) {
-        assignedPairId = existing?.pairId || data.nextPairId++;
-      } else if (assignedPairId >= data.nextPairId) {
-        data.nextPairId = assignedPairId + 1;
+        assignedPairId = existing?.pairId || findSmallestAvailablePairId(data);
       }
       const nextLink = {
         ...(existing || {}),
@@ -7180,17 +7198,24 @@ export function ensureCodexPairLink({
         data.links = Object.fromEntries(linkEntries.slice(0, 400));
       }
     } else if (!assignedPairId) {
-      assignedPairId = data.byCodexId[cid]?.pairId || data.nextPairId++;
+      assignedPairId = data.byCodexId[cid]?.pairId || findSmallestAvailablePairId(data);
     }
+    const prevEntry = data.byCodexId[cid] || {};
+    const nextUnlinked = Array.isArray(prevEntry.unlinkedConvIds)
+      ? prevEntry.unlinkedConvIds.filter((x) => x !== aid)
+      : undefined;
     data.byCodexId[cid] = {
-      ...(data.byCodexId[cid] || {}),
+      ...prevEntry,
       pairId: assignedPairId,
       ...(aid ? { antigravityConvId: aid } : {}),
+      ...(nextUnlinked && nextUnlinked.length > 0 ? { unlinkedConvIds: nextUnlinked } : {}),
       ...(Number.isFinite(syncedMessageCount) ? { syncedMessageCount, syncedAtMs: now } : {}),
       ...(lastMsgHash ? { lastMsgHash } : {}),
       ...(Number.isFinite(lastCheckedAtMs) ? { lastCheckedAtMs } : {}),
       updatedAt: new Date(now).toISOString(),
     };
+    if (nextUnlinked && nextUnlinked.length === 0) delete data.byCodexId[cid].unlinkedConvIds;
+    data.nextPairId = findSmallestAvailablePairId(data);
     atomicWriteJson(getCodexMigrationsFilePath(), data);
     return {
       pairId: assignedPairId,
@@ -7344,11 +7369,29 @@ export function removeCodexPairLink({ agyConvId = '', codexId = '' } = {}) {
       delete data.links[linkKey];
       changed = true;
     }
-    if (data.byCodexId[cid]?.antigravityConvId === aid) {
-      delete data.byCodexId[cid].antigravityConvId;
+    const entry = data.byCodexId[cid] && typeof data.byCodexId[cid] === 'object' ? data.byCodexId[cid] : {};
+    if (entry.antigravityConvId === aid) {
+      delete entry.antigravityConvId;
       changed = true;
     }
-    if (changed) atomicWriteJson(getCodexMigrationsFilePath(), data);
+    const hasOtherActiveLink = Object.values(data.links || {}).some(
+      (l) => String(l?.codexId || '').toLowerCase() === cid
+    );
+    if (!hasOtherActiveLink && !entry.antigravityConvId && entry.pairId !== undefined) {
+      delete entry.pairId;
+      changed = true;
+    }
+    const unlinked = Array.isArray(entry.unlinkedConvIds) ? [...entry.unlinkedConvIds] : [];
+    if (!unlinked.includes(aid)) {
+      unlinked.push(aid);
+      entry.unlinkedConvIds = unlinked.slice(-20);
+      changed = true;
+    }
+    if (changed) {
+      data.byCodexId[cid] = entry;
+      data.nextPairId = findSmallestAvailablePairId(data);
+      atomicWriteJson(getCodexMigrationsFilePath(), data);
+    }
     return changed;
   } catch {
     return false;
