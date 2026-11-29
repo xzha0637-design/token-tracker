@@ -1135,6 +1135,20 @@ console.log(JSON.stringify({ type: 'item.completed', item: { type: 'agent_messag
     assert.ok(Array.isArray(scCodex.body.sessions), 'Sidecar /api/codex/sessions should return sessions array');
     const scMig = await handleApiRequest('/api/codex/migrate', 'POST', { dryRun: true, days: 30 });
     assert.equal(scMig.status, 200, 'Sidecar /api/codex/migrate dryRun must succeed');
+
+    // Cross-module static export verification: ensure worker.mjs & mcp/server.mjs never call missing exports
+    const statsSrc = readFileSync(join(ROOT, 'scripts/token_stats.mjs'), 'utf8');
+    const runnerSrc = readFileSync(join(ROOT, 'scripts/codex_runner.mjs'), 'utf8');
+    const workerSrc = readFileSync(join(ROOT, 'sidecars/dashboard/worker.mjs'), 'utf8');
+    const mcpSrc = readFileSync(join(ROOT, 'mcp/server.mjs'), 'utf8');
+    const statsExports = new Set([...statsSrc.matchAll(/export\s+(?:async\s+)?function\s+([a-zA-Z0-9_]+)/g)].map((m) => m[1]));
+    const runnerExports = new Set([...runnerSrc.matchAll(/export\s+(?:async\s+)?function\s+([a-zA-Z0-9_]+)/g)].map((m) => m[1]));
+    const findMissing = (src, prefix, exp) =>
+      [...new Set([...src.matchAll(new RegExp(`${prefix}\\.([a-zA-Z0-9_]+)`, 'g'))].map((m) => m[1]))].filter((fn) => !exp.has(fn));
+    assert.deepEqual(findMissing(workerSrc, 'statsMod', statsExports), [], 'worker.mjs calls missing statsMod exports');
+    assert.deepEqual(findMissing(workerSrc, 'runnerMod', runnerExports), [], 'worker.mjs calls missing runnerMod exports');
+    assert.deepEqual(findMissing(mcpSrc, 'statsMod', statsExports), [], 'mcp/server.mjs calls missing statsMod exports');
+    assert.deepEqual(findMissing(mcpSrc, 'runnerMod', runnerExports), [], 'mcp/server.mjs calls missing runnerMod exports');
     assert.equal(scMig.body.ok, true);
   } finally {
     process.env.HOME = prevHome;

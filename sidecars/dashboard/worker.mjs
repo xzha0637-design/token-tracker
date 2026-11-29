@@ -405,24 +405,24 @@ export async function handleApiRequest(pathname, method, data = {}) {
   }
 
   if (cleanPath === '/api/codex/unbind') {
+    invalidateCodexLru();
     const runnerMod = await getCodexRunnerModule();
-    const res = runnerMod.unbindWorkspaceCodex({
-      cwd: data.cwd || '',
+    const res = runnerMod.clearWorkspaceCodexBinding(data.cwd || '', {
       conversationId: data.conversationId || '',
       branch: data.branch || '',
       allScopes: Boolean(data.allScopes),
     });
-    return { status: 200, body: res };
+    return { status: 200, body: { ok: true, cleared: res } };
   }
 
   if (cleanPath === '/api/codex/review') {
     const runnerMod = await getCodexRunnerModule();
-    const res = await runnerMod.runCodexReview({
+    const res = await runnerMod.runCodexSecondOpinionReview({
       cwd: data.cwd || '',
       focus: data.focus || '',
       baseRef: data.baseRef || '',
       model: data.model || undefined,
-      timeoutSec: Number(data.timeoutSec) || 600,
+      timeoutMs: (Number(data.timeoutSec) || 180) * 1000,
     });
     return { status: res.ok === false ? 500 : 200, body: res };
   }
