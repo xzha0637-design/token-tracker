@@ -53,7 +53,8 @@
     codexHideShort: false,
     codexOnlyUnmigrated: false,
     codexDetailTab: 'summary', // 'summary' | 'prompt'
-    codexDepth: 'deep', // 'deep' | 'compact'
+    codexDepth: 'full', // 'full' | 'deep' | 'compact'
+    codexTargetAgyConvId: '',
     codexIntent: 'warmup', // 'warmup' | 'resume'
     codexSyncOpen: false,
     codexData: null,
@@ -1479,7 +1480,7 @@
   // -------------------------------------------------------------------------
   const ANOMALY_META = {
     cache_drop: { zh: '缓存骤降', en: 'Cache Drop', sev: 'sev-red' },
-    idle_ttl_miss: { zh: '静默超时', en: 'Idle TTL', sev: 'sev-amber' },
+    idle_ttl_miss: { zh: '空闲过期', en: 'Idle TTL', sev: 'sev-amber' },
     model_switch: { zh: '中途切模型', en: 'Model Switch', sev: '' },
     compaction: { zh: '上下文压缩', en: 'Compaction', sev: 'sev-amber' },
     error: { zh: '报错', en: 'Error', sev: 'sev-red' },
@@ -1942,7 +1943,7 @@
         if (rem <= 0) return { text: T('已过 TTL', 'TTL expired'), cls: ' expired' };
         const m = Math.floor(rem / 60);
         const s = String(rem % 60).padStart(2, '0');
-        return { text: T(`缓存保鲜 ${m}m ${s}s`, `Cache ${m}m ${s}s`), cls: rem < 60 ? ' warn' : '' };
+        return { text: T(`缓存剩余 ${m}m ${s}s`, `Cache ${m}m ${s}s`), cls: rem < 60 ? ' warn' : '' };
       })();
       gaugeBlock.innerHTML = `
         <div class="ctx-gauge-top">
@@ -3246,6 +3247,7 @@
       if (state.codexWorkspace) params.set('workspace', state.codexWorkspace);
       if (state.codexHideShort) params.set('minTurns', '3');
       if (!state.codexHideTmp) params.set('includeTmp', '1');
+      if (state.codexTargetAgyConvId) params.set('conversationId', state.codexTargetAgyConvId);
       const res = await fetcher(`/api/codex/sessions?${params.toString()}`, { method: 'GET' });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data = await res.json();
@@ -3296,7 +3298,18 @@
         intent: state.codexIntent || 'warmup',
       });
       const res = await fetcher(`/api/codex/detail?${params.toString()}`, { method: 'GET' });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      if (!res.ok) {
+        let errDetail = '';
+        try {
+          const j = await res.json();
+          errDetail = j?.error || '';
+        } catch {}
+        const staleHint =
+          res.status === 500 && /enum|full|invalid/i.test(errDetail)
+            ? T('（后台 MCP 进程仍为旧版本，请在 Plugins 中关闭再开启 Token Tracker 后重试）', ' (Stale MCP server process — toggle Token Tracker off/on in Plugins)')
+            : '';
+        throw new Error((errDetail || `HTTP ${res.status}`) + staleHint);
+      }
       const detail = await res.json();
       if (state.codexSelectedId === rawId) {
         state.codexDetail = detail;
@@ -3396,7 +3409,7 @@
     const titleEl = $('codex-wb-title');
     if (titleEl) titleEl.textContent = T('Codex 迁移工作台', 'Codex Workbench');
     const modLbl = $('codex-model-lbl');
-    if (modLbl) modLbl.textContent = T('启动模型', 'Start Model');
+    if (modLbl) modLbl.textContent = T('新窗口模型', 'Target Model');
     const modSel = $('codex-model-select');
     if (modSel) {
       const presets = [
@@ -3472,23 +3485,17 @@
             );
     }
     const hideLbl = $('codex-hide-tmp-lbl');
-    if (hideLbl) hideLbl.textContent = T('去临时', 'Hide /tmp');
+    if (hideLbl) hideLbl.textContent = T('隐藏临时会话', 'Hide Temp');
     const shortLbl = $('codex-hide-short-lbl');
-    if (shortLbl) shortLbl.textContent = T('去短聊', '≥3 turns');
+    if (shortLbl) shortLbl.textContent = T('隐藏短对话', 'Hide Short');
     const unmigLbl = $('codex-only-unmigrated-lbl');
     if (unmigLbl) unmigLbl.textContent = T('仅未迁移', 'Unmigrated');
-    const intentSel = $('codex-intent-select');
-    if (intentSel) {
-      intentSel.options[0].textContent = T('仅熟悉(不干活)', 'Warm-up only');
-      intentSel.options[1].textContent = T('直接续做', 'Continue work');
-      intentSel.value = state.codexIntent;
-    }
     const depthSel = $('codex-depth-select');
     if (depthSel) {
       for (const opt of depthSel.options) {
-        if (opt.value === 'full') opt.textContent = T('完整历史', 'Full History');
-        else if (opt.value === 'deep') opt.textContent = T('深度多轮', 'Deep (Multi-turn)');
-        else if (opt.value === 'compact') opt.textContent = T('精简摘要', 'Compact');
+        if (opt.value === 'full') opt.textContent = T('范围：完整历史', 'Scope: Full History');
+        else if (opt.value === 'deep') opt.textContent = T('范围：多轮摘要', 'Scope: Multi-turn');
+        else if (opt.value === 'compact') opt.textContent = T('范围：精简摘要', 'Scope: Compact');
       }
       depthSel.value = state.codexDepth;
     }
@@ -3613,7 +3620,7 @@
       const mins = Number(data?.codexAutoSyncMinutes || 0);
       for (const opt of autoSyncSel.options) {
         const v = Number(opt.value);
-        opt.textContent = v === 0 ? T('自动同步: 关', 'Auto-Sync: Off') : T(`自动同步: ${v}m`, `Auto-Sync: ${v}m`);
+        opt.textContent = v === 0 ? T('默认同步: 关', 'Default Sync: Off') : T(`默认同步: ${v}m`, `Default Sync: ${v}m`);
       }
       autoSyncSel.value = String([0, 5, 15, 30, 60].includes(mins) ? mins : 0);
     }
@@ -3677,6 +3684,20 @@
         `${counts.all} chats · ${data?.projectsCount || 0} ws`
       );
     }
+    const gHint = $('codex-global-hint');
+    if (gHint && data) {
+      const uiVer = '2.3.0';
+      if (data.serverVersion !== uiVer) {
+        gHint.classList.remove('hidden');
+        gHint.textContent = T(
+          `🔄 检测到插件已更新至 v${uiVer}（当前后台 MCP 服务为 ${data.serverVersion ? 'v' + data.serverVersion : '旧版'}），请到左侧 Plugins 关闭再开启 Token Tracker 使新功能生效。`,
+          `🔄 Plugin updated to v${uiVer} (running MCP server: ${data.serverVersion ? 'v' + data.serverVersion : 'older'}). Toggle Token Tracker off/on in Plugins to reload.`
+        );
+      } else {
+        gHint.classList.add('hidden');
+      }
+    }
+    renderCodexPairUi(data);
 
     const winLabels = {
       '3': T(`3天(${counts.d3})`, `3d(${counts.d3})`),
@@ -3740,9 +3761,15 @@
           : s.workspaceName
             ? `<span class="codex-pill" title="${escapeHtml(s.workspacePath || '')}">📁 ${escapeHtml(s.workspaceName)}</span>`
             : '';
+        const pairLabel =
+          Array.isArray(s.pairIds) && s.pairIds.length > 0
+            ? T(`已绑定 ${s.pairIds.map((n) => `#${n}`).join(',')}`, `Linked ${s.pairIds.map((n) => `#${n}`).join(',')}`)
+            : '';
         const migPill = s.migratedConvId
-          ? `<span class="codex-pill migrated" data-open-ag="${escapeHtml(s.migratedConvId)}">${T('已迁移 ↗', 'Migrated ↗')}</span>`
-          : '';
+          ? `<span class="codex-pill migrated" data-open-ag="${escapeHtml(s.migratedConvId)}">${pairLabel ? `${escapeHtml(pairLabel)} ↗` : T('已迁移 ↗', 'Migrated ↗')}</span>`
+          : pairLabel
+            ? `<span class="codex-pill migrated">${escapeHtml(pairLabel)}</span>`
+            : '';
         return `
           <div class="codex-row${isSel ? ' selected' : ''}" data-cx-id="${escapeHtml(s.rawId)}">
             <input type="checkbox" class="codex-row-chk" data-cx-chk="${escapeHtml(s.rawId)}"${isChk ? ' checked' : ''} />
@@ -3796,6 +3823,163 @@
     });
 
     renderCodexDetail();
+  }
+
+  function renderCodexPairUi(data) {
+    const bar = $('codex-pair-bar');
+    const view = $('codex-pair-view');
+    const grid = $('codex-main-grid');
+    const actionsRow = $('codex-banner-actions');
+    const convId = data?.currentConvId || '';
+    const convTitle = data?.currentConvTitle || (convId ? convId.slice(0, 8) : '');
+    const agyList = Array.isArray(data?.recentAgyConversations) ? data.recentAgyConversations : [];
+    const links = Array.isArray(data?.currentConvLinks) ? data.currentConvLinks : [];
+    const open = Boolean(state.codexPairViewOpen);
+
+    if (grid) grid.classList.toggle('hidden', open);
+    if (view) view.classList.toggle('hidden', !open);
+    if (actionsRow) actionsRow.classList.toggle('hidden', open);
+
+    if (bar) {
+      if (!convId || open) {
+        bar.classList.add('hidden');
+      } else {
+        bar.classList.remove('hidden');
+        const agyOpts = agyList.length
+          ? agyList
+              .map((c) => `<option value="${escapeHtml(c.conversationId)}"${c.conversationId === convId ? ' selected' : ''}>${escapeHtml(String(c.title || c.conversationId.slice(0, 8)).slice(0, 28))}</option>`)
+              .join('')
+          : `<option value="${escapeHtml(convId)}" selected>${escapeHtml(convTitle.slice(0, 28))}</option>`;
+        const agySelHtml = `<select class="codex-model-sel" id="codex-agy-conv-select" title="${T('切换要查看/绑定的 Antigravity 对话', 'Select Antigravity conversation')}">${agyOpts}</select>`;
+        if (links.length > 0) {
+          const tags = links.map((l) => `[Codex #${l.pairId || '?'}] ${escapeHtml(l.title).slice(0, 22)}`).join(' · ');
+          bar.innerHTML = `<div style="display:flex;align-items:center;gap:6px;min-width:0;flex:1;flex-wrap:wrap"><span>🔗</span>${agySelHtml}<span>${T('已绑定', 'linked to')}: <strong>${tags}</strong></span></div><button type="button" class="icon-btn text-btn" id="btn-open-pair-view">${T('管理绑定与同步 ▸', 'Manage Link ▸')}</button>`;
+          $('btn-open-pair-view')?.addEventListener('click', () => {
+            state.codexPairViewOpen = true;
+            renderCodexPairUi(state.codexData);
+          });
+        } else {
+          bar.innerHTML = `<div style="display:flex;align-items:center;gap:6px;min-width:0;flex:1;flex-wrap:wrap"><span>🔗</span>${agySelHtml}<span style="color:var(--text-muted)">${T('尚未绑定 Codex 会话', 'not linked to Codex')}</span></div><button type="button" class="icon-btn text-btn" id="btn-bind-selected-codex">${T('+ 绑定当前选中', '+ Link Selected')}</button>`;
+          $('btn-bind-selected-codex')?.addEventListener('click', async () => {
+            const targetCid = state.codexSelectedId || data?.sessions?.[0]?.rawId;
+            if (!targetCid) return;
+            await callCodexLinkApi({ action: 'bind', agyConvId: convId, codexId: targetCid });
+            state.codexPairViewOpen = true;
+            renderCodexPairUi(state.codexData);
+          });
+        }
+        $('codex-agy-conv-select')?.addEventListener('change', (ev) => {
+          state.codexTargetAgyConvId = ev.target.value || '';
+          fetchCodexSessions({ force: true });
+        });
+      }
+    }
+
+    if (view && open) {
+      const globalMins = Number(data?.codexAutoSyncMinutes || 0);
+      const globalLbl = globalMins > 0 ? `${globalMins}m` : T('关', 'Off');
+      const cards = links
+        .map((l) => {
+          const curVal = l.autoSyncMinutes === null || l.autoSyncMinutes === undefined ? 'global' : String(l.autoSyncMinutes);
+          const opts = [
+            ['global', T(`跟随默认 (${globalLbl})`, `Default (${globalLbl})`)],
+            ['0', T('本对话关闭', 'Off (this chat)')],
+            ['1', T('每 1 分钟（近实时）', 'Every 1m (near real-time)')],
+            ['5', T('每 5 分钟', 'Every 5m')],
+            ['15', T('每 15 分钟', 'Every 15m')],
+            ['60', T('每 60 分钟', 'Every 60m')],
+            ['1440', T('每 24 小时（每天）', 'Every 24h (daily)')],
+          ]
+            .map(([v, txt]) => `<option value="${v}"${curVal === v ? ' selected' : ''}>${txt}</option>`)
+            .join('');
+          return `<div class="codex-pair-item">
+            <div class="codex-pair-item-top">
+              <div><span class="codex-pill migrated">[Codex #${l.pairId || '?'}]</span> <strong>${escapeHtml(l.title)}</strong>${l.workspaceName ? ` <span class="codex-pill">📁 ${escapeHtml(l.workspaceName)}</span>` : ''}</div>
+              <span style="font-size:11px;color:var(--text-muted)">${l.syncedMessageCount != null ? T(`已同步 ${l.syncedMessageCount} 条消息`, `Synced ${l.syncedMessageCount} msgs`) : l.legacyMigrated ? T('历史迁移会话', 'Legacy migrated') : ''}</span>
+            </div>
+            <div class="codex-pair-item-ctrls">
+              <label style="display:flex;align-items:center;gap:6px;font-size:12px">
+                <span>${T('本对话自动同步', 'Auto-Sync')}</span>
+                <select class="codex-model-sel" data-pair-sync="${escapeHtml(l.codexId)}">${opts}</select>
+              </label>
+              <div style="display:flex;gap:6px">
+                <button type="button" class="icon-btn text-btn" data-pair-pull="${escapeHtml(l.codexId)}">↻ ${T('立即同步', 'Sync Now')}</button>
+                <button type="button" class="icon-btn text-btn" data-pair-jump="${escapeHtml(l.codexId)}">${T('在列表中查看', 'Show in List')}</button>
+                <button type="button" class="icon-btn text-btn" data-pair-unbind="${escapeHtml(l.codexId)}">✕ ${T('解绑', 'Unlink')}</button>
+              </div>
+            </div>
+          </div>`;
+        })
+        .join('');
+      view.innerHTML = `
+        <div class="codex-pair-head">
+          <div style="display:flex;align-items:center;gap:8px">
+            <button type="button" class="icon-btn text-btn" id="btn-pair-back">← ${T('返回会话列表', 'Back to Sessions')}</button>
+            <strong>${T('当前对话 Codex 绑定管理', 'Current Chat Codex Links')}</strong>
+          </div>
+          <span style="font-size:11px;color:var(--text-muted)">${T('当前会话', 'Session')}: ${escapeHtml(convTitle.slice(0, 24))} (<code>${escapeHtml(convId.slice(0, 8))}</code>)</span>
+        </div>
+        ${cards || `<div class="empty-state">${T('当前对话暂无绑定会话', 'No linked Codex sessions')}</div>`}`;
+      $('btn-pair-back')?.addEventListener('click', () => {
+        state.codexPairViewOpen = false;
+        renderCodexPairUi(state.codexData);
+      });
+      view.querySelectorAll('[data-pair-sync]').forEach((sel) => {
+        sel.addEventListener('change', async () => {
+          const cid = sel.dataset.pairSync;
+          const v = sel.value === 'global' ? null : Number(sel.value);
+          await callCodexLinkApi({ action: 'update', agyConvId: convId, codexId: cid, autoSyncMinutes: v });
+          showCodexToast(T('✓ 已保存本对话专属同步频率', '✓ Saved per-chat sync interval'), true);
+        });
+      });
+      view.querySelectorAll('[data-pair-pull]').forEach((b) => {
+        b.addEventListener('click', async () => {
+          const cid = b.dataset.pairPull;
+          const r = await fetch(`/api/codex/delta?id=${encodeURIComponent(cid)}&lang=${state.lang}`);
+          const d = await r.json();
+          if (!d.hasDelta) showCodexToast(d.deltaPrompt || T('暂无新增消息', 'No new messages'), true);
+          else if (window.__TOKEN_TRACKER_MCP__?.canSendMessage?.()) {
+            await window.__TOKEN_TRACKER_MCP__.sendMessage(d.deltaPrompt);
+            showCodexToast(T(`✓ 已同步 ${d.newMessageCount} 条新消息`, `✓ Synced ${d.newMessageCount} msgs`), true);
+          } else if (window.__TOKEN_TRACKER_MCP__?.copyText) {
+            await window.__TOKEN_TRACKER_MCP__.copyText(d.deltaPrompt);
+            showCodexToast(T(`✓ 已复制 ${d.newMessageCount} 条增量消息`, `✓ Copied ${d.newMessageCount} msgs`), true);
+          }
+        });
+      });
+      view.querySelectorAll('[data-pair-jump]').forEach((b) => {
+        b.addEventListener('click', () => {
+          state.codexSelectedId = b.dataset.pairJump;
+          state.codexPairViewOpen = false;
+          renderCodexWorkbench();
+          fetchCodexDetail(state.codexSelectedId);
+        });
+      });
+      view.querySelectorAll('[data-pair-unbind]').forEach((b) => {
+        b.addEventListener('click', async () => {
+          await callCodexLinkApi({ action: 'unbind', agyConvId: convId, codexId: b.dataset.pairUnbind });
+          showCodexToast(T('✓ 已解除绑定', '✓ Unlinked'), true);
+        });
+      });
+    }
+  }
+
+  async function callCodexLinkApi(payload) {
+    try {
+      const fetcher = window.sidecar?.fetch || fetch;
+      const r = await fetcher('/api/codex/link', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      const res = await r.json();
+      if (state.codexData && Array.isArray(res.currentConvLinks)) {
+        state.codexData.currentConvLinks = res.currentConvLinks;
+        if (res.currentConvLinks.length === 0) state.codexPairViewOpen = false;
+        renderCodexPairUi(state.codexData);
+      }
+      fetchCodexSessions({ force: true });
+    } catch {}
   }
 
   function renderCodexDetail() {
@@ -4329,7 +4513,7 @@
       if (rem < 60) pill.classList.add('warn');
       const m = Math.floor(rem / 60);
       const s = String(rem % 60).padStart(2, '0');
-      pill.textContent = T(`缓存保鲜 ${m}m ${s}s`, `Cache ${m}m ${s}s`);
+      pill.textContent = T(`缓存剩余 ${m}m ${s}s`, `Cache ${m}m ${s}s`);
     }
   }, 1000);
   state.pollTimer = setInterval(() => {

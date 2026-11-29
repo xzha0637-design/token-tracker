@@ -627,7 +627,12 @@ export function formatModelDisplayName(modelId) {
     effort = rawEffort === 'xhigh' ? 'XHigh' : rawEffort[0].toUpperCase() + rawEffort.slice(1);
   }
   const title = parts
-    .map((p) => (/^\d/.test(p) ? p : p[0].toUpperCase() + p.slice(1)))
+    .map((p) => {
+      const lo = p.toLowerCase();
+      if (lo === 'gpt') return 'GPT';
+      if (lo === 'ai') return 'AI';
+      return /^\d/.test(p) ? p : p[0].toUpperCase() + p.slice(1);
+    })
     .join(' ');
   return effort ? `${title} (${effort})` : title;
 }
@@ -3359,6 +3364,38 @@ function scanLocalStaticContext(workspacePath = '') {
     }
   }
 
+  // 4. Custom Agents 4x Quota Multiplier Self-Audit (.agents/agents/*, plugin agents/*)
+  const customAgentItems = [];
+  const seenAgentPaths = new Set();
+  const scanAgentsDir = (dir, scope) => {
+    if (!dir || !existsSync(dir)) return;
+    try {
+      for (const e of readdirSync(dir, { withFileTypes: true })) {
+        if (e.name.startsWith('.')) continue;
+        if (!e.isFile() && !e.isDirectory()) continue;
+        const full = join(dir, e.name);
+        if (seenAgentPaths.has(full)) continue;
+        seenAgentPaths.add(full);
+        customAgentItems.push({ name: e.name, scope, path: full });
+      }
+    } catch {}
+  };
+  scanAgentsDir(join(home, '.agents', 'agents'), 'user:.agents');
+  scanAgentsDir(join(agyDir, 'agents'), 'global');
+  scanAgentsDir(join(cfgDir, 'agents'), 'global');
+  if (existsSync(pluginsDir)) {
+    try {
+      for (const p of readdirSync(pluginsDir, { withFileTypes: true })) {
+        if (p.isDirectory()) scanAgentsDir(join(pluginsDir, p.name, 'agents'), `plugin:${p.name}`);
+      }
+    } catch {}
+  }
+  if (workspacePath) {
+    for (const sub of ['.agents', '.agent']) {
+      scanAgentsDir(join(workspacePath, sub, 'agents'), 'workspace');
+    }
+  }
+
   skillItems.sort((a, b) => b.tokens - a.tokens);
   mcpItems.sort((a, b) => b.tokens - a.tokens);
   ruleItems.sort((a, b) => b.tokens - a.tokens);
@@ -3371,6 +3408,11 @@ function scanLocalStaticContext(workspacePath = '') {
     mcpToolsCount,
     rulesTokens: Math.ceil(rulesChars / 3.4),
     rulesCount,
+    customAgents: {
+      count: customAgentItems.length,
+      safe: customAgentItems.length === 0,
+      items: customAgentItems.slice(0, 20),
+    },
     audit: {
       skills: skillItems.slice(0, 15),
       mcpServers: mcpItems.slice(0, 12),
@@ -3400,11 +3442,13 @@ export function auditStaticContext(workspacePath = '') {
       mcpToolsCount: res.mcpToolsCount,
       rulesTokens: res.rulesTokens,
       rulesCount: res.rulesCount,
+      customAgentsCount: res.customAgents?.count || 0,
       totalStartupTokens: res.skillsTokens + res.mcpTokens + res.rulesTokens,
     },
     skills: res.audit.skills,
     mcpServers: res.audit.mcpServers,
     rules: res.audit.rules,
+    customAgents: res.customAgents || { count: 0, safe: true, items: [] },
     codexSkillsSync,
   };
   if (staticAuditTtlCache.size > 16) staticAuditTtlCache.clear();
@@ -3420,6 +3464,12 @@ export function renderStaticAuditMarkdown(audit, langOpt = null) {
     lines.push('# Startup Context Bloat Audit (Turn-0 Fixed Overhead)');
     lines.push(
       `Total measured customization overhead: **~${fmtNum(t.totalStartupTokens)} tokens** (${t.skillsCount} skills · ${t.mcpServersCount} MCP servers / ${t.mcpToolsCount} tools · ${t.rulesCount} rules)`
+    );
+    const ca = audit.customAgents || { count: 0, safe: true, items: [] };
+    lines.push(
+      ca.safe
+        ? `- **4× Custom-Agent Quota Check**: ✅ **Safe (0 custom agents)** — running at standard 1× rate.`
+        : `- **4× Custom-Agent Quota Check**: ⚠️ **${ca.count} custom agent(s) detected** (${ca.items.slice(0, 5).map((x) => `\`${x.scope}/${x.name}\``).join(', ')}) — custom agents draw higher quota; move instructions into \`GEMINI.md\` / \`AGENTS.md\` or \`skills/\` for 1× standard rate.`
     );
     lines.push('');
     lines.push('## Top Skills Index Overhead');
@@ -3469,6 +3519,12 @@ export function renderStaticAuditMarkdown(audit, langOpt = null) {
   lines.push('# 启动上下文膨胀审计（Turn-0 固定开销）');
   lines.push(
     `本地扩展/规则合计固定开销：**约 ${fmtNum(t.totalStartupTokens)} tokens**（${t.skillsCount} 个 Skill · ${t.mcpServersCount} 个 MCP 服务 / ${t.mcpToolsCount} 工具 · ${t.rulesCount} 份常驻规则）`
+  );
+  const caZh = audit.customAgents || { count: 0, safe: true, items: [] };
+  lines.push(
+    caZh.safe
+      ? `- **4× 自定义 Agent 扣额自查**：✅ **安全（0 个自定义 Agent）** — 当前处于 1× 原价标准费率安全区。`
+      : `- **4× 自定义 Agent 扣额风险**：⚠️ **检测到 ${caZh.count} 个自定义 Agent**（${caZh.items.slice(0, 5).map((x) => `\`${x.scope}/${x.name}\``).join('、')}）— 自定义 Agent 会触发高倍率扣额，建议将指令迁至 \`GEMINI.md\` / \`AGENTS.md\` 或 \`skills/\` 恢复 1× 原价。`
   );
   lines.push('');
   lines.push('## Skills 索引开销 Top');
@@ -5828,11 +5884,34 @@ export async function listCodexSessionsRich({
   const wsFilter = String(workspace || '').trim().toLowerCase();
   const minT = Number(minTurns) || 0;
 
+  const wmData = loadCodexMigrationWatermarks();
+  const pairsByCodex = new Map(); // codexIdLower -> { pairIds: number[], latestAgyConvId: string|null }
+  for (const link of Object.values(wmData.links || {})) {
+    const cid = String(link?.codexId || '').toLowerCase();
+    if (!cid) continue;
+    const entry = pairsByCodex.get(cid) || { pairIds: [], latestAgyConvId: null };
+    if (Number.isFinite(link.pairId) && !entry.pairIds.includes(link.pairId)) {
+      entry.pairIds.push(link.pairId);
+    }
+    if (link.agyConvId) entry.latestAgyConvId = link.agyConvId;
+    pairsByCodex.set(cid, entry);
+  }
+  for (const [cid, info] of Object.entries(wmData.byCodexId || {})) {
+    const entry = pairsByCodex.get(cid) || { pairIds: [], latestAgyConvId: null };
+    if (Number.isFinite(info?.pairId) && !entry.pairIds.includes(info.pairId)) {
+      entry.pairIds.push(info.pairId);
+    }
+    if (!entry.latestAgyConvId && info?.antigravityConvId) entry.latestAgyConvId = info.antigravityConvId;
+    pairsByCodex.set(cid, entry);
+  }
+
   const enrichedAll = rawList.map((s) => {
     const tmp = isTempWorkspacePath(s.workspacePath);
     const matched = matchAntigravityProject(s.workspacePath, projMap.byPath);
     const titleKey = String(s.title || '').trim().toLowerCase();
-    const migratedConvId = projMap.migratedByTitle.get(titleKey) || null;
+    const pairInfo = pairsByCodex.get(String(s.rawId || '').toLowerCase()) || null;
+    const migratedConvId = projMap.migratedByTitle.get(titleKey) || pairInfo?.latestAgyConvId || null;
+    const pairIds = pairInfo ? [...pairInfo.pairIds].sort((a, b) => a - b) : [];
     const ageMs = s.updatedAtMs ? Math.max(0, now - s.updatedAtMs) : Infinity;
     const daysAgo = Number.isFinite(ageMs) ? Math.floor(ageMs / 86400_000) : 999;
     return {
@@ -5843,6 +5922,8 @@ export async function listCodexSessionsRich({
       matchedProjectPath: matched?.path || null,
       matchedProjectName: matched?.name || null,
       migratedConvId,
+      pairId: pairIds.length > 0 ? pairIds[pairIds.length - 1] : null,
+      pairIds,
       daysAgo,
     };
   });
@@ -6318,10 +6399,11 @@ export async function migrateCodexSessionsToAntigravity({
       continue;
     }
     const warmupPrompt = buildCodexWarmupPrompt(detail, resolvedLang, { depth, intent });
+    const pairId = dryRun ? peekNextPairId() : allocateNextPairId();
     const body = {
-      title: `[Codex] ${s.title}`.slice(0, 120),
+      title: `[Codex #${pairId}] ${s.title}`.slice(0, 120),
       model: model || 'flash',
-      tags: ['codex-migrated', `codex:${s.rawId}`],
+      tags: ['codex-migrated', `codex:${s.rawId}`, `pair:${pairId}`],
       prompt: [{ text: warmupPrompt }],
     };
     if (s.matchedProjectId) {
@@ -6356,13 +6438,15 @@ export async function migrateCodexSessionsToAntigravity({
       }
       const parsed = JSON.parse(text);
       const convId = parsed?.conversation?.id || '';
-      saveCodexMigrationWatermark(s.rawId, {
+      ensureCodexPairLink({
+        agyConvId: convId,
+        codexId: s.rawId,
+        pairId,
         syncedMessageCount: Array.isArray(detail.fullMessages) ? detail.fullMessages.length : 0,
-        syncedAtMs: Date.now(),
-        antigravityConvId: convId,
       });
       created.push({
         rawId: s.rawId,
+        pairId,
         title: body.title,
         workspacePath: s.workspacePath,
         workspaceName: s.workspaceName,
@@ -6393,13 +6477,37 @@ function getCodexMigrationsFilePath() {
 function loadCodexMigrationWatermarks() {
   try {
     const p = getCodexMigrationsFilePath();
-    if (!existsSync(p)) return { version: 1, byCodexId: {} };
+    if (!existsSync(p)) return { version: 2, nextPairId: 1, byCodexId: {}, links: {} };
     const parsed = JSON.parse(readFileSync(p, 'utf8'));
-    if (parsed && typeof parsed === 'object' && parsed.byCodexId && typeof parsed.byCodexId === 'object') {
-      return parsed;
+    if (parsed && typeof parsed === 'object') {
+      const byCodexId = parsed.byCodexId && typeof parsed.byCodexId === 'object' ? parsed.byCodexId : {};
+      const links = parsed.links && typeof parsed.links === 'object' ? parsed.links : {};
+      let maxPair = 0;
+      for (const v of Object.values(links)) {
+        if (Number.isFinite(v?.pairId) && v.pairId > maxPair) maxPair = v.pairId;
+      }
+      for (const v of Object.values(byCodexId)) {
+        if (Number.isFinite(v?.pairId) && v.pairId > maxPair) maxPair = v.pairId;
+      }
+      const nextPairId = Math.max(Number(parsed.nextPairId) || 1, maxPair + 1);
+      return { version: 2, nextPairId, byCodexId, links };
     }
   } catch {}
-  return { version: 1, byCodexId: {} };
+  return { version: 2, nextPairId: 1, byCodexId: {}, links: {} };
+}
+
+function peekNextPairId() {
+  return loadCodexMigrationWatermarks().nextPairId;
+}
+
+export function allocateNextPairId() {
+  const data = loadCodexMigrationWatermarks();
+  const id = data.nextPairId;
+  data.nextPairId = id + 1;
+  try {
+    atomicWriteJson(getCodexMigrationsFilePath(), data);
+  } catch {}
+  return id;
 }
 
 function saveCodexMigrationWatermark(codexId, patch) {
@@ -6422,13 +6530,178 @@ function saveCodexMigrationWatermark(codexId, patch) {
 }
 
 /**
+ * N:M composite link registry: persists (agyConvId, codexId) with its own independent
+ * sync watermark and unique human-friendly pairId (#1, #2, #3...).
+ */
+export function ensureCodexPairLink({
+  agyConvId = '',
+  codexId = '',
+  pairId = null,
+  syncedMessageCount = null,
+  lastCheckedAtMs = null,
+  autoSyncMinutes = undefined,
+} = {}) {
+  const cid = String(codexId || '').trim().toLowerCase();
+  const aid = String(agyConvId || '').trim();
+  if (!cid) return null;
+  try {
+    const data = loadCodexMigrationWatermarks();
+    const now = Date.now();
+    let assignedPairId = Number.isFinite(pairId) && pairId > 0 ? Math.floor(pairId) : null;
+    const normMins =
+      autoSyncMinutes === null
+        ? null
+        : autoSyncMinutes !== undefined && Number.isFinite(Number(autoSyncMinutes))
+          ? Math.max(0, Math.min(1440, Math.floor(Number(autoSyncMinutes))))
+          : undefined;
+    if (aid) {
+      const linkKey = `${aid}::${cid}`;
+      const existing = data.links[linkKey];
+      if (!assignedPairId) {
+        assignedPairId = existing?.pairId || data.nextPairId++;
+      } else if (assignedPairId >= data.nextPairId) {
+        data.nextPairId = assignedPairId + 1;
+      }
+      const nextLink = {
+        ...(existing || {}),
+        pairId: assignedPairId,
+        agyConvId: aid,
+        codexId: cid,
+        ...(Number.isFinite(syncedMessageCount) ? { syncedMessageCount } : {}),
+        syncedAtMs: Number.isFinite(syncedMessageCount) ? now : existing?.syncedAtMs || now,
+        ...(Number.isFinite(lastCheckedAtMs) ? { lastCheckedAtMs } : {}),
+        updatedAt: new Date(now).toISOString(),
+      };
+      if (normMins !== undefined) {
+        if (normMins === null) delete nextLink.autoSyncMinutes;
+        else nextLink.autoSyncMinutes = normMins;
+      }
+      data.links[linkKey] = nextLink;
+      const linkEntries = Object.entries(data.links);
+      if (linkEntries.length > 400) {
+        linkEntries.sort((a, b) => String(b[1]?.updatedAt || '').localeCompare(String(a[1]?.updatedAt || '')));
+        data.links = Object.fromEntries(linkEntries.slice(0, 400));
+      }
+    } else if (!assignedPairId) {
+      assignedPairId = data.byCodexId[cid]?.pairId || data.nextPairId++;
+    }
+    data.byCodexId[cid] = {
+      ...(data.byCodexId[cid] || {}),
+      pairId: assignedPairId,
+      ...(aid ? { antigravityConvId: aid } : {}),
+      ...(Number.isFinite(syncedMessageCount) ? { syncedMessageCount, syncedAtMs: now } : {}),
+      ...(Number.isFinite(lastCheckedAtMs) ? { lastCheckedAtMs } : {}),
+      updatedAt: new Date(now).toISOString(),
+    };
+    atomicWriteJson(getCodexMigrationsFilePath(), data);
+    return {
+      pairId: assignedPairId,
+      agyConvId: aid,
+      codexId: cid,
+      autoSyncMinutes: aid ? (data.links[`${aid}::${cid}`]?.autoSyncMinutes ?? null) : null,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function removeCodexPairLink({ agyConvId = '', codexId = '' } = {}) {
+  const cid = String(codexId || '').trim().toLowerCase();
+  const aid = String(agyConvId || '').trim();
+  if (!cid || !aid) return false;
+  try {
+    const data = loadCodexMigrationWatermarks();
+    const linkKey = `${aid}::${cid}`;
+    let changed = false;
+    if (data.links[linkKey]) {
+      delete data.links[linkKey];
+      changed = true;
+    }
+    if (data.byCodexId[cid]?.antigravityConvId === aid) {
+      delete data.byCodexId[cid].antigravityConvId;
+      changed = true;
+    }
+    if (changed) atomicWriteJson(getCodexMigrationsFilePath(), data);
+    return changed;
+  } catch {
+    return false;
+  }
+}
+
+export function listCodexLinksForConversation(agyConvId = '', codexSessions = []) {
+  const aid = String(agyConvId || '').trim();
+  if (!aid) return [];
+  const data = loadCodexMigrationWatermarks();
+  const byRawId = new Map((codexSessions || []).map((s) => [String(s.rawId || '').toLowerCase(), s]));
+  const out = [];
+  const seen = new Set();
+  for (const link of Object.values(data.links || {})) {
+    if (!link || link.agyConvId !== aid || !link.codexId) continue;
+    const cid = String(link.codexId).toLowerCase();
+    seen.add(cid);
+    const s = byRawId.get(cid);
+    out.push({
+      pairId: link.pairId || null,
+      agyConvId: aid,
+      codexId: s?.rawId || cid,
+      title: s?.title || cid.slice(0, 12),
+      workspaceName: s?.workspaceName || '',
+      workspacePath: s?.workspacePath || '',
+      syncedMessageCount: Number.isFinite(link.syncedMessageCount) ? link.syncedMessageCount : null,
+      autoSyncMinutes: Number.isFinite(link.autoSyncMinutes) ? link.autoSyncMinutes : null,
+      lastCheckedAtMs: link.lastCheckedAtMs || link.syncedAtMs || 0,
+      updatedAt: link.updatedAt || '',
+    });
+  }
+  for (const [cidRaw, info] of Object.entries(data.byCodexId || {})) {
+    const cid = cidRaw.toLowerCase();
+    if (!info || info.antigravityConvId !== aid || seen.has(cid)) continue;
+    seen.add(cid);
+    const s = byRawId.get(cid);
+    out.push({
+      pairId: info.pairId || null,
+      agyConvId: aid,
+      codexId: s?.rawId || cid,
+      title: s?.title || cid.slice(0, 12),
+      workspaceName: s?.workspaceName || '',
+      workspacePath: s?.workspacePath || '',
+      syncedMessageCount: Number.isFinite(info.syncedMessageCount) ? info.syncedMessageCount : null,
+      autoSyncMinutes: null,
+      lastCheckedAtMs: info.lastCheckedAtMs || info.syncedAtMs || 0,
+      updatedAt: info.updatedAt || '',
+    });
+  }
+  // Fallback for legacy pre-v2.2 migrated conversations (matched via Antigravity title/tags)
+  for (const s of codexSessions || []) {
+    if (!s || s.migratedConvId !== aid) continue;
+    const cid = String(s.rawId || '').toLowerCase();
+    if (!cid || seen.has(cid)) continue;
+    seen.add(cid);
+    out.push({
+      pairId: s.pairId || null,
+      agyConvId: aid,
+      codexId: s.rawId,
+      title: s.title || cid.slice(0, 12),
+      workspaceName: s.workspaceName || '',
+      workspacePath: s.workspacePath || '',
+      syncedMessageCount: null,
+      autoSyncMinutes: null,
+      lastCheckedAtMs: 0,
+      updatedAt: s.updatedAt || '',
+      legacyMigrated: true,
+    });
+  }
+  return out.sort((a, b) => (a.pairId || 9999) - (b.pairId || 9999));
+}
+
+/**
  * Pull-Delta incremental sync: extract only new Codex messages added since the last
  * migration/sync watermark so an already-migrated Antigravity chat can stay in sync
- * without re-sending the entire history.
+ * without re-sending the entire history. Supports N:M independent watermarks via agyConvId.
  */
 export async function getCodexSessionDelta(
   target = '1',
-  { sinceMessageCount = null, lang = null, updateWatermark = true } = {}
+  { agyConvId = '', sinceMessageCount = null, lang = null, updateWatermark = true } = {}
 ) {
   const resolvedLang = resolveLang(lang);
   const detail = await readCodexSessionDetail(target);
@@ -6436,7 +6709,11 @@ export async function getCodexSessionDelta(
     return { found: false, hasDelta: false, error: `Codex session not found: ${target}` };
   }
   const idKey = detail.meta.rawId.toLowerCase();
-  const wm = loadCodexMigrationWatermarks().byCodexId[idKey] || null;
+  const aid = String(agyConvId || '').trim();
+  const wmAll = loadCodexMigrationWatermarks();
+  const linkRec = aid ? wmAll.links[`${aid}::${idKey}`] || null : null;
+  const wm = linkRec || wmAll.byCodexId[idKey] || null;
+  const pairId = wm?.pairId || null;
   const fullMessages = Array.isArray(detail.fullMessages) ? detail.fullMessages : [];
   const totalMessages = fullMessages.length;
   const baseCount =
@@ -6449,11 +6726,12 @@ export async function getCodexSessionDelta(
   const deltaMessages = fullMessages.slice(baseCount);
   const hasDelta = deltaMessages.length > 0;
   const zh = resolvedLang !== 'en';
+  const pairTag = pairId ? ` #${pairId}` : '';
 
   const lines = [];
   if (hasDelta) {
     if (zh) {
-      lines.push(`## ↻ Codex 增量同步（\`${detail.meta.rawId.slice(0, 8)}\` · 新增 ${deltaMessages.length} 条消息）`);
+      lines.push(`## ↻ Codex${pairTag} 增量同步（\`${detail.meta.rawId.slice(0, 8)}\` · 新增 ${deltaMessages.length} 条消息）`);
       lines.push(`- **原标题**：${detail.meta.title}`);
       lines.push(`- **进度范围**：第 #${baseCount + 1} – #${totalMessages} 条（共 ${totalMessages} 条）`);
       if (detail.modifiedFiles?.length > 0) {
@@ -6467,7 +6745,7 @@ export async function getCodexSessionDelta(
         lines.push('');
       });
     } else {
-      lines.push(`## ↻ Codex Incremental Sync (\`${detail.meta.rawId.slice(0, 8)}\` · ${deltaMessages.length} new messages)`);
+      lines.push(`## ↻ Codex${pairTag} Incremental Sync (\`${detail.meta.rawId.slice(0, 8)}\` · ${deltaMessages.length} new messages)`);
       lines.push(`- **Title**: ${detail.meta.title}`);
       lines.push(`- **Range**: Messages #${baseCount + 1}–#${totalMessages} (of ${totalMessages})`);
       if (detail.modifiedFiles?.length > 0) {
@@ -6482,9 +6760,11 @@ export async function getCodexSessionDelta(
       });
     }
     if (updateWatermark) {
-      saveCodexMigrationWatermark(detail.meta.rawId, {
+      ensureCodexPairLink({
+        agyConvId: aid || wm?.antigravityConvId || '',
+        codexId: detail.meta.rawId,
+        pairId,
         syncedMessageCount: totalMessages,
-        syncedAtMs: Date.now(),
       });
     }
   }
@@ -6492,6 +6772,7 @@ export async function getCodexSessionDelta(
   return {
     found: true,
     hasDelta,
+    pairId,
     rawId: detail.meta.rawId,
     title: detail.meta.title,
     workspacePath: detail.meta.workspacePath,
@@ -6502,13 +6783,17 @@ export async function getCodexSessionDelta(
     deltaPrompt: hasDelta
       ? lines.join('\n')
       : zh
-        ? `Codex 会话 \`${detail.meta.rawId.slice(0, 8)}\` 自上次同步（共 ${totalMessages} 条消息）以来没有新增对话。`
-        : `No new messages in Codex session \`${detail.meta.rawId.slice(0, 8)}\` since the last sync (${totalMessages} total).`,
+        ? `Codex${pairTag} 会话 \`${detail.meta.rawId.slice(0, 8)}\` 自上次同步（共 ${totalMessages} 条消息）以来没有新增对话。`
+        : `No new messages in Codex${pairTag} session \`${detail.meta.rawId.slice(0, 8)}\` since the last sync (${totalMessages} total).`,
   };
 }
 
-export function touchCodexSyncCheckedAt(codexId, tsMs = Date.now()) {
-  saveCodexMigrationWatermark(codexId, { lastCheckedAtMs: tsMs });
+export function touchCodexSyncCheckedAt(codexId, tsMs = Date.now(), agyConvId = '') {
+  if (agyConvId) {
+    ensureCodexPairLink({ agyConvId, codexId, lastCheckedAtMs: tsMs });
+  } else {
+    saveCodexMigrationWatermark(codexId, { lastCheckedAtMs: tsMs });
+  }
 }
 
 export function renderCodexMigrationReport(res, langOpt = null) {

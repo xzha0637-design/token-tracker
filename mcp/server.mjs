@@ -420,9 +420,10 @@ function compactStatsPayload(stats, { lightweight = false } = {}) {
   return out;
 }
 
+const SERVER_VERSION = '2.3.0';
 const server = new McpServer({
   name: 'token-tracker-dashboard',
-  version: '2.2.0',
+  version: SERVER_VERSION,
 });
 
 // 1A. Full Dashboard UI Resource (`global` + `aux_pane`)
@@ -891,6 +892,7 @@ registerAppTool(
       workspace: z.string().optional(),
       minTurns: z.number().int().min(0).max(500).optional(),
       includeTmp: z.boolean().optional(),
+      conversationId: z.string().optional(),
     },
     _meta: { ui: { visibility: ['app'] } },
   },
@@ -908,6 +910,25 @@ registerAppTool(
     const uiPrefs = statsMod.getUiPrefs();
     res.codexCollabEnabled = uiPrefs.codexCollabEnabled !== false;
     res.codexAutoSyncMinutes = uiPrefs.codexAutoSyncMinutes || 0;
+    res.serverVersion = SERVER_VERSION;
+    let currentConvId = String(args.conversationId || '').trim();
+    let currentConvTitle = '';
+    let recentAgyConversations = [];
+    try {
+      const ctx = await statsMod.analyzeConversationContext(currentConvId || null, { skipRecentList: false });
+      if (!currentConvId && ctx?.found && ctx.conversationId) currentConvId = ctx.conversationId;
+      if (ctx?.found && ctx.title) currentConvTitle = ctx.title;
+      recentAgyConversations = (ctx?.recentConversations || [])
+        .filter((c) => c.source !== 'codex' && !String(c.conversationId || '').startsWith('codex:'))
+        .slice(0, 15)
+        .map((c) => ({ conversationId: c.conversationId, title: c.title || c.conversationId.slice(0, 8) }));
+    } catch {}
+    res.currentConvId = currentConvId || null;
+    res.currentConvTitle = currentConvTitle || (currentConvId ? currentConvId.slice(0, 8) : '');
+    res.recentAgyConversations = recentAgyConversations;
+    res.currentConvLinks = currentConvId
+      ? statsMod.listCodexLinksForConversation(currentConvId, res.sessions || [])
+      : [];
     return {
       content: [{ type: 'text', text: `ok (${res.totalMatched} codex sessions)` }],
       structuredContent: res,
@@ -1110,6 +1131,13 @@ registerAppTool(
     }
 
     const res = await runnerMod.runCodexTask(taskOpts);
+    if (res?.ok && res.sessionId && args.conversationId) {
+      const link = statsMod.ensureCodexPairLink({
+        agyConvId: args.conversationId,
+        codexId: res.sessionId,
+      });
+      if (link?.pairId) res.pairId = link.pairId;
+    }
     const resolvedLang = args.lang || (typeof statsMod.resolveLang === 'function' ? statsMod.resolveLang() : 'en');
     const md = runnerMod.renderCodexRunMarkdown(res, resolvedLang);
     return {
@@ -1216,6 +1244,43 @@ registerAppTool(
     return {
       content: [{ type: 'text', text: res.found ? `ok (${res.meta?.rawId?.slice(0, 8)})` : 'not_found' }],
       structuredContent: res,
+    };
+  }
+);
+
+registerAppTool(
+  server,
+  'manage_codex_link',
+  {
+    title: 'Manage Per-Conversation Codex Pairing & Auto-Sync Interval',
+    description: 'Internal app-only tool to bind/update/unbind an Antigravity conversation ↔ Codex session link and set per-chat autoSyncMinutes.',
+    inputSchema: {
+      action: z.enum(['bind', 'update', 'unbind']),
+      agyConvId: z.string().min(1),
+      codexId: z.string().min(1),
+      autoSyncMinutes: z.number().int().min(0).max(1440).nullable().optional(),
+    },
+    _meta: { ui: { visibility: ['app'] } },
+  },
+  async (args = {}) => {
+    const statsMod = await getStatsModule();
+    let result = null;
+    if (args.action === 'unbind') {
+      const removed = statsMod.removeCodexPairLink({ agyConvId: args.agyConvId, codexId: args.codexId });
+      result = { ok: true, removed };
+    } else {
+      const linked = statsMod.ensureCodexPairLink({
+        agyConvId: args.agyConvId,
+        codexId: args.codexId,
+        autoSyncMinutes: args.autoSyncMinutes === undefined ? undefined : args.autoSyncMinutes,
+      });
+      result = { ok: Boolean(linked), link: linked };
+    }
+    const rich = await statsMod.listCodexSessionsRich({ limit: 80 });
+    const links = statsMod.listCodexLinksForConversation(args.agyConvId, rich.sessions || []);
+    return {
+      content: [{ type: 'text', text: `ok (${args.action})` }],
+      structuredContent: { ...result, currentConvLinks: links },
     };
   }
 );

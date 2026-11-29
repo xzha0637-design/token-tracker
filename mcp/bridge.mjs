@@ -163,6 +163,8 @@ async function mcpFetch(urlStr, init = {}) {
     const minTurns = u.searchParams.get('minTurns');
     if (minTurns && Number(minTurns) > 0) args.minTurns = Number(minTurns);
     if (u.searchParams.get('includeTmp') === '1') args.includeTmp = true;
+    const convId = u.searchParams.get('conversationId');
+    if (convId) args.conversationId = convId;
     const result = await app.callServerTool({
       name: 'get_codex_sessions',
       arguments: args,
@@ -264,6 +266,18 @@ async function mcpFetch(urlStr, init = {}) {
     const result = await app.callServerTool({
       name: 'sync_codex_delta',
       arguments: { id, ...(lang ? { lang } : {}) },
+    });
+    return { ok: !result?.isError, status: result?.isError ? 500 : 200, json: async () => result?.structuredContent || {} };
+  }
+
+  if (u.pathname === '/api/codex/link') {
+    let body = {};
+    try {
+      body = typeof init?.body === 'string' ? JSON.parse(init.body) : init?.body || {};
+    } catch {}
+    const result = await app.callServerTool({
+      name: 'manage_codex_link',
+      arguments: body,
     });
     return { ok: !result?.isError, status: result?.isError ? 500 : 200, json: async () => result?.structuredContent || {} };
   }

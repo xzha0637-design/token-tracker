@@ -50,7 +50,7 @@ for (const bRel of [
   const bytes = readFileSync(join(ROOT, bRel)).length;
   assert.ok(bytes < 32 * 1024, `Expected lean iframe bundle (<32 KB) for ${bRel}, got ${(bytes / 1024).toFixed(1)} KB`);
 }
-assert.ok(readFileSync(join(ROOT, 'mcp/dist/app.min.js')).length < 130 * 1024, 'Expected minified app.min.js < 130 KB');
+assert.ok(readFileSync(join(ROOT, 'mcp/dist/app.min.js')).length < 140 * 1024, 'Expected minified app.min.js < 140 KB');
 assert.ok(readFileSync(join(ROOT, 'mcp/dist/styles.min.css')).length < 48 * 1024, 'Expected minified styles.min.css < 48 KB');
 console.log('  ✓ All JS/MJS files passed node --check');
 
@@ -748,7 +748,7 @@ try {
     const r = await call('resources/read', { uri });
     const html = r.result.contents[0].text;
     if (uri === 'ui://token-tracker/dashboard.html') {
-      assert.ok(html.length < 205 * 1024, `Expected minified dashboard HTML < 205 KB, got ${(html.length / 1024).toFixed(1)} KB`);
+      assert.ok(html.length < 212 * 1024, `Expected minified dashboard HTML < 212 KB, got ${(html.length / 1024).toFixed(1)} KB`);
     }
     const scripts = [...html.matchAll(/<script>([\s\S]*?)<\/script>/gi)];
     assert.ok(scripts.length >= 1, `Expected inline scripts in ${uri}`);
