@@ -3657,57 +3657,14 @@
     if (searchEl) searchEl.placeholder = T('搜索标题、项目或模型…', 'Search title, workspace, or model…');
 
     const counts = data?.counts || { d3: 0, d7: 0, d14: 0, d30: 0, all: 0 };
-    const sendInp = $('codex-send-input');
-    if (sendInp) {
-      sendInp.placeholder = T(
-        '给 Codex 发指令（Enter 发送 · Shift+Enter 换行，支持粘贴报错与验收标准）…',
-        'Send instruction to Codex CLI (Enter to run · Shift+Enter for newline)…'
-      );
-    }
     const stopBtn = $('btn-codex-stop');
     if (stopBtn) stopBtn.textContent = T('■ 停止', '■ Stop');
-    const bindBar = $('codex-binding-bar');
-    if (bindBar) {
-      const bindings = Array.isArray(data?.bindings) ? data.bindings : [];
-      const curMeta = state.codexDetail?.meta || (data?.sessions || []).find((s) => s.rawId === state.codexSelectedId);
-      const curWs = String(curMeta?.workspacePath || '').replace(/\\/g, '/').replace(/\/+$/, '');
-      const matchedBind = curWs ? bindings.find((b) => b.workspace === curWs) : bindings[0];
-      if (matchedBind) {
-        bindBar.classList.remove('hidden');
-        bindBar.innerHTML = `<span>🔗 ${T('当前绑定线程', 'Bound thread')}: <code>#${escapeHtml(matchedBind.sessionId.slice(0, 8))}</code> (${escapeHtml(matchedBind.workspace.split('/').pop() || matchedBind.workspace)})</span> <button type="button" id="btn-codex-unbind" class="icon-btn text-btn" style="padding:1px 6px;font-size:11px;margin-left:6px">${T('解绑', 'Unbind')}</button>`;
-        $('btn-codex-unbind')?.addEventListener('click', async () => {
-          try {
-            const fetcher = window.sidecar?.fetch || fetch;
-            await fetcher('/api/codex/unbind', {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ cwd: matchedBind.workspace }),
-            });
-            fetchCodexSessions({ force: true });
-          } catch {}
-        });
-      } else {
-        bindBar.classList.add('hidden');
-        bindBar.innerHTML = '';
-      }
-    }
-    const sendBtn = $('btn-codex-send');
-    if (sendBtn && !sendBtn.dataset.busy) {
-      sendBtn.textContent = T('➤ 发给 Codex', '➤ Send to Codex');
-    }
-    const sendTarget = $('codex-send-target');
-    if (sendTarget) {
-      sendTarget.options[0].textContent = T('发到当前 Codex 会话', 'Send to this chat');
-      sendTarget.options[1].textContent = T('新开 Codex 会话', 'New Codex chat');
-    }
-    const sendSandbox = $('codex-send-sandbox');
-    if (sendSandbox) {
-      sendSandbox.options[0].textContent = T('仅查看（不改文件）', 'Read-only (no edits)');
-      sendSandbox.options[1].textContent = T('允许改代码', 'Allow file edits');
-    }
-    const revBtn = $('btn-codex-review');
-    if (revBtn && revBtn.dataset.busy !== '1') {
-      revBtn.textContent = T('🔍 审当前改动', '🔍 Review Diff');
+    const guideEl = $('codex-collab-guide');
+    if (guideEl) {
+      guideEl.textContent = T(
+        '💡 协同方式：直接在左侧 Antigravity 对话窗讨论并确认方案，再让 Antigravity 自动派给已绑定的 Codex 执行，代码改动与进度会自动回流对话窗。',
+        '💡 How it works: Discuss & finalize the plan in the Antigravity chat on the left, then ask Antigravity to dispatch to your linked Codex session — results & diffs stream right back into the chat.'
+      );
     }
     const cliHint = $('codex-cli-hint');
     const topCodexBtn = $('btn-codex-workbench');
@@ -3738,8 +3695,8 @@
     if (offNoteEl) {
       offNoteEl.classList.toggle('hidden', collabEnabled);
       offNoteEl.textContent = T(
-        '🔒 协同工作已关闭 — 打开上方「协同工作 ON」开关后才可与 Codex 一起工作',
-        '🔒 Codex Collaboration is OFF — turn ON the switch above to work with Codex'
+        '🔒 派活已关闭 — 打开上方「允许派活 Codex: 开」后，Antigravity 才可在对话窗自动派活给 Codex',
+        '🔒 Codex Dispatch is OFF — turn ON the switch above so Antigravity can dispatch tasks to Codex'
       );
     }
     if (cliHint) {
@@ -4082,7 +4039,9 @@
           </div>`;
         })
         .join('');
-      const canOpenConv = Boolean(window.__TOKEN_TRACKER_MCP__?.openConversationLink);
+      const canNativeJump = Boolean(
+        window.sidecar?.ui?.toggleConversation || window.__TOKEN_TRACKER_MCP__?.canOpenConversation?.()
+      );
       const buildSyncOpts = (autoSyncMinutes) => {
         const curVal = autoSyncMinutes === null || autoSyncMinutes === undefined ? 'global' : String(autoSyncMinutes);
         return [
@@ -4101,6 +4060,10 @@
         .map((row) => {
           const isCur = row.agyConvId === convId;
           const kindLbl = row.kind === 'migrated' ? T('迁移', 'Migrated') : T('绑定', 'Linked');
+          const openLabel = canNativeJump ? `↗ ${T('跳转', 'Open')}` : T('查看配对', 'Inspect');
+          const openTitle = canNativeJump
+            ? T('跳转到此 Antigravity 对话窗口', 'Jump to this Antigravity chat')
+            : T('切换工作台查看该配对的 Antigravity 与 Codex 详情', 'Inspect this paired Antigravity & Codex session');
           return `<div class="codex-all-link-row${isCur ? ' is-current' : ''}">
             <div class="codex-all-link-main">
               <div class="codex-all-link-pair">
@@ -4116,7 +4079,7 @@
             </div>
             <div class="codex-all-link-actions">
               <select class="codex-model-sel" data-all-sync="${escapeHtml(row.codexId)}" data-all-agy="${escapeHtml(row.agyConvId)}" title="${T('该配对的自动同步频率', 'Auto-sync interval for this pair')}">${buildSyncOpts(row.autoSyncMinutes)}</select>
-              ${canOpenConv && !isCur ? `<button type="button" class="icon-btn text-btn" data-all-open="${escapeHtml(row.agyConvId)}" title="${T('跳转到此 Antigravity 对话窗口', 'Jump to this Antigravity chat')}">↗ ${T('跳转', 'Open')}</button>` : ''}
+              ${!isCur ? `<button type="button" class="icon-btn text-btn" data-all-open="${escapeHtml(row.agyConvId)}" data-all-codex="${escapeHtml(row.codexId)}" title="${openTitle}">${openLabel}</button>` : ''}
               <button type="button" class="icon-btn text-btn btn-danger-ghost" data-all-unbind="${escapeHtml(row.codexId)}" data-all-agy="${escapeHtml(row.agyConvId)}">✕ ${T('解绑', 'Unlink')}</button>
             </div>
           </div>`;
@@ -4218,9 +4181,28 @@
         });
       });
       view.querySelectorAll('[data-all-open]').forEach((b) => {
-        b.addEventListener('click', () => {
-          const aid = b.dataset.allOpen;
-          if (aid) window.__TOKEN_TRACKER_MCP__?.openConversationLink?.(aid);
+        b.addEventListener('click', async () => {
+          const aid = b.dataset.allOpen || '';
+          const cid = b.dataset.allCodex || '';
+          let jumped = false;
+          if (aid && typeof window.__TOKEN_TRACKER_MCP__?.openConversationLink === 'function') {
+            try {
+              jumped = Boolean(await window.__TOKEN_TRACKER_MCP__.openConversationLink(aid));
+            } catch {}
+          }
+          if (!jumped && aid) {
+            state.codexTargetAgyConvId = aid;
+            try { sessionStorage.setItem('tt_codex_agy_conv', aid); } catch {}
+            if (cid) state.codexSelectedId = cid;
+            state.codexPairViewOpen = false;
+            renderCodexWorkbench();
+            fetchCodexSessions({ force: true });
+            if (cid) fetchCodexDetail(cid);
+            showCodexToast(
+              T(`✓ 已切换到该配对视图（窗口 ${aid.slice(0, 8)}）`, `✓ Switched workbench to pair (${aid.slice(0, 8)})`),
+              true
+            );
+          }
         });
       });
       view.querySelectorAll('[data-all-unbind]').forEach((b) => {
@@ -4559,59 +4541,6 @@
     }
   });
 
-  $('btn-codex-review')?.addEventListener('click', async () => {
-    const btn = $('btn-codex-review');
-    const resBox = $('codex-send-result');
-    if (!btn || btn.dataset.busy === '1') return;
-    const cwd = state.codexDetail?.meta?.workspacePath || '';
-    if (!cwd) {
-      showCodexToast(T('请先在左侧选择一个带工作区路径的会话', 'Please select a session with a workspace path first'), false);
-      return;
-    }
-    btn.dataset.busy = '1';
-    btn.disabled = true;
-    const origTxt = btn.textContent;
-    btn.textContent = T('🔍 审查中…', '🔍 Reviewing…');
-    if (resBox) {
-      resBox.classList.remove('hidden', 'ok', 'err');
-      resBox.innerHTML = `<div class="codex-send-loading">${T('Codex 正在只读审查当前 git 改动（P0/P1/P2）…', 'Codex is reviewing current git diff (read-only)…')}</div>`;
-    }
-    try {
-      const fetcher = window.sidecar?.fetch || fetch;
-      const r = await fetcher('/api/codex/review', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ cwd, lang: state.lang }),
-      });
-      const data = await r.json();
-      if (resBox) {
-        if (data.ok) {
-          resBox.classList.add('ok');
-          const replyText = String(data.reply || '');
-          resBox.innerHTML = `<div class="codex-send-ok"><div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px"><strong>${T('🔍 Codex 代码改动审查报告（仅查看）', '🔍 Codex Git Diff Review (Read-Only)')}</strong><button type="button" class="icon-btn text-btn" id="btn-copy-review-report" style="font-size:11px">📋 ${T('复制报告', 'Copy Report')}</button></div><pre class="codex-send-reply">${escapeHtml(replyText)}</pre></div>`;
-          $('btn-copy-review-report')?.addEventListener('click', async () => {
-            if (window.__TOKEN_TRACKER_MCP__?.copyText) {
-              const ok = await window.__TOKEN_TRACKER_MCP__.copyText(replyText);
-              if (ok) showCodexToast(T('✓ 已复制代码审查报告', '✓ Copied review report'), true);
-            }
-          });
-        } else {
-          resBox.classList.add('err');
-          resBox.innerHTML = `<div class="codex-send-err">${escapeHtml(data.error || T('代码审查失败', 'Review failed'))}</div>`;
-        }
-      }
-    } catch (err) {
-      if (resBox) {
-        resBox.classList.add('err');
-        resBox.innerHTML = `<div class="codex-send-err">${escapeHtml(String(err?.message || err))}</div>`;
-      }
-    } finally {
-      btn.dataset.busy = '0';
-      btn.disabled = false;
-      btn.textContent = origTxt;
-    }
-  });
-
   $('btn-codex-copy-warmup')?.addEventListener('click', async () => {
     const prompt = state.codexDetail?.warmupPrompt;
     if (!prompt || !window.__TOKEN_TRACKER_MCP__?.copyText) return;
@@ -4626,159 +4555,35 @@
     }
   });
 
-  async function submitSendToCodex() {
-    const inp = $('codex-send-input');
-    const btn = $('btn-codex-send');
-    const stopBtn = $('btn-codex-stop');
-    const resBox = $('codex-send-result');
-    if (!inp || !btn || btn.dataset.busy === '1') return;
-    const prompt = inp.value.trim();
-    if (!prompt) {
-      inp.focus();
-      return;
-    }
-    const targetMode = $('codex-send-target')?.value || 'resume';
-    const sandbox = $('codex-send-sandbox')?.value || 'read-only';
-    const curMeta = state.codexDetail?.meta || (state.codexData?.sessions || []).find((s) => s.rawId === state.codexSelectedId);
-    const payload = {
-      prompt,
-      sandbox,
-      lang: state.lang,
-    };
-    if (targetMode === 'resume' && state.codexSelectedId) {
-      payload.sessionId = state.codexSelectedId;
-    } else if (targetMode === 'new') {
-      payload.newSession = true;
-    }
-    if (curMeta?.workspacePath) {
-      payload.cwd = curMeta.workspacePath;
-    }
-
-    btn.dataset.busy = '1';
-    btn.disabled = true;
-    btn.textContent = T('执行中…', 'Running…');
-    if (stopBtn) stopBtn.classList.remove('hidden');
-    if (resBox) {
-      resBox.classList.remove('hidden', 'ok', 'err');
-      resBox.textContent = T('⏳ 正在调用本机 OpenAI Codex CLI 执行任务…', '⏳ Running task in local OpenAI Codex CLI…');
-    }
-
-    const fetcher = window.sidecar?.fetch || fetch;
-    // Live Run Console polling: surface active commands & file changes every 1.5s
-    const livePoll = setInterval(async () => {
-      try {
-        const sr = await fetcher('/api/codex/run-status');
-        const sd = await sr.json();
-        const run = sd?.run;
-        if (run && run.status === 'running' && resBox) {
-          const sec = Math.round((run.durationMs || 0) / 1000);
-          const evs = (run.events || []).slice(-3).map((e) => `• [${e.kind}] ${e.text}`).join('\n');
-          resBox.textContent = `⏳ ${T('Codex 执行中', 'Codex running')} (${sec}s${run.transport ? ` · ${run.transport}` : ''})${evs ? `\n${evs}` : ''}`;
-        }
-      } catch {}
-    }, 1500);
-
+  // Lightweight live monitor for Codex runs dispatched from Antigravity chat
+  async function pollCodexLiveRun() {
+    if (document.hidden || state.tab !== 'codex') return;
+    const bar = $('codex-live-run-bar');
+    const txt = $('codex-live-run-text');
+    if (!bar || !txt) return;
     try {
-      const res = await fetcher('/api/codex/send', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
-      });
-      const out = await res.json();
-      if (resBox) {
-        resBox.classList.remove('hidden', 'ok', 'err');
-        resBox.classList.add(out.ok ? 'ok' : 'err');
-        if (out.ok) {
-          const sec = ((out.durationMs || 0) / 1000).toFixed(1);
-          const fNote = out.modifiedFiles?.length
-            ? ` · ${T(`改动 ${out.modifiedFiles.length} 文件`, `${out.modifiedFiles.length} file(s)`)}`
-            : '';
-          const diffPart = out.gitDiffStat ? `\n\n--- git diff --stat ---\n${out.gitDiffStat.slice(0, 600)}` : '';
-          resBox.textContent = `✓ Codex ${T('完成', 'done')} (${sec}s${fNote}${out.transport ? ` · ${out.transport}` : ''})${out.sessionId ? ` · #${out.sessionId.slice(0, 8)}` : ''}\n${(out.reply || T('任务已执行完毕。', 'Task completed.')).slice(0, 800)}${diffPart}`;
-          const actRow = document.createElement('div');
-          actRow.className = 'codex-result-actions';
-          const mcp = window.__TOKEN_TRACKER_MCP__;
-          const reviewPrompt = T(
-            `请帮我审查刚由 Codex 完成的改动（会话 #${(out.sessionId || '').slice(0, 8)}，目录 \`${out.cwd || ''}\`）：\n\n${(out.reply || '').slice(0, 1200)}${out.gitDiffStat ? `\n\nGit Diff:\n\`\`\`\n${out.gitDiffStat.slice(0, 800)}\n\`\`\`` : ''}`,
-            `Please review the recent Codex changes (session #${(out.sessionId || '').slice(0, 8)}, cwd \`${out.cwd || ''}\`):\n\n${(out.reply || '').slice(0, 1200)}${out.gitDiffStat ? `\n\nGit Diff:\n\`\`\`\n${out.gitDiffStat.slice(0, 800)}\n\`\`\`` : ''}`
-          );
-          if (mcp?.canSendMessage?.() && typeof mcp?.sendChatMessage === 'function') {
-            const revBtn = document.createElement('button');
-            revBtn.type = 'button';
-            revBtn.className = 'icon-btn text-btn';
-            revBtn.style.fontSize = '11px';
-            revBtn.textContent = T('⚡ 发给 Antigravity Review', '⚡ Send to Antigravity Review');
-            revBtn.addEventListener('click', async () => {
-              const sr = await mcp.sendChatMessage(reviewPrompt, { target: 'current' });
-              if (sr?.ok) {
-                showCodexToast(T('✓ 已发送 Review 请求到当前对话', '✓ Sent review request to current chat'), true);
-              } else if (mcp?.copyText) {
-                await mcp.copyText(reviewPrompt);
-                showCodexToast(T('✓ 已复制 Review 提示词，粘贴到对话即可审查', '✓ Copied review prompt to clipboard'), true);
-              }
-            });
-            actRow.appendChild(revBtn);
-          } else if (mcp?.copyText) {
-            const revBtn = document.createElement('button');
-            revBtn.type = 'button';
-            revBtn.className = 'icon-btn text-btn';
-            revBtn.style.fontSize = '11px';
-            revBtn.textContent = T('📋 复制 Review 提示词', '📋 Copy Review Prompt');
-            revBtn.addEventListener('click', async () => {
-              const ok = await mcp.copyText(reviewPrompt);
-              if (ok) {
-                showCodexToast(T('✓ 已复制 Review 提示词，粘贴到当前 Antigravity 对话即可审查', '✓ Copied review prompt — paste into Antigravity chat to review'), true);
-              }
-            });
-            actRow.appendChild(revBtn);
-          }
-          if (out.modifiedFiles?.length > 0 && window.__TOKEN_TRACKER_MCP__?.copyText) {
-            const undoBtn = document.createElement('button');
-            undoBtn.type = 'button';
-            undoBtn.className = 'icon-btn text-btn';
-            undoBtn.style.fontSize = '11px';
-            undoBtn.textContent = T('↩ 复制回滚命令', '↩ Copy undo cmd');
-            undoBtn.addEventListener('click', async () => {
-              const files = out.modifiedFiles.map((f) => JSON.stringify(f.path)).join(' ');
-              await window.__TOKEN_TRACKER_MCP__.copyText(`git checkout -- ${files}`);
-              showCodexToast(T('✓ 已复制精准回滚命令', '✓ Copied git checkout undo command'), true);
-            });
-            actRow.appendChild(undoBtn);
-          }
-          if (actRow.childElementCount > 0) resBox.appendChild(actRow);
-        } else {
-          resBox.textContent = `✕ ${out.error || T('Codex 执行失败', 'Codex execution failed')}`;
-        }
+      const fetcher = window.sidecar?.fetch || fetch;
+      const sr = await fetcher('/api/codex/run-status');
+      const sd = await sr.json();
+      const run = sd?.run;
+      if (run && run.status === 'running') {
+        const sec = Math.round((run.durationMs || 0) / 1000);
+        const evs = (run.events || []).slice(-2).map((e) => `• [${e.kind}] ${e.text}`).join('\n');
+        txt.textContent = `⏳ ${T('Codex 正在执行 Antigravity 派发的任务', 'Codex running dispatched task')} (${sec}s${run.transport ? ` · ${run.transport}` : ''})${evs ? `\n${evs}` : ''}`;
+        bar.classList.remove('hidden', 'ok', 'err');
+      } else {
+        bar.classList.add('hidden');
       }
-      if (out.ok) {
-        inp.value = '';
-        fetchCodexSessions({ force: true });
-        if (out.sessionId) {
-          state.codexSelectedId = out.sessionId;
-          fetchCodexDetail(out.sessionId);
-        } else if (state.codexSelectedId) {
-          fetchCodexDetail(state.codexSelectedId);
-        }
-      }
-    } catch (err) {
-      if (resBox) {
-        resBox.classList.remove('hidden', 'ok');
-        resBox.classList.add('err');
-        resBox.textContent = `✕ ${String(err?.message || err)}`;
-      }
-    } finally {
-      clearInterval(livePoll);
-      if (stopBtn) stopBtn.classList.add('hidden');
-      delete btn.dataset.busy;
-      btn.disabled = false;
-      btn.textContent = T('➤ 发给 Codex', '➤ Send to Codex');
-    }
+    } catch {}
   }
+  setInterval(pollCodexLiveRun, 3000);
 
   $('btn-codex-stop')?.addEventListener('click', async () => {
     try {
       const fetcher = window.sidecar?.fetch || fetch;
       await fetcher('/api/codex/cancel', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+      showCodexToast(T('✓ 已发送停止指令给 Codex', '✓ Sent stop signal to Codex'), true);
+      pollCodexLiveRun();
     } catch {}
   });
 
@@ -4814,14 +4619,6 @@
         body: JSON.stringify({ codexCollabEnabled: enabled }),
       });
     } catch {}
-  });
-
-  $('btn-codex-send')?.addEventListener('click', submitSendToCodex);
-  $('codex-send-input')?.addEventListener('keydown', (ev) => {
-    if (ev.key === 'Enter' && !ev.shiftKey) {
-      ev.preventDefault();
-      submitSendToCodex();
-    }
   });
 
   // Global keyboard shortcuts: `/` focuses search, `r` refreshes, `1-7` switches tabs

@@ -178,6 +178,9 @@
     savePricing,
     copyText,
     openConversationLink,
+    canOpenConversation() {
+      return typeof window.sidecar?.ui?.toggleConversation === 'function';
+    },
     getNativeConversationId,
     directMigrate,
     canDirectMigrate() {
