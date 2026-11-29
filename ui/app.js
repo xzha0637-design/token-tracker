@@ -3694,7 +3694,7 @@
     }
     const gHint = $('codex-global-hint');
     if (gHint && data) {
-      const uiVer = '2.3.9';
+      const uiVer = '2.3.10';
       if (data.serverVersion !== uiVer) {
         gHint.classList.remove('hidden');
         gHint.textContent = T(
@@ -3850,11 +3850,12 @@
         bar.classList.add('hidden');
       } else {
         bar.classList.remove('hidden');
-        const agyOpts = agyList.length
+        const listWithCurrent = agyList.some((c) => c.conversationId === convId)
           ? agyList
-              .map((c) => `<option value="${escapeHtml(c.conversationId)}"${c.conversationId === convId ? ' selected' : ''}>${escapeHtml(String(c.title || c.conversationId.slice(0, 8)).slice(0, 28))}</option>`)
-              .join('')
-          : `<option value="${escapeHtml(convId)}" selected>${escapeHtml(convTitle.slice(0, 28))}</option>`;
+          : [{ conversationId: convId, title: convTitle || convId.slice(0, 8) }, ...agyList];
+        const agyOpts = listWithCurrent
+          .map((c) => `<option value="${escapeHtml(c.conversationId)}"${c.conversationId === convId ? ' selected' : ''}>${escapeHtml(String(c.title || c.conversationId.slice(0, 8)).slice(0, 28))}</option>`)
+          .join('');
         const agySelHtml = `<select class="codex-model-sel" id="codex-agy-conv-select" title="${T('切换要查看/绑定的 Antigravity 对话', 'Select Antigravity conversation')}">${agyOpts}</select>`;
         const detectBtnHtml = window.__TOKEN_TRACKER_MCP__?.canSendMessage?.()
           ? `<button type="button" class="icon-btn text-btn" id="btn-detect-agy-conv" title="${T('发一条 0-Token 指令自动识别当前所在 Antigravity 窗口', 'Send a 0-token ping to detect this exact chat window')}">🎯 ${T('识别当前窗口', 'Detect Window')}</button>`
@@ -4612,7 +4613,16 @@
     }
   });
 
-  fetchStats({ force: true });
+  // Defer initial stats fetch briefly in MCP App mode so opening Codex Migrate skips unnecessary overview work
+  if (window.__TOKEN_TRACKER_MCP__?.ready) {
+    Promise.race([window.__TOKEN_TRACKER_MCP__.ready, new Promise((r) => setTimeout(r, 80))]).then(() => {
+      setTimeout(() => {
+        if (state.tab !== 'codex' && !state.stats) fetchStats({ force: true });
+      }, 25);
+    });
+  } else {
+    fetchStats({ force: true });
+  }
   setInterval(() => {
     if (document.hidden || state.tab !== 'context') return;
     const c = state.contextData?.context;

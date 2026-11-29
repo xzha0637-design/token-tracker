@@ -420,7 +420,7 @@ function compactStatsPayload(stats, { lightweight = false } = {}) {
   return out;
 }
 
-const SERVER_VERSION = '2.3.9';
+const SERVER_VERSION = '2.3.10';
 const server = new McpServer({
   name: 'token-tracker-dashboard',
   version: SERVER_VERSION,
@@ -530,6 +530,17 @@ registerAppTool(
     },
   },
   async (args = {}) => {
+    const isInteractiveLaunch = !args || Object.keys(args).length === 0;
+    if (isInteractiveLaunch) {
+      // Instant 0ms entrypoint launch for sidebar / `+` menu; the iframe fetches live data immediately
+      return {
+        content: [{ type: 'text', text: 'Opened Token Tracker Dashboard.' }],
+        structuredContent: {
+          ok: true,
+          initialArgs: { range: null, date: null, model: null, tab: null, conversationId: null },
+        },
+      };
+    }
     const statsMod = await getStatsModule();
     const opts = parseQueryOptions(args, statsMod);
     const stats = await statsMod.collectTokenStats({ ...opts, lightweight: true, topConversationsLimit: 5 });
@@ -595,21 +606,9 @@ registerAppTool(
     },
   },
   async (args = {}) => {
-    const statsMod = await getStatsModule();
-    const rich = await statsMod.listCodexSessionsRich({
-      days: args.days || null,
-      workspace: args.workspace || '',
-      includeTmp: false,
-      limit: 60,
-    });
-    const c = rich.counts || { d3: 0, d7: 0, all: 0 };
+    // Instant 0ms entrypoint launch; the Codex Workbench iframe loads sessions immediately via get_codex_sessions
     return {
-      content: [
-        {
-          type: 'text',
-          text: `Codex Migration Workbench (${c.d3} in 3d · ${c.d7} in 7d · ${c.all} local total · ${rich.projectsCount || 0} matched Antigravity workspaces)`,
-        },
-      ],
+      content: [{ type: 'text', text: 'Opened Codex Migration & Collaboration Workbench.' }],
       structuredContent: {
         ok: true,
         initialArgs: {
@@ -917,19 +916,15 @@ registerAppTool(
     res.codexAutoSyncMinutes = uiPrefs.codexAutoSyncMinutes || 0;
     res.serverVersion = SERVER_VERSION;
     let currentConvId = String(args.conversationId || '').trim();
-    let currentConvTitle = '';
-    let recentAgyConversations = [];
-    try {
-      const ctx = await statsMod.analyzeConversationContext(currentConvId || null, { skipRecentList: false });
-      if (!currentConvId && ctx?.found && ctx.conversationId) currentConvId = ctx.conversationId;
-      if (ctx?.found && ctx.title) currentConvTitle = ctx.title;
-      recentAgyConversations = (ctx?.recentConversations || [])
-        .filter((c) => c.source !== 'codex' && !String(c.conversationId || '').startsWith('codex:'))
-        .slice(0, 15)
-        .map((c) => ({ conversationId: c.conversationId, title: c.title || c.conversationId.slice(0, 8) }));
-    } catch {}
+    const recentAgyConversations = await statsMod
+      .listRecentAntigravityConversations({ limit: 15, ensureConvId: currentConvId })
+      .catch(() => []);
+    if (!currentConvId && recentAgyConversations.length > 0) {
+      currentConvId = recentAgyConversations[0].conversationId;
+    }
+    const matchedConv = recentAgyConversations.find((c) => c.conversationId === currentConvId);
     res.currentConvId = currentConvId || null;
-    res.currentConvTitle = currentConvTitle || (currentConvId ? currentConvId.slice(0, 8) : '');
+    res.currentConvTitle = matchedConv?.title || (currentConvId ? currentConvId.slice(0, 8) : '');
     res.recentAgyConversations = recentAgyConversations;
     res.currentConvLinks = currentConvId
       ? statsMod.listCodexLinksForConversation(currentConvId, res.sessions || [])

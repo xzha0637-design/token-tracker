@@ -6663,6 +6663,65 @@ export function removeCodexPairLink({ agyConvId = '', codexId = '' } = {}) {
   }
 }
 
+/**
+ * Ultra-fast (~1-2ms) recent Antigravity main conversations lookup from SQLite metadata.
+ * Avoids scanning 1,200+ brain directories or parsing multi-MB transcripts just to populate a picker.
+ */
+export async function listRecentAntigravityConversations({ limit = 15, ensureConvId = '' } = {}) {
+  const appDirs = findAntigravityAppDirs();
+  const DatabaseSync = await getNodeSqliteSync();
+  const rows = [];
+  const ensureId = String(ensureConvId || '').trim();
+  let ensuredRow = null;
+  if (DatabaseSync) {
+    for (const dir of appDirs) {
+      const dbPath = join(dir, 'conversation_summaries.db');
+      if (!existsSync(dbPath)) continue;
+      let db = null;
+      try {
+        db = new DatabaseSync(dbPath, { readOnly: true });
+        const q = db
+          .prepare(
+            `SELECT conversation_id, title, preview, parent_conversation_id, agent_name, last_modified_time
+             FROM conversation_summaries
+             WHERE (parent_conversation_id IS NULL OR parent_conversation_id = '')
+             ORDER BY last_modified_time DESC
+             LIMIT ?`
+          )
+          .all(Math.max(limit * 3, 40));
+        for (const r of q) {
+          if (!r?.conversation_id) continue;
+          const title = String(r.title || '').trim() || String(r.preview || '').replace(/\s+/g, ' ').trim().slice(0, 60) || r.conversation_id.slice(0, 8);
+          if (/^Subagent\s*\(/i.test(title)) continue;
+          rows.push({
+            conversationId: r.conversation_id,
+            title,
+            lastModified: String(r.last_modified_time || ''),
+          });
+        }
+        if (ensureId && !ensuredRow && !rows.some((x) => x.conversationId === ensureId)) {
+          const hit = db
+            .prepare('SELECT conversation_id, title, preview FROM conversation_summaries WHERE conversation_id = ?')
+            .get(ensureId);
+          if (hit?.conversation_id) {
+            const title = String(hit.title || '').trim() || String(hit.preview || '').replace(/\s+/g, ' ').trim().slice(0, 60) || ensureId.slice(0, 8);
+            ensuredRow = { conversationId: hit.conversation_id, title };
+          }
+        }
+      } catch {
+      } finally {
+        try { db?.close(); } catch {}
+      }
+    }
+  }
+  rows.sort((a, b) => b.lastModified.localeCompare(a.lastModified));
+  const out = rows.slice(0, limit).map(({ conversationId, title }) => ({ conversationId, title }));
+  if (ensureId && !out.some((x) => x.conversationId === ensureId)) {
+    out.unshift(ensuredRow || { conversationId: ensureId, title: `当前对话 (${ensureId.slice(0, 8)})` });
+  }
+  return out;
+}
+
 export function listCodexLinksForConversation(agyConvId = '', codexSessions = []) {
   const aid = String(agyConvId || '').trim();
   if (!aid) return [];
