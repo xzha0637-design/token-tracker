@@ -3686,7 +3686,7 @@
     }
     const gHint = $('codex-global-hint');
     if (gHint && data) {
-      const uiVer = '2.3.1';
+      const uiVer = '2.3.2';
       if (data.serverVersion !== uiVer) {
         gHint.classList.remove('hidden');
         gHint.textContent = T(
@@ -3948,13 +3948,24 @@
               showCodexToast(d?.error || `HTTP ${r.status}`, false);
             } else if (!d.hasDelta) {
               showCodexToast(d.deltaPrompt || T('暂无新增消息', 'No new messages'), true);
-            } else if (window.__TOKEN_TRACKER_MCP__?.canSendMessage?.()) {
-              await window.__TOKEN_TRACKER_MCP__.sendMessage(d.deltaPrompt);
-              showCodexToast(T(`✓ 已同步 ${d.newMessageCount} 条新消息到对话！`, `✓ Synced ${d.newMessageCount} msgs!`), true);
-              fetchCodexSessions({ force: true });
-            } else if (window.__TOKEN_TRACKER_MCP__?.copyText) {
-              await window.__TOKEN_TRACKER_MCP__.copyText(d.deltaPrompt);
-              showCodexToast(T(`✓ 已复制 ${d.newMessageCount} 条增量消息，粘贴到对话即可同步！`, `✓ Copied ${d.newMessageCount} msgs!`), true);
+            } else {
+              const syncPrompt =
+                T(
+                  '请阅读以下从 Codex 增量同步过来的最新对话进展，仅了解上下文并用 1–2 句话简明确认已掌握最新进度（请勿修改文件或执行额外任务）：\n\n',
+                  'Please read the incremental update synced from Codex below for context only and reply in 1–2 concise sentences confirming you are up to date (do NOT edit files or start extra work):\n\n'
+                ) + d.deltaPrompt;
+              const mcp = window.__TOKEN_TRACKER_MCP__;
+              let sent = false;
+              if (mcp?.canSendMessage?.() && typeof mcp.sendChatMessage === 'function') {
+                const sr = await mcp.sendChatMessage(syncPrompt, { target: 'current' });
+                sent = Boolean(sr?.ok);
+              }
+              if (sent) {
+                showCodexToast(T(`✓ 已将 ${d.newMessageCount} 条新消息发到当前对话窗！`, `✓ Sent ${d.newMessageCount} new msgs to current chat!`), true);
+              } else if (mcp?.copyText) {
+                await mcp.copyText(syncPrompt);
+                showCodexToast(T(`✓ 已复制 ${d.newMessageCount} 条增量消息，粘贴到对话即可同步！`, `✓ Copied ${d.newMessageCount} delta msgs!`), true);
+              }
               fetchCodexSessions({ force: true });
             }
           } catch (err) {
@@ -4258,13 +4269,23 @@
       } else if (!data.hasDelta) {
         showCodexToast(data.deltaPrompt || T('暂无新增对话需要同步', 'No new messages since last sync'), true);
       } else {
-        const directSend = Boolean(window.__TOKEN_TRACKER_MCP__?.canSendMessage?.());
-        if (directSend && window.__TOKEN_TRACKER_MCP__?.sendMessage) {
-          await window.__TOKEN_TRACKER_MCP__.sendMessage(data.deltaPrompt);
-          showCodexToast(T(`✓ 已增量同步 ${data.newMessageCount} 条新消息到当前对话！`, `✓ Synced ${data.newMessageCount} new messages to chat!`), true);
-        } else if (window.__TOKEN_TRACKER_MCP__?.copyText) {
-          await window.__TOKEN_TRACKER_MCP__.copyText(data.deltaPrompt);
-          showCodexToast(T(`✓ 已复制 ${data.newMessageCount} 条增量消息，粘贴到对话即可同步！`, `✓ Copied ${data.newMessageCount} delta messages!`), true);
+        const syncPrompt =
+          T(
+            '请阅读以下从 Codex 增量同步过来的最新对话进展，仅了解上下文并用 1–2 句话简明确认已掌握最新进度（请勿修改文件或执行额外任务）：\n\n',
+            'Please read the incremental update synced from Codex below for context only and reply in 1–2 concise sentences confirming you are up to date (do NOT edit files or start extra work):\n\n'
+          ) + data.deltaPrompt;
+        const mcp = window.__TOKEN_TRACKER_MCP__;
+        let sent = false;
+        if (mcp?.canSendMessage?.() && typeof mcp.sendChatMessage === 'function') {
+          const sr = await mcp.sendChatMessage(syncPrompt, { target: 'current' });
+          sent = Boolean(sr?.ok);
+        }
+        if (sent) {
+          showCodexToast(T(`✓ 已将 ${data.newMessageCount} 条新消息发到当前对话窗！`, `✓ Sent ${data.newMessageCount} new msgs to current chat!`), true);
+          fetchCodexSessions({ force: true });
+        } else if (mcp?.copyText) {
+          await mcp.copyText(syncPrompt);
+          showCodexToast(T(`✓ 已复制 ${data.newMessageCount} 条增量消息，粘贴到对话即可同步！`, `✓ Copied ${data.newMessageCount} delta msgs!`), true);
         }
       }
     } catch (err) {
