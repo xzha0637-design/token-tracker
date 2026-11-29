@@ -6523,7 +6523,6 @@ export async function migrateCodexSessionsToAntigravity({
   days = 3,
   ids = null,
   model = 'flash',
-  depth = 'deep',
   intent = 'warmup',
   workspace = '',
   minTurns = 0,
@@ -6660,7 +6659,7 @@ export async function migrateCodexSessionsToAntigravity({
       errors.push({ rawId: s.rawId, title: s.title, error: 'Failed to read Codex detail' });
       continue;
     }
-    const warmupPrompt = buildCodexWarmupPrompt(detail, resolvedLang, { depth, intent });
+    const warmupPrompt = buildCodexWarmupPrompt(detail, resolvedLang, { intent });
     const pairId = dryRun ? peekNextPairId() : allocateNextPairId();
     const body = {
       title: `[Codex #${pairId}] ${s.title}`.slice(0, 120),

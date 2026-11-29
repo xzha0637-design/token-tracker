@@ -3336,7 +3336,6 @@
       const params = new URLSearchParams({
         id: rawId,
         lang: state.lang,
-        depth: 'full',
         intent: state.codexIntent || 'warmup',
       });
       const res = await fetcher(`/api/codex/detail?${params.toString()}`, { method: 'GET' });
@@ -3387,7 +3386,6 @@
           workspace: !ids?.length ? state.codexWorkspace || '' : '',
           minTurns: !ids?.length && state.codexHideShort ? 3 : 0,
           model,
-          depth,
           intent,
           lang: state.lang,
         });
