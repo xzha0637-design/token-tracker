@@ -420,7 +420,7 @@ function compactStatsPayload(stats, { lightweight = false } = {}) {
   return out;
 }
 
-const SERVER_VERSION = '2.3.3';
+const SERVER_VERSION = '2.3.4';
 const server = new McpServer({
   name: 'token-tracker-dashboard',
   version: SERVER_VERSION,
@@ -1260,31 +1260,42 @@ registerAppTool(
   'manage_codex_link',
   {
     title: 'Manage Per-Conversation Codex Pairing & Auto-Sync Interval',
-    description: 'Internal app-only tool to bind/update/unbind an Antigravity conversation ↔ Codex session link and set per-chat autoSyncMinutes.',
+    description: 'Internal app-only tool to bind/update/unbind an Antigravity conversation ↔ Codex session link, set per-chat autoSyncMinutes, or read last whoami ping.',
     inputSchema: {
-      action: z.enum(['bind', 'update', 'unbind']),
-      agyConvId: z.string().min(1),
-      codexId: z.string().min(1),
+      action: z.enum(['bind', 'update', 'unbind', 'read_whoami']),
+      agyConvId: z.string().optional(),
+      codexId: z.string().optional(),
       autoSyncMinutes: z.number().int().min(0).max(1440).nullable().optional(),
     },
     _meta: { ui: { visibility: ['app'] } },
   },
   async (args = {}) => {
     const statsMod = await getStatsModule();
+    if (args.action === 'read_whoami') {
+      let info = null;
+      try {
+        const p = join(statsMod.getPluginDataDir(), 'last-whoami.json');
+        if (existsSync(p)) info = JSON.parse(readFileSync(p, 'utf8'));
+      } catch {}
+      return {
+        content: [{ type: 'text', text: info?.conversationId || 'none' }],
+        structuredContent: { ok: Boolean(info?.conversationId), ...(info || {}) },
+      };
+    }
     let result = null;
     if (args.action === 'unbind') {
-      const removed = statsMod.removeCodexPairLink({ agyConvId: args.agyConvId, codexId: args.codexId });
+      const removed = statsMod.removeCodexPairLink({ agyConvId: args.agyConvId || '', codexId: args.codexId || '' });
       result = { ok: true, removed };
     } else {
       const linked = statsMod.ensureCodexPairLink({
-        agyConvId: args.agyConvId,
-        codexId: args.codexId,
+        agyConvId: args.agyConvId || '',
+        codexId: args.codexId || '',
         autoSyncMinutes: args.autoSyncMinutes === undefined ? undefined : args.autoSyncMinutes,
       });
       result = { ok: Boolean(linked), link: linked };
     }
     const rich = await statsMod.listCodexSessionsRich({ limit: 80 });
-    const links = statsMod.listCodexLinksForConversation(args.agyConvId, rich.sessions || []);
+    const links = args.agyConvId ? statsMod.listCodexLinksForConversation(args.agyConvId, rich.sessions || []) : [];
     return {
       content: [{ type: 'text', text: `ok (${args.action})` }],
       structuredContent: { ...result, currentConvLinks: links },

@@ -131,6 +131,15 @@ function parseInstantCommand(input) {
         explicitLang = arg;
         continue;
       }
+      if (arg === 'whoami') {
+        if (subMode) return null;
+        subMode = 'codex-whoami';
+        continue;
+      }
+      if (subMode === 'codex-whoami' && /^[a-z0-9_-]{3,24}$/.test(arg)) {
+        target = arg;
+        continue;
+      }
       if (arg === 'help') {
         if (subMode) return null;
         subMode = 'codex-help';
@@ -407,6 +416,27 @@ try {
         ? '\n\n> ⚡ *0-LLM instant report. Type `/token-usage card` for the interactive chart card, or open **Token Tracker** in the left sidebar.*'
         : '\n\n> ⚡ *0-LLM 瞬出统计。输入 `/token-usage card` 渲染交互图表卡片，或在左侧栏打开 **Token Tracker** 全屏面板。*';
     markdown = statsMod.renderMarkdownReport(stats, lang) + tip;
+  } else if (parsed.kind === 'codex-whoami') {
+    const convId = String(payload.conversationId || '').trim();
+    const nonce = parsed.codexTarget || '';
+    const dataDir =
+      process.env.TOKEN_TRACKER_DATA_DIR || join(homedir(), '.gemini', 'antigravity', 'plugin_data', 'token-tracker');
+    try {
+      mkdirSync(dataDir, { recursive: true });
+      writeFileSync(
+        join(dataDir, 'last-whoami.json'),
+        JSON.stringify({ conversationId: convId, nonce, tsMs: Date.now() }),
+        'utf8'
+      );
+    } catch {}
+    const zh = statsMod.resolveLang(lang) !== 'en';
+    markdown = convId
+      ? zh
+        ? `✓ 已识别当前对话窗口（\`${convId.slice(0, 8)}\`），右侧 Codex 面板已自动锁定。`
+        : `✓ Detected current conversation (\`${convId.slice(0, 8)}\`); Codex side pane is now locked to this chat.`
+      : zh
+        ? '⚠️ 当前环境未提供对话 ID。'
+        : '⚠️ Conversation ID unavailable in this turn.';
   } else if (parsed.kind === 'codex-list') {
     const sessions = await statsMod.listCodexSessions({ limit: 10 });
     markdown = statsMod.renderCodexSessionListMarkdown(sessions, lang);

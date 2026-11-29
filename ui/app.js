@@ -3694,7 +3694,7 @@
     }
     const gHint = $('codex-global-hint');
     if (gHint && data) {
-      const uiVer = '2.3.3';
+      const uiVer = '2.3.4';
       if (data.serverVersion !== uiVer) {
         gHint.classList.remove('hidden');
         gHint.textContent = T(
@@ -3859,15 +3859,18 @@
               .join('')
           : `<option value="${escapeHtml(convId)}" selected>${escapeHtml(convTitle.slice(0, 28))}</option>`;
         const agySelHtml = `<select class="codex-model-sel" id="codex-agy-conv-select" title="${T('切换要查看/绑定的 Antigravity 对话', 'Select Antigravity conversation')}">${agyOpts}</select>`;
+        const detectBtnHtml = window.__TOKEN_TRACKER_MCP__?.canSendMessage?.()
+          ? `<button type="button" class="icon-btn text-btn" id="btn-detect-agy-conv" title="${T('发一条 0-Token 指令自动识别当前所在 Antigravity 窗口', 'Send a 0-token ping to detect this exact chat window')}">🎯 ${T('识别当前窗口', 'Detect Window')}</button>`
+          : '';
         if (links.length > 0) {
           const tags = links.map((l) => `[Codex #${l.pairId || '?'}] ${escapeHtml(l.title).slice(0, 22)}`).join(' · ');
-          bar.innerHTML = `<div style="display:flex;align-items:center;gap:6px;min-width:0;flex:1;flex-wrap:wrap"><span>🔗</span>${agySelHtml}<span>${T('已绑定', 'linked to')}: <strong>${tags}</strong></span></div><button type="button" class="icon-btn text-btn" id="btn-open-pair-view">${T('管理绑定与同步 ▸', 'Manage Link ▸')}</button>`;
+          bar.innerHTML = `<div style="display:flex;align-items:center;gap:6px;min-width:0;flex:1;flex-wrap:wrap"><span>🔗</span>${agySelHtml}${detectBtnHtml}<span>${T('已绑定', 'linked to')}: <strong>${tags}</strong></span></div><button type="button" class="icon-btn text-btn" id="btn-open-pair-view">${T('管理绑定与同步 ▸', 'Manage Link ▸')}</button>`;
           $('btn-open-pair-view')?.addEventListener('click', () => {
             state.codexPairViewOpen = true;
             renderCodexPairUi(state.codexData);
           });
         } else {
-          bar.innerHTML = `<div style="display:flex;align-items:center;gap:6px;min-width:0;flex:1;flex-wrap:wrap"><span>🔗</span>${agySelHtml}<span style="color:var(--text-muted)">${T('尚未绑定 Codex 会话', 'not linked to Codex')}</span></div><button type="button" class="icon-btn text-btn" id="btn-bind-selected-codex">${T('+ 绑定当前选中', '+ Link Selected')}</button>`;
+          bar.innerHTML = `<div style="display:flex;align-items:center;gap:6px;min-width:0;flex:1;flex-wrap:wrap"><span>🔗</span>${agySelHtml}${detectBtnHtml}<span style="color:var(--text-muted)">${T('尚未绑定 Codex 会话', 'not linked to Codex')}</span></div><button type="button" class="icon-btn text-btn" id="btn-bind-selected-codex">${T('+ 绑定当前选中', '+ Link Selected')}</button>`;
           $('btn-bind-selected-codex')?.addEventListener('click', async () => {
             const targetCid = state.codexSelectedId || data?.sessions?.[0]?.rawId;
             if (!targetCid) return;
@@ -3876,6 +3879,45 @@
             renderCodexPairUi(state.codexData);
           });
         }
+        $('btn-detect-agy-conv')?.addEventListener('click', async () => {
+          const btn = $('btn-detect-agy-conv');
+          const mcp = window.__TOKEN_TRACKER_MCP__;
+          if (!btn || !mcp?.sendChatMessage) return;
+          btn.disabled = true;
+          btn.textContent = T('识别中…', 'Detecting…');
+          const nonce = Math.random().toString(36).slice(2, 8);
+          try {
+            await mcp.sendChatMessage(`/codex whoami ${nonce}`, { target: 'current' });
+            const fetcher = window.sidecar?.fetch || fetch;
+            let detected = '';
+            for (let i = 0; i < 12; i++) {
+              await new Promise((r) => setTimeout(r, 150));
+              const res = await fetcher('/api/codex/link', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ action: 'read_whoami' }),
+              });
+              const j = await res.json();
+              if (j?.ok && j.conversationId && (j.nonce === nonce || Date.now() - (j.tsMs || 0) < 4000)) {
+                detected = j.conversationId;
+                break;
+              }
+            }
+            if (detected) {
+              state.codexTargetAgyConvId = detected;
+              try { sessionStorage.setItem('tt_codex_agy_conv', detected); } catch {}
+              showCodexToast(T(`✓ 已精准锁定当前窗口（${detected.slice(0, 8)}）`, `✓ Locked to this chat (${detected.slice(0, 8)})`), true);
+              fetchCodexSessions({ force: true });
+            } else {
+              showCodexToast(T('未能读回当前窗口 ID，请直接从下拉框选择', 'Could not detect window ID; please pick from dropdown'), false);
+            }
+          } catch (err) {
+            showCodexToast(String(err?.message || err), false);
+          } finally {
+            btn.disabled = false;
+            btn.textContent = `🎯 ${T('识别当前窗口', 'Detect Window')}`;
+          }
+        });
         $('codex-agy-conv-select')?.addEventListener('change', (ev) => {
           state.codexTargetAgyConvId = ev.target.value || '';
           try {
