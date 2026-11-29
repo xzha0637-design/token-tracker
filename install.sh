@@ -79,81 +79,95 @@ echo ""
 if [ "$IS_ZH" -eq 1 ]; then
 cat <<EOF
 ========================================================================
-✅ Token Tracker for Antigravity 安装成功！
-   安装路径：$INSTALL_DIR
-   开源主页：https://github.com/xzha0637-design/token-tracker
+Token Tracker for Antigravity 安装完成
+  安装路径：$INSTALL_DIR
+  项目主页：https://github.com/xzha0637-design/token-tracker
 ========================================================================
 
-📘 新手上手说明书（v2.7.0 · 装完无需重启，直接可用；如由 AI 助手代装，请将以下指南完整展示给用户）
+新手上手指南（无需重启 Antigravity，装完即用；如由 AI 代装，请将以下指南展示给用户）
 
-【1. 三个官方原生面板（Apple macOS 视觉 · 热查 0.01ms）】
-  • 全景监控看板：左侧栏 Plugins → Token Tracker（Antigravity 额度、5h 水位、模型/项目/会话与定价热改）
-  • 同屏上下文监控：对话右上角侧栏点 + → Token Tracker（自动锁定当前窗口：10 维占比、缓存倒计时、掉帧诊断）
-  • Codex 迁移与协同：对话右上角侧栏点 + → Codex Migrate（一键直连建窗迁移、全局绑定管理、双端对称命名）
+1. 30 秒打开三个面板
+   - 全景用量看板：左侧栏 Plugins -> Token Tracker
+     查看各模型消耗、5 小时水位、项目归因与自定义单价
+   - 同屏上下文监控：对话右上角点 + -> Token Tracker
+     自动跟随当前对话，实时看 10 维占用、缓存倒计时与掉缓存诊断
+   - Codex 迁移与协同：对话右上角点 + -> Codex Migrate
+     一站管理 Codex 会话迁移、老会话绑定与双向协同
 
-【2. 精细化上下文交接（0-LLM 去噪，省 96%+ Token）】
-  • 点击任意 Codex 会话的「⚡ 迁移此会话」，自动匹配对应工作区并按 [P0 / P1 / P2] 协议注入上下文：
-    - 100% 保留全部用户原话 + 近 5 轮 Codex 正式回复（自动剥离工具输出、伪报错与样板壳）
-    - 早期回复折叠为带实体标签的归档 [Lx-Ly] 指针，并持久化带目录的 .md 归档（/compact 后永不丢失）
-    - 新窗口首轮回复固定 6 段结构化交接简报（不改文件、不跑命令，仅按需只读查证），5 秒即可验收
+2. 把 Codex 会话接到 Antigravity（两条直达路径）
+   在「Codex Migrate」左侧点选任意 Codex 会话，右侧顶栏提供两种方式：
+   - 迁移到新对话：自动匹配工作区并新建 Antigravity 窗口，注入精炼上下文后
+     先返回 6 段交接简报（不改文件、不跑命令），确认后再开工
+   - 绑定到当前对话：直接绑到左侧正在聊的老会话，并自动打包完整历史上下文
+     （含防压缩归档文件）复制到剪贴板，按 Cmd+V 发送即可让老会话秒懂前情
+   - 已绑定后：右侧顶栏直接露出「同步历史上下文（全量）」与「同步新增（增量）」；
+     需要调定时同步或解绑时，再点顶栏「管理绑定」即可
 
-【3. 0-LLM 秒出指令（不消耗任何 Token，~40ms 秒回）】
-  • /context                  查看当前对话 10 维上下文占用与压缩预警
-  • /context audit            体检 Turn-0 静态上下文开销（Skills / MCP / Rules）
-  • /context handoff          生成同构 [P0/P1/P2] 脱敏交接包，复制到新对话无缝接力
-  • /token-usage [7d|30d|all] 秒出 Antigravity 用量账单（加 card 渲染交互图表）
-  • /codex  /  /codex 1       列出本机 Codex 会话 / 导出第 1 条交接摘要
-  • /codex resume 1           免复制直接让当前对话接手第 1 条 Codex 任务
+3. 对话框里的 0-Token 秒回指令（不消耗额度，~40ms 出结果）
+   - /context                  查看当前对话上下文占用与压缩预警
+   - /context audit            排查开局自带开销（Skills / MCP / Rules）
+   - /context handoff          生成脱敏交接摘要，复制到新对话无缝续聊
+   - /token-usage [7d|30d|all] 查看用量账单（末尾加 card 渲染交互图表）
+   - /codex  /  /codex 1       列出本机 Codex 会话 / 导出第 1 条交接摘要
+   - /codex resume 1           在当前对话直接接手第 1 条 Codex 任务
 
-【4. Antigravity ↔ Codex 双向协同（严格 1:1 绑定门禁）】
-  • 已绑定窗口：直接在对话中说「让 Codex 改代码并跑测」，自动派单并带 [P0 验收摘要] 与安全回滚命令回流
-  • 未绑定窗口：硬门禁保护绝不误触发；明确说「新建 Codex 会话来做」才在当前工作区创建并自动 1:1 绑定
-  • 双端自动对称命名为 [Codex #N] ↔ [AGY #N]；解绑自动还原原标题并复用最小编号
-  • 如本机尚未安装 Codex CLI：npm install -g @openai/codex && codex login
+4. Antigravity <-> Codex 双向协同（严格 1:1 绑定）
+   - 已绑定窗口：直接说「让 Codex 改代码并跑测」，完成后带验收摘要与回滚命令回流
+   - 未绑定窗口：默认不会误触发；明确说「新建 Codex 会话来做」才自动创建并 1:1 绑定
+   - 双端自动对称命名 [Codex #N] <-> [AGY #N]，解绑后自动还原原标题
+   - 如尚未安装 Codex CLI：npm install -g @openai/codex && codex login
 
-【5. 实用小贴士】
-  • 面板右上角切换「EN / 中文」后，/context 与 /token-usage 的输出语言会自动同步
-  • 日后更新：重新执行一次安装命令即可；卸载：加 -s -- --uninstall
+5. 常用维护
+   - 语言切换：面板右上角点「EN / 中文」，快捷指令输出语言会自动同步
+   - 刷新缓存：升级后若界面未更新，在 Plugins 中关闭再开启一次 Token Tracker 即可
+   - 更新 / 卸载：重跑一次安装命令即可更新；卸载请追加 -s -- --uninstall
 ========================================================================
 EOF
 else
 cat <<EOF
 ========================================================================
-✅ Token Tracker for Antigravity installed successfully!
-   Path: $INSTALL_DIR
-   Repo: https://github.com/xzha0637-design/token-tracker
+Token Tracker for Antigravity installed
+  Path: $INSTALL_DIR
+  Repo: https://github.com/xzha0637-design/token-tracker
 ========================================================================
 
-📘 Quickstart Guide (v2.7.0 · No restart needed — if installed by an AI agent, please share this guide with the user)
+Quickstart Guide (No restart needed; if installed by an AI agent, please share with the user)
 
-[1. Three Native Visual Surfaces (Apple macOS HIG · 0.01ms warm)]
-  • Full Dashboard:    Left Sidebar → Plugins → Token Tracker (Antigravity quota, 5h burn, models/workspaces/sessions)
-  • Context Monitor:   Top-right side panel '+' → Token Tracker (auto-locked active window: 10-category gauge, Cache TTL, diagnostics)
-  • Codex Workbench:   Top-right side panel '+' → Codex Migrate (1-click workspace migration, Global Links Manager, symmetrical naming)
+1. Open the Three Native Surfaces
+   - Full Dashboard:   Left Sidebar -> Plugins -> Token Tracker
+     Track model spend, 5h rolling burn, project attribution, and custom pricing
+   - Context Monitor:  Top-right side panel '+' -> Token Tracker
+     Auto-follows the active chat with 10-category gauge, Cache TTL, and drop forensics
+   - Codex Workbench:  Top-right side panel '+' -> Codex Migrate
+     Migrate Codex threads, link existing chats, and collaborate bidirectionally
 
-[2. Precision Context Handoff (0-LLM Denoising, -96%+ Tokens)]
-  • Click "⚡ Migrate" on any Codex session to auto-match its workspace and inject a structured [P0 / P1 / P2] brief:
-    - Keeps 100% of User queries verbatim + latest 5 final Codex turns (strips raw tool noise, pseudo-errors & boilerplate)
-    - Earlier turns fold into [Lx-Ly] TOC-indexed archive pointers with code-entity tags (survives /compact)
-    - Replies with a fixed 6-section warm-up brief (forbids edits/commands; targeted read-only read_file allowed)
+2. Bring Any Codex Thread into Antigravity (Two Direct Paths)
+   Pick any Codex thread on the left and use the top-right inspector actions:
+   - Migrate to New Chat: Auto-matches the workspace, opens a new Antigravity chat,
+     and returns a 6-section warm-up brief (no edits/commands) before you start
+   - Link to Current Chat: Binds to your active Antigravity chat and immediately copies
+     the full [P0/P1/P2] history context (with archive) so you can paste (Cmd/Ctrl+V) to sync
+   - Once Linked: "Sync Full Context" and "Pull New Msgs" appear directly in the header;
+     use "Manage Links" only when adjusting auto-sync intervals or unlinking
 
-[3. Instant 0-LLM Slash Commands (0 tokens, ~40ms)]
-  • /context                  10-category Context Window breakdown & compaction gauge
-  • /context audit            Turn-0 startup bloat audit (Skills / MCP / Rules)
-  • /context handoff          Isomorphic [P0/P1/P2] secret-redacted handoff brief for a fresh chat
-  • /token-usage [7d|30d|all] Instant Antigravity usage report (append 'card' for interactive chart)
-  • /codex  /  /codex 1       List local Codex sessions / export handoff brief
-  • /codex resume 1           Continue Codex session #1 in the current chat (zero copy-paste)
+3. Zero-Token Slash Commands (~40ms, 0 LLM tokens)
+   - /context                  Active context window usage & compaction warning
+   - /context audit            Inspect Turn-0 static overhead (Skills / MCP / Rules)
+   - /context handoff          Build a redacted handoff brief to continue in a fresh chat
+   - /token-usage [7d|30d|all] Instant usage report (append 'card' for interactive chart)
+   - /codex  /  /codex 1       List local Codex threads / export handoff brief #1
+   - /codex resume 1           Resume Codex thread #1 inside the current chat
 
-[4. Bidirectional Antigravity ↔ Codex Collaboration (Strict 1:1 Gate)]
-  • Bound chats: say "Have Codex edit the code and run tests" → returns [P0 Acceptance Summary] + safe undo command
-  • Unbound chats: hard-blocked against accidental triggers; explicitly ask to create a new Codex session to auto-bind 1:1
-  • Symmetrical [Codex #N] ↔ [AGY #N] naming; unlinking cleanly restores titles and reuses the smallest #N ID
-  • Need Codex CLI? Run: npm install -g @openai/codex && codex login
+4. Bidirectional Antigravity <-> Codex Collaboration (Strict 1:1 Gate)
+   - Bound chats: Say "Have Codex edit the code and run tests" for results + undo command
+   - Unbound chats: Protected from accidental triggers; ask to create a new Codex thread to bind 1:1
+   - Symmetrical [Codex #N] <-> [AGY #N] naming; unlinking restores original titles
+   - Need Codex CLI? Run: npm install -g @openai/codex && codex login
 
-[5. Tips]
-  • Switching EN / 中文 in the dashboard automatically syncs /context & /token-usage language
-  • Update anytime by re-running the install command; uninstall with: -s -- --uninstall
+5. Maintenance
+   - Language: Toggle EN / 中文 in the top bar to sync slash command output language
+   - Reload UI: After an update, toggle Token Tracker off/on in Plugins if needed
+   - Update / Uninstall: Re-run the install command to update; uninstall with -s -- --uninstall
 ========================================================================
 EOF
 fi

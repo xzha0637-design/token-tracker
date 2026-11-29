@@ -9,11 +9,10 @@
 <body>
   <div class="shell">
     <!-- Minimalist Top Bar -->
-    <header class="topbar">
+    <header class="topbar" id="topbar">
       <div class="brand">
-        <span class="live-dot" id="live-dot" title="每 5 秒自动同步本地日志"></span>
         <h1 class="brand-title">Token Tracker</h1>
-        <span class="live-label" id="live-text">Live</span>
+        <span class="live-label" id="live-text" aria-live="polite"></span>
       </div>
       <div class="topbar-right">
         <button type="button" id="btn-codex-workbench" class="icon-btn text-btn codex-top-btn" title="打开 Codex 双向协同与迁移工作台">Codex 协同</button>
@@ -144,7 +143,7 @@
             <div class="empty-state">加载当前对话上下文…</div>
           </div>
           <div class="ctx-bd-head">
-            <span class="section-title" style="font-size:12.5px">10 类上下文构成占比</span>
+            <span class="section-title" style="font-size:var(--tt-text-sm)">10 类上下文构成占比</span>
             <span class="section-hint">静态基线(估算细分) + 活跃窗口(校准)</span>
           </div>
           <div id="ctx-breakdown-list" class="ctx-bd-list"></div>
@@ -243,55 +242,59 @@
       <!-- 3E. Dedicated Codex Migration Workbench Panel -->
       <div id="tab-codex" class="tab-panel">
         <section class="surface codex-banner">
-          <div class="codex-banner-left">
+          <div class="codex-banner-top">
             <div class="section-title-group">
-              <h2 class="section-title" id="codex-wb-title">Codex 对话迁移工作台</h2>
-              <span class="section-badge" id="codex-wb-badge">—</span>
-              <button type="button" id="btn-codex-sync-pill" class="codex-sync-pill hidden" title="只读检查 ~/.codex/skills 与 AGENTS.md 同步状态"></button>
-              <button type="button" id="codex-collab-toggle" class="codex-collab-switch on" role="switch" aria-checked="true" title="开启（ON）后才可在对话框或下方输入框与 Codex 一起协同工作">
-                <span class="codex-switch-track"><span class="codex-switch-thumb"></span></span>
-                <span id="codex-collab-toggle-lbl">协同工作 ON · 可与 Codex 一起工作</span>
-              </button>
+              <h2 class="section-title" id="codex-wb-title">Codex 迁移工作台</h2>
+              <span class="section-badge" id="codex-wb-badge">--</span>
             </div>
-            <div class="codex-banner-sub" id="codex-wb-sub">自动匹配 Antigravity 对应工作区并建窗，仅发送「熟悉历史进展、暂不开展具体工作」预热提示</div>
+            <div class="codex-banner-top-right">
+              <button type="button" id="btn-codex-sync-pill" class="codex-sync-pill hidden" title="只读检查 ~/.codex/skills 与 AGENTS.md 同步状态"></button>
+              <button type="button" id="codex-collab-toggle" class="codex-collab-switch on" role="switch" aria-checked="true" title="开启后才可在对话框与 Codex 协同工作">
+                <span class="codex-switch-track"><span class="codex-switch-thumb"></span></span>
+                <span id="codex-collab-toggle-lbl">允许派活 Codex</span>
+              </button>
+              <button type="button" id="btn-codex-migrate-batch" class="primary-btn codex-cta-btn">批量迁移近 3 天</button>
+            </div>
           </div>
-          <div class="codex-banner-actions" id="codex-banner-actions">
-            <label class="codex-model-wrap" for="codex-model-select">
-              <span class="codex-model-lbl" id="codex-model-lbl">新窗口模型</span>
-              <select id="codex-model-select" class="codex-model-sel" aria-label="迁移新会话的新窗口模型">
-                <optgroup label="具体模型">
-                  <option value="gemini-4-neon-medium">Gemini 4 Neon (Medium)</option>
-                  <option value="gemini-4-neon-high">Gemini 4 Neon (High)</option>
-                  <option value="gemini-4-neon-xhigh">Gemini 4 Neon (XHigh)</option>
-                  <option value="gemini-4-carbon-medium">Gemini 4 Carbon (Medium)</option>
-                  <option value="gemini-4-carbon-high">Gemini 4 Carbon (High)</option>
-                  <option value="gemini-4-hydrogen-medium">Gemini 4 Hydrogen (Medium)</option>
-                  <option value="gemini-4-hydrogen-high">Gemini 4 Hydrogen (High)</option>
-                  <option value="claude-opus-5-5-medium">Claude Opus 5.5 (Medium)</option>
-                  <option value="gemini-3.8-flash-medium">Gemini 3.8 Flash (Medium)</option>
-                </optgroup>
-                <optgroup label="官方档位别名">
-                  <option value="flash">Flash（自动 · 快速省额）</option>
-                  <option value="pro">Pro（自动 · 强推理）</option>
-                  <option value="flash_lite">Flash-Lite（自动 · 最轻量）</option>
-                </optgroup>
+          <div class="codex-banner-sub" id="codex-wb-sub">自动匹配 Antigravity 对应工作区并建窗</div>
+          <div class="codex-banner-rail">
+            <div class="codex-banner-actions" id="codex-banner-actions">
+              <label class="codex-model-wrap" for="codex-model-select">
+                <span class="codex-model-lbl" id="codex-model-lbl">新窗口模型</span>
+                <select id="codex-model-select" class="codex-model-sel" aria-label="迁移新会话的新窗口模型">
+                  <optgroup label="具体模型">
+                    <option value="gemini-4-neon-medium">Gemini 4 Neon (Medium)</option>
+                    <option value="gemini-4-neon-high">Gemini 4 Neon (High)</option>
+                    <option value="gemini-4-neon-xhigh">Gemini 4 Neon (XHigh)</option>
+                    <option value="gemini-4-carbon-medium">Gemini 4 Carbon (Medium)</option>
+                    <option value="gemini-4-carbon-high">Gemini 4 Carbon (High)</option>
+                    <option value="gemini-4-hydrogen-medium">Gemini 4 Hydrogen (Medium)</option>
+                    <option value="gemini-4-hydrogen-high">Gemini 4 Hydrogen (High)</option>
+                    <option value="claude-opus-5-5-medium">Claude Opus 5.5 (Medium)</option>
+                    <option value="gemini-3.8-flash-medium">Gemini 3.8 Flash (Medium)</option>
+                  </optgroup>
+                  <optgroup label="官方档位别名">
+                    <option value="flash">Flash（自动 · 快速省额）</option>
+                    <option value="pro">Pro（自动 · 强推理）</option>
+                    <option value="flash_lite">Flash-Lite（自动 · 最轻量）</option>
+                  </optgroup>
+                </select>
+              </label>
+              <select id="codex-autosync-select" class="codex-model-sel" aria-label="全局默认定期自动同步" title="所有已绑定对话的默认定期同步间隔（可在单个对话绑定页单独覆盖）">
+                <option value="0">默认同步: 关</option>
+                <option value="5">默认同步: 5m</option>
+                <option value="15">默认同步: 15m</option>
+                <option value="30">默认同步: 30m</option>
+                <option value="60">默认同步: 60m</option>
               </select>
-            </label>
-            <select id="codex-autosync-select" class="codex-model-sel" aria-label="全局默认定期自动同步" title="所有已绑定对话的默认定期同步间隔（可在单个对话绑定页单独覆盖）">
-              <option value="0">默认同步: 关</option>
-              <option value="5">默认同步: 5m</option>
-              <option value="15">默认同步: 15m</option>
-              <option value="30">默认同步: 30m</option>
-              <option value="60">默认同步: 60m</option>
-            </select>
-            <button type="button" id="btn-codex-migrate-batch" class="icon-btn text-btn codex-cta-btn">⚡ 批量迁移近 3 天</button>
+            </div>
+            <div id="codex-pair-bar" class="codex-pair-bar hidden"></div>
           </div>
           <div id="codex-global-hint" class="codex-global-hint hidden"></div>
-          <div id="codex-action-toast" class="codex-toast hidden"></div>
           <div id="codex-sync-drawer" class="codex-sync-drawer hidden"></div>
-          <div id="codex-pair-bar" class="codex-pair-bar hidden"></div>
         </section>
 
+        <div id="codex-action-toast" class="codex-toast hidden"></div>
         <section id="codex-pair-view" class="surface codex-pair-view hidden"></section>
 
         <div class="codex-grid" id="codex-main-grid">
@@ -332,14 +335,16 @@
               <div class="section-title-group" style="min-width:0;flex:1">
                 <h2 class="section-title" id="codex-detail-title" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">选择左侧 Codex 会话预览</h2>
               </div>
-              <div style="display:flex;gap:6px;flex-shrink:0">
-                <button type="button" id="btn-codex-migrate-one" class="primary-btn codex-mini-cta" disabled>⚡ 迁移此会话</button>
-                <button type="button" id="btn-codex-delta" class="icon-btn text-btn hidden" disabled title="将此已绑定 Codex 会话中的新增对话同步到 Antigravity">↻ 同步新增对话</button>
+              <div style="display:flex;gap:6px;flex-shrink:0;flex-wrap:wrap">
+                <button type="button" id="btn-codex-bind-sync" class="icon-btn text-btn hidden" disabled title="绑定到当前 Antigravity 对话，并立即打包完整 [P0/P1/P2] 历史上下文">绑定到当前对话</button>
+                <button type="button" id="btn-codex-sync-full" class="icon-btn text-btn hidden" disabled title="打包完整 [P0/P1/P2] 历史上下文并同步到当前 Antigravity 对话">同步历史上下文</button>
+                <button type="button" id="btn-codex-delta" class="icon-btn text-btn hidden" disabled title="将此已绑定 Codex 会话中的新增对话同步到 Antigravity">同步新增</button>
+                <button type="button" id="btn-codex-migrate-one" class="primary-btn codex-mini-cta" disabled>迁移到新对话</button>
                 <button type="button" id="btn-codex-copy-warmup" class="icon-btn text-btn hidden" disabled>复制预热词</button>
               </div>
             </div>
             <div class="codex-detail-tabs" id="codex-detail-tab-group">
-              <div class="text-tabs" role="tablist">
+              <div class="codex-underline-tabs" role="tablist">
                 <button type="button" role="tab" class="text-tab active" data-cx-dtab="summary" aria-selected="true">摘要预览</button>
                 <button type="button" role="tab" class="text-tab" data-cx-dtab="prompt" aria-selected="false">完整预热 Prompt</button>
               </div>
@@ -348,13 +353,13 @@
             <div id="codex-detail-body" class="codex-detail-body">
               <div class="empty-state">点击左侧任意 Codex 对话查看修改文件、命令、报错与最新进展</div>
             </div>
-            <div id="codex-collab-off-note" class="codex-collab-off-note hidden">🔒 派活已关闭 — 打开上方「允许派活 Codex: 开」后，Antigravity 才可在对话窗自动派活给 Codex</div>
+            <div id="codex-collab-off-note" class="codex-collab-off-note hidden">派活已关闭：打开上方「允许派活 Codex」后，Antigravity 才可在对话窗自动派活给 Codex</div>
             <div id="codex-composer" class="codex-composer">
               <div id="codex-live-run-bar" class="codex-send-result hidden" style="display:flex;align-items:center;justify-content:space-between;gap:8px">
                 <span id="codex-live-run-text" style="min-width:0;flex:1;white-space:pre-wrap"></span>
-                <button type="button" id="btn-codex-stop" class="icon-btn text-btn btn-danger-ghost" title="停止当前正在执行的 Codex 任务">■ 停止</button>
+                <button type="button" id="btn-codex-stop" class="icon-btn text-btn btn-danger-ghost" title="停止当前正在执行的 Codex 任务">停止</button>
               </div>
-              <div id="codex-collab-guide" class="codex-cli-hint">💡 协同方式：直接在左侧 Antigravity 对话窗讨论并确认方案，再让 Antigravity 自动派给已绑定的 Codex 执行，代码改动与进度会自动回流对话窗。</div>
+              <div id="codex-collab-guide" class="codex-cli-hint">协同方式：在左侧 Antigravity 对话窗确认方案后，可直接让 Antigravity 派给已绑定的 Codex 执行，改动与进度自动回流。</div>
               <div id="codex-cli-hint" class="codex-cli-hint hidden"></div>
             </div>
           </section>

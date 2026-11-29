@@ -8,27 +8,28 @@
     :root {
       color-scheme: light;
       --ic-bg: var(--color-background-primary, #ffffff);
-      --ic-subtle: var(--color-background-secondary, #f4f6f9);
-      --ic-fg: var(--color-text-primary, #111827);
-      --ic-fg-2: var(--color-text-secondary, #374151);
-      --ic-muted: var(--color-text-tertiary, var(--color-text-secondary, #6b7280));
-      --ic-border: var(--color-border-primary, rgba(15, 23, 42, 0.1));
-      --ic-divider: rgba(15, 23, 42, 0.07);
-      --ic-primary: #2563eb;
-      --ic-success: #10b981;
+      --ic-subtle: var(--color-background-secondary, #f5f6f8);
+      --ic-fg: var(--color-text-primary, #111318);
+      --ic-fg-2: var(--color-text-secondary, #3a404c);
+      --ic-muted: var(--color-text-tertiary, var(--color-text-secondary, #596170));
+      --ic-border: var(--color-border-primary, rgba(17, 19, 24, 0.08));
+      --ic-divider: rgba(17, 19, 24, 0.07);
+      --ic-primary: #0066ff;
+      --ic-success: #16a34a;
+      --ic-ease: cubic-bezier(0.22, 1, 0.36, 1);
       --ic-font: var(--font-sans, "Google Sans Flex", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif);
     }
     :root[data-theme="dark"] {
       color-scheme: dark;
-      --ic-bg: var(--color-background-primary, #14161b);
-      --ic-subtle: var(--color-background-secondary, #1d2028);
-      --ic-fg: var(--color-text-primary, #f3f4f6);
-      --ic-fg-2: var(--color-text-secondary, #d1d5db);
-      --ic-muted: var(--color-text-tertiary, var(--color-text-secondary, #9ca3af));
-      --ic-border: var(--color-border-primary, rgba(255, 255, 255, 0.1));
-      --ic-divider: rgba(255, 255, 255, 0.08);
+      --ic-bg: var(--color-background-primary, #161a22);
+      --ic-subtle: var(--color-background-secondary, #1d222c);
+      --ic-fg: var(--color-text-primary, #f3f5f8);
+      --ic-fg-2: var(--color-text-secondary, #cbd2dc);
+      --ic-muted: var(--color-text-tertiary, var(--color-text-secondary, #94a0b2));
+      --ic-border: var(--color-border-primary, rgba(255, 255, 255, 0.09));
+      --ic-divider: rgba(255, 255, 255, 0.075);
       --ic-primary: #3b82f6;
-      --ic-success: #34d399;
+      --ic-success: #22c55e;
     }
     * { box-sizing: border-box; }
     html, body {
@@ -37,8 +38,8 @@
       background: transparent;
       color: var(--ic-fg);
       font-family: var(--ic-font);
-      font-size: 12.5px;
-      line-height: 1.45;
+      font-size: 13px;
+      line-height: 1.48;
       -webkit-font-smoothing: antialiased;
     }
     .hidden { display: none !important; }
@@ -46,10 +47,10 @@
       background: var(--ic-bg);
       border: 1px solid var(--ic-border);
       border-radius: 14px;
-      padding: 13px 15px 11px;
+      padding: 15px 16px 13px;
       display: flex;
       flex-direction: column;
-      gap: 10px;
+      gap: 12px;
     }
     .ic-head {
       display: flex;
@@ -60,28 +61,22 @@
     }
     .ic-brand {
       display: flex;
-      align-items: center;
-      gap: 7px;
+      align-items: baseline;
+      gap: 8px;
       min-width: 0;
     }
-    .ic-live {
-      width: 7px;
-      height: 7px;
-      border-radius: 50%;
-      background: var(--ic-success);
-      flex: none;
-    }
+    .ic-live { display: none; }
     .ic-title {
-      font-weight: 650;
-      font-size: 13.5px;
-      letter-spacing: -0.01em;
+      font-weight: 700;
+      font-size: 15px;
+      letter-spacing: -0.02em;
     }
     .ic-badge {
-      font-size: 11px;
+      font-size: 13px;
       color: var(--ic-muted);
-      background: var(--ic-subtle);
-      padding: 1px 8px;
-      border-radius: 999px;
+      background: transparent;
+      padding: 0;
+      border-radius: 0;
       font-variant-numeric: tabular-nums;
       white-space: nowrap;
     }
@@ -104,18 +99,19 @@
       background: transparent;
       color: var(--ic-muted);
       font-family: inherit;
-      font-size: 11px;
+      font-size: 13px;
       font-weight: 500;
-      padding: 2px 7px;
+      padding: 3px 9px;
       border-radius: 6px;
       cursor: pointer;
+      transition: background-color 160ms var(--ic-ease), color 160ms var(--ic-ease), box-shadow 160ms var(--ic-ease);
     }
     .ic-pill:hover { color: var(--ic-fg); }
     .ic-pill.active {
       background: var(--ic-bg);
       color: var(--ic-fg);
-      font-weight: 650;
-      box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
+      font-weight: 600;
+      box-shadow: 0 1px 2px rgba(17, 19, 24, 0.08);
     }
     .ic-hero {
       display: flex;
@@ -123,7 +119,7 @@
       align-items: baseline;
       justify-content: space-between;
       gap: 10px;
-      padding-bottom: 10px;
+      padding-bottom: 11px;
       border-bottom: 1px solid var(--ic-divider);
     }
     .ic-hero-left {
@@ -133,53 +129,66 @@
       gap: 8px;
     }
     .ic-hero-val {
-      font-size: 24px;
+      font-size: 26px;
       font-weight: 700;
       letter-spacing: -0.03em;
       font-variant-numeric: tabular-nums;
-      line-height: 1.1;
+      line-height: 1.08;
     }
     .ic-hero-sub {
-      font-size: 13px;
+      font-size: 14px;
       font-weight: 600;
       color: var(--ic-muted);
       font-variant-numeric: tabular-nums;
     }
     .ic-savings {
-      font-size: 10.5px;
+      font-size: 13px;
       font-weight: 600;
-      color: #059669;
-      background: rgba(16, 185, 129, 0.12);
-      padding: 2px 7px;
-      border-radius: 999px;
+      color: #15803d;
+      background: transparent;
+      padding: 0;
+      border-radius: 0;
       font-variant-numeric: tabular-nums;
     }
     :root[data-theme="dark"] .ic-savings {
-      color: #34d399;
-      background: rgba(52, 211, 153, 0.15);
+      color: #4ade80;
+      background: transparent;
     }
     .ic-mini-kpis {
       display: grid;
       grid-template-columns: repeat(3, minmax(0, 1fr));
-      gap: 8px;
+      gap: 12px;
+      padding-bottom: 10px;
+      border-bottom: 1px solid var(--ic-divider);
     }
     .ic-kpi {
-      background: var(--ic-subtle);
-      border-radius: 9px;
-      padding: 6px 9px;
+      background: transparent;
+      border-radius: 0;
+      padding: 0;
       min-width: 0;
     }
+    .ic-kpi + .ic-kpi {
+      border-left: 1px solid var(--ic-divider);
+      padding-left: 12px;
+    }
     .ic-kpi-l {
-      font-size: 10.5px;
+      font-size: 13px;
       color: var(--ic-muted);
     }
     .ic-kpi-v {
-      font-size: 12px;
+      font-size: 14px;
       font-weight: 650;
       font-variant-numeric: tabular-nums;
       white-space: nowrap;
       overflow: hidden;
       text-overflow: ellipsis;
+      margin-top: 2px;
+    }
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after {
+        animation-duration: 0.01ms !important;
+        transition-duration: 0.01ms !important;
+      }
     }
     .ic-chart-box {
       display: flex;

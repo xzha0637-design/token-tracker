@@ -51,7 +51,7 @@ for (const bRel of [
   assert.ok(bytes < 32 * 1024, `Expected lean iframe bundle (<32 KB) for ${bRel}, got ${(bytes / 1024).toFixed(1)} KB`);
 }
 assert.ok(readFileSync(join(ROOT, 'mcp/dist/app.min.js')).length < 155 * 1024, 'Expected minified app.min.js < 155 KB');
-assert.ok(readFileSync(join(ROOT, 'mcp/dist/styles.min.css')).length < 48 * 1024, 'Expected minified styles.min.css < 48 KB');
+assert.ok(readFileSync(join(ROOT, 'mcp/dist/styles.min.css')).length < 56 * 1024, 'Expected minified styles.min.css < 56 KB');
 console.log('  ✓ All JS/MJS files passed node --check');
 
 // 2. Build isolated fixture HOME

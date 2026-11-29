@@ -560,9 +560,9 @@
         await ensureFallbackCalendar(fetcher, data.today);
       }
       render();
-      $('live-text').textContent = 'Live';
+      $('live-text').textContent = '';
     } catch (err) {
-      $('live-text').textContent = '同步中';
+      $('live-text').textContent = T('同步中…', 'Syncing…');
       console.error('Failed to fetch token stats:', err);
     } finally {
       statsFetchInFlight = false;
@@ -1928,7 +1928,7 @@
         ? T('🔒 自动锁定当前窗口', '🔒 Auto-locked active chat')
         : T('自动跟踪最新对话', 'Auto-follow latest chat');
       const opts = [
-        `<option value="__latest__"${isAutoFollow ? ' selected' : ''}>${autoLabel} — ${escapeHtml(data.title || data.conversationId.slice(0, 8))}</option>`,
+        `<option value="__latest__"${isAutoFollow ? ' selected' : ''}>${autoLabel}: ${escapeHtml(data.title || data.conversationId.slice(0, 8))}</option>`,
       ];
       let hasPinned = isAutoFollow;
       const buildOpt = (item, prefix = '') => {
@@ -3183,6 +3183,15 @@
     }
   });
 
+  // Clean scrolled header separation
+  (() => {
+    const topbar = $('topbar');
+    if (!topbar) return;
+    const onScroll = () => topbar.classList.toggle('scrolled', window.scrollY > 4);
+    window.addEventListener('scroll', onScroll, { passive: true });
+    onScroll();
+  })();
+
   $('btn-export').addEventListener('click', async () => {
     if (window.__TOKEN_TRACKER_MCP__?.exportCsv) {
       const btn = $('btn-export');
@@ -3329,8 +3338,22 @@
     }
   }
 
-  async function fetchCodexDetail(rawId) {
+  const codexDetailClientCache = new Map();
+  const CODEX_DETAIL_CLIENT_TTL_MS = 15000;
+
+  async function fetchCodexDetail(rawId, { force = false } = {}) {
     if (!rawId) return;
+    const cacheKey = `${rawId}|${state.lang}`;
+    if (!force) {
+      const hit = codexDetailClientCache.get(cacheKey);
+      if (hit && Date.now() - hit.ts < CODEX_DETAIL_CLIENT_TTL_MS) {
+        if (state.codexSelectedId === rawId) {
+          state.codexDetail = hit.data;
+          renderCodexDetail();
+        }
+        return;
+      }
+    }
     const bodyEl = $('codex-detail-body');
     if (bodyEl) bodyEl.innerHTML = `<div class="empty-state">${T('加载会话详情…', 'Loading Codex session…')}</div>`;
     try {
@@ -3348,17 +3371,26 @@
         } catch {}
         const staleHint =
           res.status === 500 && /enum|full|invalid/i.test(errDetail)
-            ? T('（后台 MCP 进程仍为旧版本，请在 Plugins 中关闭再开启 Token Tracker 后重试）', ' (Stale MCP server process — toggle Token Tracker off/on in Plugins)')
+            ? T('（后台 MCP 进程仍为旧版本，请在 Plugins 中关闭再开启 Token Tracker 后重试）', ' (Stale MCP server process: toggle Token Tracker off/on in Plugins)')
             : '';
         throw new Error((errDetail || `HTTP ${res.status}`) + staleHint);
       }
       const detail = await res.json();
+      if (detail?.found) {
+        codexDetailClientCache.delete(cacheKey);
+        codexDetailClientCache.set(cacheKey, { ts: Date.now(), data: detail });
+        if (codexDetailClientCache.size > 12) {
+          codexDetailClientCache.delete(codexDetailClientCache.keys().next().value);
+        }
+      }
       if (state.codexSelectedId === rawId) {
         state.codexDetail = detail;
         renderCodexDetail();
       }
     } catch (err) {
-      if (bodyEl) bodyEl.innerHTML = `<div class="empty-state">${escapeHtml(String(err?.message || err))}</div>`;
+      if (bodyEl && state.codexSelectedId === rawId) {
+        bodyEl.innerHTML = `<div class="empty-state">${escapeHtml(String(err?.message || err))}</div>`;
+      }
     }
   }
 
@@ -3431,11 +3463,11 @@
           isNew
             ? T(
                 `✓ 已在后台自动新建 Antigravity 迁移会话${cidShort}（不打断当前对话），正在按对应工作区建窗…`,
-                `✓ Started background Antigravity migration chat${cidShort} (current chat untouched) — creating matched workspace sessions…`
+                `✓ Started background Antigravity migration chat${cidShort} (current chat untouched), creating matched workspace sessions…`
               )
             : T(
                 `✓ 已直接发送指令「${cmd}」到当前对话，Antigravity 正在按对应工作区建窗…`,
-                `✓ Sent "${cmd}" to chat — Antigravity is creating matched workspace conversations…`
+                `✓ Sent "${cmd}" to chat. Antigravity is creating matched workspace conversations…`
               ),
           true
         );
@@ -3446,12 +3478,12 @@
       }
     }
     if (window.__TOKEN_TRACKER_MCP__?.copyText) {
-      const copied = await window.__TOKEN_TRACKER_MCP__.copyText(cmd);
+      const copied = await copyTextReliable(cmd);
       if (copied) {
         showCodexToast(
           T(
-            `✓ 已复制指令「${cmd}」— 粘贴到任意 Antigravity 对话框发送即可按工作区自动建窗（仅熟悉历史、暂不干活）`,
-            `✓ Copied "${cmd}" — paste into any Antigravity chat to auto-create matched workspace conversations!`
+            `✓ 已复制指令「${cmd}」，粘贴到任意 Antigravity 对话框发送即可按工作区自动建窗（仅熟悉历史、暂不干活）`,
+            `✓ Copied "${cmd}". Paste into any Antigravity chat to auto-create matched workspace conversations.`
           ),
           true
         );
@@ -3473,8 +3505,8 @@
     const btn = $('btn-codex-migrate-batch');
     if (!btn) return;
     const direct = canDirectMigrateNow();
-    const verbZh = direct ? '⚡ 一键迁移' : '📋 复制迁移指令';
-    const verbEn = direct ? '⚡ Migrate' : '📋 Copy Migrate Cmd';
+    const verbZh = direct ? '批量迁移' : '复制迁移指令';
+    const verbEn = direct ? 'Batch Migrate' : 'Copy Migrate Cmd';
     const checkedCnt = state.codexCheckedIds.size;
     const rawList = state.codexData?.sessions || [];
     const listCnt = state.codexOnlyUnmigrated
@@ -3549,7 +3581,11 @@
         groups.push(`<optgroup label="${T('近期用过的其它模型', 'Other Recent Models')}">${optHtml(dynamicModels.slice(0, 8))}</optgroup>`);
       }
       groups.push(`<optgroup label="${T('官方档位别名', 'Tier Aliases')}">${optHtml(tiers)}</optgroup>`);
-      modSel.innerHTML = groups.join('');
+      const html = groups.join('');
+      if (modSel.dataset.optSig !== html) {
+        modSel.innerHTML = html;
+        modSel.dataset.optSig = html;
+      }
       modSel.value = state.codexModel;
     }
     const globalHint = $('codex-global-hint');
@@ -3587,14 +3623,14 @@
       const diffCount = (ss.unsyncedSkills?.length || 0) + (ss.agentsMdChanged ? 1 : 0);
       if (diffCount === 0) {
         syncPill.textContent = T(
-          `✓ Skills ${ss.syncedCount}/${ss.codexSkillsCount}`,
-          `✓ Skills ${ss.syncedCount}/${ss.codexSkillsCount}`
+          `Skills ${ss.syncedCount}/${ss.codexSkillsCount}`,
+          `Skills ${ss.syncedCount}/${ss.codexSkillsCount}`
         );
       } else {
         syncPill.classList.add('warn');
         syncPill.textContent = T(
-          `🔄 ${diffCount} 项未同步`,
-          `🔄 ${diffCount} unsynced`
+          `${diffCount} 项待同步`,
+          `${diffCount} unsynced`
         );
       }
       if (syncDrawer) {
@@ -3625,7 +3661,7 @@
           `<button type="button" class="codex-ws-pill${!state.codexWorkspace ? ' active' : ''}" data-cx-ws="">${T('全部工作区', 'All Workspaces')}</button>`,
           ...wsList.map((w) => {
             const disp = w.name.length > 18 ? w.name.slice(0, 17) + '…' : w.name;
-            return `<button type="button" class="codex-ws-pill${state.codexWorkspace === w.name ? ' active' : ''}" data-cx-ws="${escapeHtml(w.name)}" title="${escapeHtml(w.name)}">📁 ${escapeHtml(disp)} (${w.count})</button>`;
+            return `<button type="button" class="codex-ws-pill${state.codexWorkspace === w.name ? ' active' : ''}" data-cx-ws="${escapeHtml(w.name)}" title="${escapeHtml(w.name)}">${escapeHtml(disp)} (${w.count})</button>`;
           }),
         ].join('');
         wsPillsEl.querySelectorAll('[data-cx-ws]').forEach((b) => {
@@ -3646,12 +3682,12 @@
 
     const counts = data?.counts || { d3: 0, d7: 0, d14: 0, d30: 0, all: 0 };
     const stopBtn = $('btn-codex-stop');
-    if (stopBtn) stopBtn.textContent = T('■ 停止', '■ Stop');
+    if (stopBtn) stopBtn.textContent = T('停止', 'Stop');
     const guideEl = $('codex-collab-guide');
     if (guideEl) {
       guideEl.textContent = T(
-        '💡 协同方式：直接在左侧 Antigravity 对话窗讨论并确认方案，再让 Antigravity 自动派给已绑定的 Codex 执行，代码改动与进度会自动回流对话窗。',
-        '💡 How it works: Discuss & finalize the plan in the Antigravity chat on the left, then ask Antigravity to dispatch to your linked Codex session — results & diffs stream right back into the chat.'
+        '协同方式：在左侧 Antigravity 对话窗确认方案后，可直接让 Antigravity 派给已绑定的 Codex 执行，改动与进度自动回流。',
+        'How it works: Finalize the plan in the Antigravity chat on the left, then ask Antigravity to dispatch to your linked Codex session. Results and diffs stream right back.'
       );
     }
     const cliHint = $('codex-cli-hint');
@@ -3683,8 +3719,8 @@
     if (offNoteEl) {
       offNoteEl.classList.toggle('hidden', collabEnabled);
       offNoteEl.textContent = T(
-        '🔒 派活已关闭 — 打开上方「允许派活 Codex: 开」后，Antigravity 才可在对话窗自动派活给 Codex',
-        '🔒 Codex Dispatch is OFF — turn ON the switch above so Antigravity can dispatch tasks to Codex'
+        '🔒 派活已关闭：打开上方「允许派活 Codex: 开」后，Antigravity 才可在对话窗自动派活给 Codex',
+        '🔒 Codex Dispatch is OFF: turn ON the switch above so Antigravity can dispatch tasks to Codex'
       );
     }
     if (cliHint) {
@@ -3798,9 +3834,9 @@
         const isSel = state.codexSelectedId === s.rawId;
         const isChk = state.codexCheckedIds.has(s.rawId);
         const wsPill = s.matchedProjectId
-          ? `<span class="codex-pill matched" title="${escapeHtml(s.matchedProjectPath || '')}">✓ 📁 ${escapeHtml(s.matchedProjectName || s.workspaceName)}</span>`
+          ? `<span class="codex-pill matched" title="${escapeHtml(s.matchedProjectPath || '')}">${escapeHtml(s.matchedProjectName || s.workspaceName)}</span>`
           : s.workspaceName
-            ? `<span class="codex-pill" title="${escapeHtml(s.workspacePath || '')}">📁 ${escapeHtml(s.workspaceName)}</span>`
+            ? `<span class="codex-pill" title="${escapeHtml(s.workspacePath || '')}">${escapeHtml(s.workspaceName)}</span>`
             : '';
         const pairLabel = s.pairId ? T(`已绑定 #${s.pairId}`, `Linked #${s.pairId}`) : '';
         const migPill = s.migratedConvId
@@ -3903,7 +3939,7 @@
         const manageCount = allLinks.length > 0 ? ` (${allLinks.length})` : '';
         if (links.length > 0) {
           const tags = links.map((l) => `[Codex #${l.pairId || '?'}] ${escapeHtml(l.title)}`).join(' · ');
-          bar.innerHTML = `<div style="display:flex;align-items:center;gap:6px;min-width:0;flex:1;flex-wrap:wrap"><span>🔗</span>${agySelHtml}${detectBtnHtml}<span>${T('已绑定', 'linked to')}: <strong style="display:inline-block;max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;vertical-align:bottom" title="${tags}">${tags}</strong></span></div><button type="button" class="icon-btn text-btn" id="btn-open-pair-view">${T(`管理绑定${manageCount} ▸`, `Manage Links${manageCount} ▸`)}</button>`;
+          bar.innerHTML = `<div class="codex-pair-bar-left"><span class="codex-model-lbl">${T('当前对话', 'Active Chat')}</span>${agySelHtml}${detectBtnHtml}<span class="codex-pair-status">${T('已绑定', 'Linked')}: <strong title="${tags}">${tags}</strong></span></div><button type="button" class="icon-btn text-btn" id="btn-open-pair-view">${T(`管理绑定${manageCount}`, `Manage Links${manageCount}`)}</button>`;
           $('btn-open-pair-view')?.addEventListener('click', () => {
             state.codexPairViewOpen = true;
             renderCodexPairUi(state.codexData);
@@ -3911,9 +3947,9 @@
         } else {
           const allBtnHtml =
             allLinks.length > 0
-              ? `<button type="button" class="icon-btn text-btn" id="btn-open-pair-view">${T(`全部绑定 (${allLinks.length}) ▸`, `All Links (${allLinks.length}) ▸`)}</button>`
+              ? `<button type="button" class="icon-btn text-btn" id="btn-open-pair-view">${T(`全部绑定 (${allLinks.length})`, `All Links (${allLinks.length})`)}</button>`
               : '';
-          bar.innerHTML = `<div style="display:flex;align-items:center;gap:6px;min-width:0;flex:1;flex-wrap:wrap"><span>🔗</span>${agySelHtml}${detectBtnHtml}<span style="color:var(--text-muted)">${T('尚未绑定 Codex 会话', 'not linked to Codex')}</span></div><div style="display:flex;align-items:center;gap:6px;flex-shrink:0">${allBtnHtml}<button type="button" class="icon-btn text-btn" id="btn-bind-selected-codex">${T('+ 绑定当前选中', '+ Link Selected')}</button></div>`;
+          bar.innerHTML = `<div class="codex-pair-bar-left"><span class="codex-model-lbl">${T('当前对话', 'Active Chat')}</span>${agySelHtml}${detectBtnHtml}<span class="codex-pair-status muted">${T('未绑定 Codex', 'Not linked')}</span></div><div class="codex-pair-bar-right">${allBtnHtml}<button type="button" class="icon-btn text-btn" id="btn-bind-selected-codex">${T('绑定当前选中', 'Link Selected')}</button></div>`;
           $('btn-open-pair-view')?.addEventListener('click', () => {
             state.codexPairViewOpen = true;
             renderCodexPairUi(state.codexData);
@@ -3923,8 +3959,8 @@
             if (checkedCount > 1) {
               showCodexToast(
                 T(
-                  `⚠️ 当前勾选了 ${checkedCount} 个会话 — 一个 Antigravity 对话窗口只能绑定一个 Codex 窗口，请取消多选后重试。`,
-                  `⚠️ ${checkedCount} sessions checked — each Antigravity chat can only link to 1 Codex thread.`
+                  `⚠️ 当前勾选了 ${checkedCount} 个会话：一个 Antigravity 对话窗口只能绑定一个 Codex 窗口，请取消多选后重试。`,
+                  `⚠️ ${checkedCount} sessions checked: each Antigravity chat can only link to 1 Codex thread.`
                 ),
                 false
               );
@@ -4112,6 +4148,7 @@
           const orig = b.textContent;
           b.disabled = true;
           b.textContent = T('同步中…', 'Syncing…');
+          let feedbackLabel = '';
           try {
             const fetcher = window.sidecar?.fetch || fetch;
             const q = new URLSearchParams({ id: cid, lang: state.lang });
@@ -4135,10 +4172,16 @@
                 sent = Boolean(sr?.ok);
               }
               if (sent) {
+                feedbackLabel = T('已发送', 'Sent');
                 showCodexToast(T(`✓ 已将 ${d.newMessageCount} 条新消息发到当前对话窗！`, `✓ Sent ${d.newMessageCount} new msgs to current chat!`), true);
-              } else if (mcp?.copyText) {
-                await mcp.copyText(syncPrompt);
-                showCodexToast(T(`✓ 已复制 ${d.newMessageCount} 条增量消息，粘贴到对话即可同步！`, `✓ Copied ${d.newMessageCount} delta msgs!`), true);
+              } else {
+                const copied = await copyTextReliable(syncPrompt);
+                if (copied) {
+                  feedbackLabel = T('已复制，去粘贴', 'Copied, paste in chat');
+                  showCodexToast(T(`✓ 已复制 ${d.newMessageCount} 条增量消息，直接粘贴到左侧 Antigravity 对话框发送即可同步！`, `✓ Copied ${d.newMessageCount} delta msgs — paste into Antigravity chat to sync!`), true);
+                } else {
+                  showCodexToast(T('复制失败，请检查剪贴板权限', 'Clipboard copy failed'), false);
+                }
               }
               fetchCodexSessions({ force: true });
             }
@@ -4146,50 +4189,19 @@
             showCodexToast(String(err?.message || err), false);
           } finally {
             b.disabled = false;
-            b.textContent = orig;
+            if (feedbackLabel) {
+              b.textContent = feedbackLabel;
+              setTimeout(() => {
+                if (b.isConnected && b.textContent === feedbackLabel) b.textContent = orig;
+              }, 3000);
+            } else {
+              b.textContent = orig;
+            }
           }
         });
       });
       view.querySelectorAll('[data-pair-pull-full]').forEach((b) => {
-        b.addEventListener('click', async () => {
-          const cid = b.dataset.pairPullFull;
-          const orig = b.textContent;
-          b.disabled = true;
-          b.textContent = T('同步中…', 'Syncing…');
-          try {
-            const fetcher = window.sidecar?.fetch || fetch;
-            const q = new URLSearchParams({ id: cid, lang: state.lang, archive: '1', force: '1' });
-            const r = await fetcher(`/api/codex/detail?${q.toString()}`);
-            const d = await r.json();
-            if (!r.ok || d?.error || !d?.warmupPrompt) {
-              showCodexToast(d?.error || T('未能生成交接上下文', 'Failed to build handoff context'), false);
-            } else {
-              const mcp = window.__TOKEN_TRACKER_MCP__;
-              let sent = false;
-              if (mcp?.canSendMessage?.() && typeof mcp.sendChatMessage === 'function') {
-                const sr = await mcp.sendChatMessage(d.warmupPrompt, { target: 'current' });
-                sent = Boolean(sr?.ok);
-              }
-              if (sent) {
-                showCodexToast(
-                  T('✓ 已将 [P0/P1/P2] 完整历史上下文发到当前对话窗！', '✓ Sent full [P0/P1/P2] context to current chat!'),
-                  true
-                );
-              } else if (mcp?.copyText) {
-                await mcp.copyText(d.warmupPrompt);
-                showCodexToast(
-                  T('✓ 已复制 [P0/P1/P2] 完整历史上下文，粘贴到对话即可同步！', '✓ Copied full [P0/P1/P2] context to clipboard!'),
-                  true
-                );
-              }
-            }
-          } catch (err) {
-            showCodexToast(String(err?.message || err), false);
-          } finally {
-            b.disabled = false;
-            b.textContent = orig;
-          }
-        });
+        b.addEventListener('click', () => deliverFullCodexContext(b.dataset.pairPullFull, b));
       });
       view.querySelectorAll('[data-pair-jump]').forEach((b) => {
         b.addEventListener('click', () => {
@@ -4248,6 +4260,97 @@
     }
   }
 
+  async function copyTextReliable(text) {
+    const mcp = window.__TOKEN_TRACKER_MCP__;
+    if (mcp?.copyText) {
+      const ok = await mcp.copyText(text);
+      if (ok !== false) return true;
+    }
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(text);
+        return true;
+      }
+    } catch {}
+    try {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.focus();
+      ta.select();
+      const ok = document.execCommand('copy');
+      document.body.removeChild(ta);
+      return Boolean(ok);
+    } catch {
+      return false;
+    }
+  }
+
+  async function deliverFullCodexContext(codexId, btn, { justBound = false } = {}) {
+    const orig = btn ? btn.textContent : '';
+    if (btn) {
+      btn.disabled = true;
+      btn.textContent = T('打包中…', 'Building…');
+    }
+    let feedbackLabel = '';
+    try {
+      const fetcher = window.sidecar?.fetch || fetch;
+      const q = new URLSearchParams({ id: codexId, lang: state.lang, archive: '1', force: '1' });
+      const r = await fetcher(`/api/codex/detail?${q.toString()}`);
+      const d = await r.json();
+      if (!r.ok || d?.error || !d?.warmupPrompt) {
+        showCodexToast(d?.error || T('未能生成交接上下文', 'Failed to build handoff context'), false);
+        return false;
+      }
+      const mcp = window.__TOKEN_TRACKER_MCP__;
+      let sent = false;
+      if (mcp?.canSendMessage?.() && typeof mcp.sendChatMessage === 'function') {
+        const sr = await mcp.sendChatMessage(d.warmupPrompt, { target: 'current' });
+        sent = Boolean(sr?.ok);
+      }
+      if (sent) {
+        feedbackLabel = justBound ? T('已绑定并发送', 'Linked & Sent') : T('已发送', 'Sent');
+        showCodexToast(
+          justBound
+            ? T('✓ 已绑定到当前对话，并将 [P0/P1/P2] 完整历史上下文发到当前对话窗！', '✓ Linked to current chat and sent full [P0/P1/P2] context!')
+            : T('✓ 已将 [P0/P1/P2] 完整历史上下文发到当前对话窗！', '✓ Sent full [P0/P1/P2] context to current chat!'),
+          true
+        );
+        return true;
+      }
+      const copied = await copyTextReliable(d.warmupPrompt);
+      if (copied) {
+        feedbackLabel = justBound ? T('已绑定，去粘贴', 'Linked, paste in chat') : T('已复制，去粘贴', 'Copied, paste in chat');
+        showCodexToast(
+          justBound
+            ? T('✓ 已绑定到当前对话，并复制 [P0/P1/P2] 完整历史上下文（已归档），直接 ⌘V 粘贴到左侧对话框发送即可同步！', '✓ Linked to current chat and copied full [P0/P1/P2] context. Paste into Antigravity chat to sync!')
+            : T('✓ 已复制 [P0/P1/P2] 完整历史上下文（已写入防压缩归档），直接 ⌘V 粘贴到左侧 Antigravity 对话框发送即可同步！', '✓ Copied full [P0/P1/P2] context (archive saved). Paste into Antigravity chat to sync!'),
+          true
+        );
+        return true;
+      }
+      showCodexToast(T('复制失败，请检查剪贴板权限', 'Clipboard copy failed'), false);
+      return false;
+    } catch (err) {
+      showCodexToast(String(err?.message || err), false);
+      return false;
+    } finally {
+      if (btn) {
+        btn.disabled = false;
+        if (feedbackLabel) {
+          btn.textContent = feedbackLabel;
+          setTimeout(() => {
+            if (btn.isConnected && btn.textContent === feedbackLabel) btn.textContent = orig;
+          }, 3000);
+        } else {
+          btn.textContent = orig;
+        }
+      }
+    }
+  }
+
   async function callCodexLinkApi(payload) {
     try {
       const fetcher = window.sidecar?.fetch || fetch;
@@ -4270,13 +4373,18 @@
         renderCodexPairUi(state.codexData);
       }
       fetchCodexSessions({ force: true });
-    } catch {}
+      return { ok: Boolean(r.ok && !res?.error), ...res };
+    } catch (err) {
+      return { ok: false, error: String(err?.message || err) };
+    }
   }
 
   function renderCodexDetail() {
     const titleEl = $('codex-detail-title');
     const bodyEl = $('codex-detail-body');
     const migBtn = $('btn-codex-migrate-one');
+    const bindSyncBtn = $('btn-codex-bind-sync');
+    const syncFullBtn = $('btn-codex-sync-full');
     const deltaBtn = $('btn-codex-delta');
     const copyBtn = $('btn-codex-copy-warmup');
     const d = state.codexDetail;
@@ -4284,6 +4392,14 @@
     if (!d || !d.found) {
       if (titleEl) titleEl.textContent = T('选择左侧 Codex 会话预览', 'Select a Codex session to preview');
       if (migBtn) migBtn.disabled = true;
+      if (bindSyncBtn) {
+        bindSyncBtn.classList.add('hidden');
+        bindSyncBtn.disabled = true;
+      }
+      if (syncFullBtn) {
+        syncFullBtn.classList.add('hidden');
+        syncFullBtn.disabled = true;
+      }
       if (deltaBtn) deltaBtn.disabled = true;
       if (copyBtn) copyBtn.disabled = true;
       if (bodyEl && !state.codexSelectedId) {
@@ -4298,9 +4414,26 @@
     const m = d.meta;
     if (titleEl) titleEl.textContent = m.title;
     const directSend = canDirectMigrateNow();
+    const listItem = (state.codexData?.sessions || []).find((s) => s.rawId === m.rawId);
+    const links = Array.isArray(state.codexData?.currentConvLinks) ? state.codexData.currentConvLinks : [];
+    const activeConvId = state.codexTargetAgyConvId || state.codexData?.currentConvId || '';
+    const isLinkedToCurrent = links.some((l) => l.codexId === m.rawId);
+    const isLinkedOrMigrated = Boolean(listItem?.migratedConvId || listItem?.pairId || isLinkedToCurrent);
+
     if (migBtn) {
       migBtn.disabled = false;
-      migBtn.textContent = directSend ? T('⚡ 迁移此会话', '⚡ Migrate Chat') : T('📋 复制迁移指令', '📋 Copy Migrate Cmd');
+      migBtn.textContent = directSend ? T('迁移到新对话', 'Migrate to New Chat') : T('复制迁移指令', 'Copy Migrate Cmd');
+    }
+    if (bindSyncBtn) {
+      const showBind = Boolean(activeConvId && !isLinkedToCurrent);
+      bindSyncBtn.classList.toggle('hidden', !showBind);
+      bindSyncBtn.disabled = !showBind;
+      bindSyncBtn.textContent = T('绑定到当前对话', 'Link to Current Chat');
+    }
+    if (syncFullBtn) {
+      syncFullBtn.classList.toggle('hidden', !isLinkedOrMigrated);
+      syncFullBtn.disabled = !isLinkedOrMigrated;
+      syncFullBtn.textContent = T('同步历史上下文', 'Sync Full Context');
     }
     const revBtnTop = $('btn-codex-review');
     if (revBtnTop) {
@@ -4311,14 +4444,9 @@
         : T('请先在左侧选择一个带工作区路径的会话', 'Select a session with a workspace path first');
     }
     if (deltaBtn) {
-      const listItem = (state.codexData?.sessions || []).find((s) => s.rawId === m.rawId);
-      const links = Array.isArray(state.codexData?.currentConvLinks) ? state.codexData.currentConvLinks : [];
-      const isLinkedOrMigrated = Boolean(
-        listItem?.migratedConvId || listItem?.pairId || links.some((l) => l.codexId === m.rawId)
-      );
       deltaBtn.classList.toggle('hidden', !isLinkedOrMigrated);
       deltaBtn.disabled = !isLinkedOrMigrated;
-      deltaBtn.textContent = T('↻ 同步新增对话', '↻ Pull New Msgs');
+      deltaBtn.textContent = T('同步新增', 'Pull New Msgs');
     }
     if (copyBtn) {
       copyBtn.disabled = false;
@@ -4344,8 +4472,8 @@
 
     const shortPath = String(m.workspacePath || '(global)').replace(/^\/Users\/[^/]+/, '~').replace(/^C:\\Users\\[^\\]+/i, '~');
     const wsStatus = m.matchedProjectId
-      ? `<span class="codex-pill matched">✓ ${T(`将启动工作区「${m.matchedProjectName}」`, `Workspace "${m.matchedProjectName}"`)}</span>`
-      : `<span class="codex-pill">${T('未匹配项目（全局对话启动）', 'Global chat (no matched project)')}</span>`;
+      ? `<span class="codex-detail-ws matched">${T(`工作区 ${m.matchedProjectName}`, `Workspace ${m.matchedProjectName}`)}</span>`
+      : `<span class="codex-detail-ws">${T('全局对话（未匹配项目）', 'Global chat')}</span>`;
 
     const filesHtml =
       (d.modifiedFiles || []).length > 0
@@ -4416,8 +4544,10 @@
       bodyEl.innerHTML = `
         <div class="codex-detail-meta">
           ${wsStatus}
-          <span>📁 ${escapeHtml(shortPath)}</span>
-          ${m.gitBranch ? `<span>🌿 ${escapeHtml(m.gitBranch)}</span>` : ''}
+          <span class="codex-meta-sep">·</span>
+          <span class="codex-meta-path">${escapeHtml(shortPath)}</span>
+          ${m.gitBranch ? `<span class="codex-meta-sep">·</span><span class="codex-meta-branch">${escapeHtml(m.gitBranch)}</span>` : ''}
+          <span class="codex-meta-sep">·</span>
           <span>${escapeHtml(m.modelDisplayName || m.model)} · ${fmtShortTok(m.tokensUsed || 0)} · ${m.turnCount || 0} ${T('轮', 'turns')}</span>
         </div>
         <div class="codex-detail-sec">
@@ -4506,6 +4636,43 @@
     }
   });
 
+  $('btn-codex-bind-sync')?.addEventListener('click', async () => {
+    const codexId = state.codexSelectedId;
+    const activeConvId = state.codexTargetAgyConvId || state.codexData?.currentConvId || '';
+    if (!codexId || !activeConvId) return;
+    const btn = $('btn-codex-bind-sync');
+    const m = state.codexDetail?.meta || (state.codexData?.sessions || []).find((s) => s.rawId === codexId) || {};
+    if (btn) {
+      btn.disabled = true;
+      btn.textContent = T('绑定中…', 'Linking…');
+    }
+    const bindRes = await callCodexLinkApi({
+      action: 'bind',
+      agyConvId: activeConvId,
+      codexId,
+      title: m.title || codexId.slice(0, 8),
+      workspacePath: m.workspacePath || '',
+      workspaceName: m.workspaceName || '',
+    });
+    if (!bindRes?.ok) {
+      if (btn) {
+        btn.disabled = false;
+        btn.textContent = T('绑定到当前对话', 'Link to Current Chat');
+      }
+      showCodexToast(bindRes?.error || T('绑定失败，请稍后重试', 'Failed to link session'), false);
+      return;
+    }
+    // Switch Inspector Header to bound state first, then deliver full context with 3s button feedback
+    renderCodexDetail();
+    const syncBtnAfter = $('btn-codex-sync-full');
+    await deliverFullCodexContext(codexId, syncBtnAfter && !syncBtnAfter.classList.contains('hidden') ? syncBtnAfter : btn, { justBound: true });
+  });
+
+  $('btn-codex-sync-full')?.addEventListener('click', async () => {
+    if (!state.codexSelectedId) return;
+    await deliverFullCodexContext(state.codexSelectedId, $('btn-codex-sync-full'));
+  });
+
   $('btn-codex-migrate-one')?.addEventListener('click', () => {
     if (state.codexSelectedId) {
       triggerCodexMigration({ ids: [state.codexSelectedId] });
@@ -4515,7 +4682,12 @@
   $('btn-codex-delta')?.addEventListener('click', async () => {
     if (!state.codexSelectedId) return;
     const btn = $('btn-codex-delta');
-    if (btn) btn.disabled = true;
+    const orig = btn ? btn.textContent : '';
+    let feedbackLabel = '';
+    if (btn) {
+      btn.disabled = true;
+      btn.textContent = T('同步中…', 'Syncing…');
+    }
     try {
       const fetcher = window.sidecar?.fetch || fetch;
       const q = new URLSearchParams({ id: state.codexSelectedId, lang: state.lang });
@@ -4542,24 +4714,40 @@
           sent = Boolean(sr?.ok);
         }
         if (sent) {
+          feedbackLabel = T('已发送', 'Sent');
           showCodexToast(T(`✓ 已将 ${data.newMessageCount} 条新消息发到当前对话窗！`, `✓ Sent ${data.newMessageCount} new msgs to current chat!`), true);
           fetchCodexSessions({ force: true });
-        } else if (mcp?.copyText) {
-          await mcp.copyText(syncPrompt);
-          showCodexToast(T(`✓ 已复制 ${data.newMessageCount} 条增量消息，粘贴到对话即可同步！`, `✓ Copied ${data.newMessageCount} delta msgs!`), true);
+        } else {
+          const copied = await copyTextReliable(syncPrompt);
+          if (copied) {
+            feedbackLabel = T('已复制，去粘贴', 'Copied, paste in chat');
+            showCodexToast(T(`✓ 已复制 ${data.newMessageCount} 条增量消息，直接 ⌘V 粘贴到左侧 Antigravity 对话框发送即可同步！`, `✓ Copied ${data.newMessageCount} delta msgs — paste into Antigravity chat to sync!`), true);
+          } else {
+            showCodexToast(T('复制失败，请检查剪贴板权限', 'Clipboard copy failed'), false);
+          }
         }
       }
     } catch (err) {
       showCodexToast(String(err?.message || err), false);
     } finally {
-      if (btn) btn.disabled = false;
+      if (btn) {
+        btn.disabled = false;
+        if (feedbackLabel) {
+          btn.textContent = feedbackLabel;
+          setTimeout(() => {
+            if (btn.isConnected && btn.textContent === feedbackLabel) btn.textContent = orig;
+          }, 3000);
+        } else {
+          btn.textContent = orig;
+        }
+      }
     }
   });
 
   $('btn-codex-copy-warmup')?.addEventListener('click', async () => {
     const prompt = state.codexDetail?.warmupPrompt;
-    if (!prompt || !window.__TOKEN_TRACKER_MCP__?.copyText) return;
-    const ok = await window.__TOKEN_TRACKER_MCP__.copyText(prompt);
+    if (!prompt) return;
+    const ok = await copyTextReliable(prompt);
     if (ok) {
       showCodexToast(
         T('✓ 已复制「仅熟悉背景、暂不干活」预热 Prompt，可粘贴到任意新对话！', '✓ Copied read-only warm-up prompt to clipboard!'),
