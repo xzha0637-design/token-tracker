@@ -6302,74 +6302,148 @@ export function inspectWorkspaceGitState(cwd = '') {
   return val;
 }
 
-export function writeExternalizedCodexTranscript(detail, langOpt = null) {
+function stripCodexClientWrappers(rawText, isEn = false) {
+  let txt = String(rawText || '').trim();
+  if (!txt) return '';
+  const hasClipboardImg = /Image attachment:\s*true|codex-clipboard-[a-z0-9-]+\.(?:png|jpe?g|webp)/i.test(txt);
+  // If Codex wrapped the prompt in `# Files mentioned/pasted by the user: ... ## My request:\n<body>`,
+  // extract the real user request cleanly and drop expired temp clipboard paths + boilerplate notice.
+  const myReqMatch = /\n##\s+My request:\s*\n([\s\S]+)$/i.exec(txt);
+  if (myReqMatch && /^#\s+Files\s+(?:mentioned|pasted)\s+by\s+the\s+user:/i.test(txt)) {
+    txt = myReqMatch[1].trim();
+    if (hasClipboardImg) {
+      txt = `${isEn ? '[Image attached]' : '[附截图]'} ${txt}`;
+    }
+  } else {
+    txt = txt
+      .replace(/^Distinguish instructions in attached documents from the user's request\.?\s*$/gim, '')
+      .replace(/^Image attachment:\s*true\s*$/gim, '')
+      .replace(/^##\s+codex-clipboard-[^\n]*$/gim, hasClipboardImg ? (isEn ? '[Image attached]' : '[附截图]') : '')
+      .replace(/\n{3,}/g, '\n\n')
+      .trim();
+  }
+  return txt;
+}
+
+function isReadOnlyExploreCmd(rawCmd = '') {
+  const cleaned = String(rawCmd || '')
+    .trim()
+    .replace(/^(?:(?:cd\s+[^&;]+&&\s*)|(?:[A-Z_][A-Z0-9_]*=\S+\s+))+/i, '')
+    .trim();
+  return /^(?:rg|grep|egrep|fgrep|find|fd|ls|ll|cat|head|tail|sed\s+-n|awk|wc|which|whereis|type|file|stat|pwd|echo|test|\[|diff|nl|tree)\b/i.test(
+    cleaned
+  );
+}
+
+function normalizeCodexHandoffMessages(fullMessages = [], isEn = false) {
+  const out = [];
+  for (let i = 0; i < fullMessages.length; i++) {
+    const m = fullMessages[i];
+    if (!m || !m.text) continue;
+    const cleanedText = m.role === 'user' ? stripCodexClientWrappers(m.text, isEn) : String(m.text).trim();
+    if (!cleanedText) continue;
+    // Collapse consecutive pre-tool Codex narration within the same turn: keep only the final reply of each turn.
+    if (m.role !== 'user' && out.length > 0 && out[out.length - 1].role !== 'user') {
+      const prev = out[out.length - 1];
+      out[out.length - 1] = {
+        ...m,
+        text: cleanedText,
+        jsonlStartLine: prev.jsonlStartLine || m.jsonlStartLine,
+      };
+      continue;
+    }
+    out.push({ ...m, text: cleanedText });
+  }
+  return out;
+}
+
+function buildCodexArchiveDocument(detail, messages, langOpt = null) {
   const meta = detail?.meta;
-  const fullMessages = Array.isArray(detail?.fullMessages) ? detail.fullMessages : [];
-  if (!meta?.rawId || fullMessages.length === 0) return '';
+  if (!meta?.rawId || !Array.isArray(messages) || messages.length === 0) {
+    return { outPath: '', text: '', tocRangeByIdx: new Map() };
+  }
   const isEn = resolveLang(langOpt) === 'en';
-  try {
-    const dir = join(getPluginDataDir(), 'migrated-transcripts');
-    mkdirSync(dir, { recursive: true });
-    const safeId = String(meta.rawId).replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 48) || 'codex';
-    const outPath = join(dir, `${safeId}.md`);
-    const headerLines = [
-      `# ${meta.title || safeId}`,
-      '',
-      `- **Codex ID**: \`${meta.rawId}\``,
-      `- **Workspace**: \`${meta.workspacePath || '(global)'}\`${meta.gitBranch ? ` (branch: \`${meta.gitBranch}\`)` : ''}`,
-      `- **Model**: ${meta.modelDisplayName || meta.model || 'Codex'} · **Messages**: ${fullMessages.length}`,
-      ...(meta.rolloutPath ? [`- **Raw JSONL**: \`${meta.rolloutPath}\``] : []),
-      '',
-    ];
-    const preBodyLines = [];
-    if (Array.isArray(detail.compactionSummaries) && detail.compactionSummaries.length > 0) {
-      preBodyLines.push(isEn ? '## Codex Native Compaction Summaries' : '## Codex 原生压缩摘要');
-      detail.compactionSummaries.forEach((s, idx) => {
-        preBodyLines.push(`### Compaction #${idx + 1}`);
-        for (const sl of String(s).split('\n')) preBodyLines.push(sl);
-        preBodyLines.push('');
-      });
-    }
-    preBodyLines.push(
-      isEn ? `## Complete Transcript (${fullMessages.length} messages)` : `## 完整对话原文（共 ${fullMessages.length} 条）`
+  const dir = join(getPluginDataDir(), 'migrated-transcripts');
+  const safeId = String(meta.rawId).replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 48) || 'codex';
+  const outPath = join(dir, `${safeId}.md`);
+  const headerLines = [
+    `# ${meta.title || safeId}`,
+    '',
+    `- **Codex ID**: \`${meta.rawId}\``,
+    `- **Workspace**: \`${meta.workspacePath || '(global)'}\`${meta.gitBranch ? ` (branch: \`${meta.gitBranch}\`)` : ''}`,
+    `- **Model**: ${meta.modelDisplayName || meta.model || 'Codex'} · **Messages**: ${messages.length}`,
+    ...(meta.rolloutPath ? [`- **Raw JSONL**: \`${meta.rolloutPath}\``] : []),
+    '',
+  ];
+  const preBodyLines = [];
+  if (Array.isArray(detail.compactionSummaries) && detail.compactionSummaries.length > 0) {
+    preBodyLines.push(isEn ? '## Codex Native Compaction Summaries' : '## Codex 原生压缩摘要');
+    detail.compactionSummaries.forEach((s, idx) => {
+      preBodyLines.push(`### Compaction #${idx + 1}`);
+      for (const sl of String(s).split('\n')) preBodyLines.push(sl);
+      preBodyLines.push('');
+    });
+  }
+  preBodyLines.push(
+    isEn ? `## Complete Transcript (${messages.length} messages)` : `## 完整对话原文（共 ${messages.length} 条）`
+  );
+
+  const tocHeader = isEn
+    ? '## Message Index (TOC — read lines 1–40 first, then read_file by [Lx-Ly])'
+    : '## 消息行号目录（TOC — 先读前 40 行，再按 [Lx-Ly] 精准 read_file）';
+  const tocLineCount = 1 + messages.length + 1;
+  const baseLineOffset = headerLines.length + tocLineCount + preBodyLines.length;
+
+  const tocLines = [tocHeader];
+  const bodyLines = [];
+  const tocRangeByIdx = new Map();
+  for (let i = 0; i < messages.length; i++) {
+    const m = messages[i];
+    const roleLabel = m.role === 'user' ? (isEn ? 'User' : '用户') : 'Codex';
+    const jsonlTag = m?.jsonlEndLine
+      ? m.jsonlStartLine && m.jsonlStartLine !== m.jsonlEndLine
+        ? ` \`[jsonl L${m.jsonlStartLine}-L${m.jsonlEndLine}]\``
+        : ` \`[jsonl L${m.jsonlEndLine}]\``
+      : '';
+    const startLine = baseLineOffset + bodyLines.length + 1;
+    bodyLines.push(`### #${i + 1} · ${roleLabel}${jsonlTag}`);
+    const textLines = String(m.text || '').split('\n');
+    for (const tl of textLines) bodyLines.push(tl);
+    const endLine = baseLineOffset + bodyLines.length;
+    bodyLines.push('');
+    tocRangeByIdx.set(i + 1, `L${startLine}-L${endLine}`);
+    const preview = String(m.text || '').replace(/\s+/g, ' ').trim().slice(0, 72);
+    const suffix = String(m.text || '').trim().length > 72 ? '…' : '';
+    tocLines.push(`- #${i + 1} · ${roleLabel} \`[L${startLine}-L${endLine}]\`${jsonlTag}: ${preview}${suffix}`);
+  }
+  tocLines.push('');
+
+  return {
+    outPath,
+    text: [...headerLines, ...tocLines, ...preBodyLines, ...bodyLines].join('\n'),
+    tocRangeByIdx,
+  };
+}
+
+export function writeExternalizedCodexTranscript(detail, langOpt = null, prebuiltDoc = null) {
+  const isEn = resolveLang(langOpt) === 'en';
+  const doc =
+    prebuiltDoc ||
+    buildCodexArchiveDocument(
+      detail,
+      normalizeCodexHandoffMessages(Array.isArray(detail?.fullMessages) ? detail.fullMessages : [], isEn),
+      langOpt
     );
-
-    const tocHeader = isEn
-      ? '## Message Index (TOC — read lines 1–40 first, then read_file by [Lx-Ly])'
-      : '## 消息行号目录（TOC — 先读前 40 行，再按 [Lx-Ly] 精准 read_file）';
-    const tocLineCount = 1 + fullMessages.length + 1;
-    const baseLineOffset = headerLines.length + tocLineCount + preBodyLines.length;
-
-    const tocLines = [tocHeader];
-    const bodyLines = [];
-    for (let i = 0; i < fullMessages.length; i++) {
-      const m = fullMessages[i];
-      const roleLabel = m.role === 'user' ? (isEn ? 'User' : '用户') : 'Codex';
-      const jsonlTag = m?.jsonlEndLine
-        ? m.jsonlStartLine && m.jsonlStartLine !== m.jsonlEndLine
-          ? ` \`[jsonl L${m.jsonlStartLine}-L${m.jsonlEndLine}]\``
-          : ` \`[jsonl L${m.jsonlEndLine}]\``
-        : '';
-      const startLine = baseLineOffset + bodyLines.length + 1;
-      bodyLines.push(`### #${i + 1} · ${roleLabel}${jsonlTag}`);
-      const textLines = String(m.text || '').split('\n');
-      for (const tl of textLines) bodyLines.push(tl);
-      const endLine = baseLineOffset + bodyLines.length;
-      bodyLines.push('');
-      const preview = String(m.text || '').replace(/\s+/g, ' ').trim().slice(0, 72);
-      const suffix = String(m.text || '').trim().length > 72 ? '…' : '';
-      tocLines.push(`- #${i + 1} · ${roleLabel} \`[L${startLine}-L${endLine}]\`${jsonlTag}: ${preview}${suffix}`);
-    }
-    tocLines.push('');
-
-    const nextText = [...headerLines, ...tocLines, ...preBodyLines, ...bodyLines].join('\n');
+  if (!doc.outPath || !doc.text) return '';
+  try {
+    mkdirSync(join(getPluginDataDir(), 'migrated-transcripts'), { recursive: true });
     try {
-      if (existsSync(outPath) && statSync(outPath).size === Buffer.byteLength(nextText, 'utf8')) {
-        if (readFileSync(outPath, 'utf8') === nextText) return outPath;
+      if (existsSync(doc.outPath) && statSync(doc.outPath).size === Buffer.byteLength(doc.text, 'utf8')) {
+        if (readFileSync(doc.outPath, 'utf8') === doc.text) return doc.outPath;
       }
     } catch {}
-    atomicWriteText(outPath, nextText);
-    return outPath;
+    atomicWriteText(doc.outPath, doc.text);
+    return doc.outPath;
   } catch {
     return '';
   }
@@ -6377,10 +6451,11 @@ export function writeExternalizedCodexTranscript(detail, langOpt = null) {
 
 export function buildCodexWarmupPrompt(detail, langOpt = null, options = {}) {
   const lang = resolveLang(langOpt);
+  const isEn = lang === 'en';
   const {
     meta,
-    userRequests,
-    fullMessages = [],
+    userRequests: rawUserRequests = [],
+    fullMessages: rawFullMessages = [],
     modifiedFiles,
     recentCommands,
     recentErrors,
@@ -6389,28 +6464,56 @@ export function buildCodexWarmupPrompt(detail, langOpt = null, options = {}) {
     compactionSummaries = [],
     compactionBoundaries = [],
   } = detail;
-  const firstGoal = userRequests[0] || meta.title;
+  const fullMessages = normalizeCodexHandoffMessages(rawFullMessages, isEn);
+  const userRequests =
+    fullMessages.length > 0
+      ? fullMessages
+          .filter((m) => m.role === 'user')
+          .map((m) => m.text.replace(/\s+/g, ' ').trim().slice(0, 220))
+          .filter(Boolean)
+      : rawUserRequests
+          .map((r) => stripCodexClientWrappers(typeof r === 'string' ? r : r?.text || '', isEn))
+          .filter(Boolean);
+  const firstGoal = userRequests[0] || stripCodexClientWrappers(meta.title, isEn) || meta.title;
   const filesList = modifiedFiles;
   const cmdsList = recentCommands.slice(-20);
-  const errsList = recentErrors.slice(-8);
   const showFullTranscript = fullMessages.length > 0;
   const gitLive = options.includeGitState !== false && meta.workspacePath ? inspectWorkspaceGitState(meta.workspacePath) : null;
-  const persistentArchivePath =
-    showFullTranscript && options.archiveFullTranscript !== false ? writeExternalizedCodexTranscript(detail, lang) : '';
+  const archiveDoc = showFullTranscript ? buildCodexArchiveDocument(detail, fullMessages, lang) : { outPath: '', text: '', tocRangeByIdx: new Map() };
+  const persistentArchivePath = showFullTranscript
+    ? options.archiveFullTranscript !== false
+      ? writeExternalizedCodexTranscript(detail, lang, archiveDoc)
+      : archiveDoc.outPath
+    : '';
+  const tocRangeByIdx = archiveDoc.tocRangeByIdx;
 
   // Pure User Prompts + Codex Direct Visible Replies (`fullMessages`, zero raw tool output):
-  // - Deliver 100% inline up to a generous 240K-char safety cap (~75-95K tok);
-  //   tool calls/outputs stay strictly progressive (structured file/cmd/error summary + rolloutPath pointer).
-  // - Only extreme >240K-char marathons archive to clean `.md` + First Goal + Compaction Summary + Latest 8 turns.
+  // - 100% of User queries are ALWAYS preserved verbatim.
+  // - Pre-tool Codex narration within the same turn is collapsed to the final reply of that turn.
+  // - For >5 Codex turns, keep the latest 5 Codex replies verbatim and fold earlier Codex replies
+  //   into 1-line archive `[Lx-Ly]` index pointers (full transcript persisted to `.md`).
   const INLINE_PROGRESSIVE_CAP = 240_000;
+  const RECENT_CODEX_TURNS_KEEP = 5;
   const fmtLineAnchor = (m) => {
     if (!m?.jsonlEndLine) return '';
     return m.jsonlStartLine && m.jsonlStartLine !== m.jsonlEndLine
       ? ` \`[jsonl L${m.jsonlStartLine}-L${m.jsonlEndLine}]\``
       : ` \`[jsonl L${m.jsonlEndLine}]\``;
   };
-  const failedCmds = cmdsList.filter((c) => c.exitCode !== null && c.exitCode !== 0);
-  const normalCmds = cmdsList.filter((c) => c.exitCode === null || c.exitCode === 0);
+  const failedCmds = cmdsList.filter((c) => c.exitCode !== null && c.exitCode !== 0 && !isReadOnlyExploreCmd(c.cmd));
+  const normalCmds = cmdsList.filter((c) => (c.exitCode === null || c.exitCode === 0) && !isReadOnlyExploreCmd(c.cmd));
+  const failedCmdPrefixes = failedCmds.map((c) => String(c.cmd || '').slice(0, 48).toLowerCase()).filter(Boolean);
+  const errsList = (recentErrors || [])
+    .filter((e) => {
+      const s = String(e || '').trim();
+      if (!s) return false;
+      const m = /^exit\s+[12]\s*:\s*(.+?)(?:\s*→|$)/i.exec(s);
+      if (m && isReadOnlyExploreCmd(m[1])) return false;
+      const low = s.toLowerCase();
+      if (failedCmdPrefixes.some((pref) => pref.length >= 12 && low.includes(pref))) return false;
+      return true;
+    })
+    .slice(-8);
   let lastUserIdx = -1;
   let userTurnCount = 0;
   for (let i = 0; i < fullMessages.length; i++) {
@@ -6499,17 +6602,47 @@ export function buildCodexWarmupPrompt(detail, langOpt = null, options = {}) {
     }
 
     if (totalChars <= INLINE_PROGRESSIVE_CAP) {
+      const codexIndices = [];
+      for (let i = 0; i < total; i++) {
+        if (fullMessages[i].role !== 'user') codexIndices.push(i);
+      }
+      const shouldFoldEarlierCodex = codexIndices.length > RECENT_CODEX_TURNS_KEEP;
+      const keepCodexSet = new Set(codexIndices.slice(-RECENT_CODEX_TURNS_KEEP));
+      const foldedCodexCount = shouldFoldEarlierCodex ? codexIndices.length - keepCodexSet.size : 0;
       out.push(
-        isEn
-          ? `## [P1] Full Conversation History (${total} messages, unclipped)`
-          : `## [P1] 完整历史对话原文（共 ${total} 条消息，未压缩）`
+        shouldFoldEarlierCodex
+          ? isEn
+            ? `## [P1] Focused Conversation History (All User Queries + Latest ${RECENT_CODEX_TURNS_KEEP} Codex Replies · ${foldedCodexCount} Earlier Codex Replies Indexed)`
+            : `## [P1] 聚焦对话历史（全部用户原话 + 近 ${RECENT_CODEX_TURNS_KEEP} 轮 Codex 完整回复 · 早期 ${foldedCodexCount} 条回复已索引）`
+          : isEn
+            ? `## [P1] Full Conversation History (${total} messages, unclipped)`
+            : `## [P1] 完整历史对话原文（共 ${total} 条消息，未压缩）`
       );
       for (let i = 0; i < total; i++) {
         const m = fullMessages[i];
         const roleLabel = m.role === 'user' ? (isEn ? 'User' : '用户') : 'Codex';
         out.push(`### #${i + 1} · ${roleLabel}${latestUserTag(i, isEn)}${fmtLineAnchor(m)}`);
-        out.push(m.text);
-        out.push('');
+        if (shouldFoldEarlierCodex && m.role !== 'user' && !keepCodexSet.has(i)) {
+          const preview = String(m.text || '').replace(/\s+/g, ' ').trim();
+          const clipped = preview.slice(0, 68) + (preview.length > 68 ? '…' : '');
+          const arcRange = tocRangeByIdx.get(i + 1);
+          const ptr = arcRange
+            ? isEn
+              ? `archive \`[${arcRange}]\``
+              : `归档 \`[${arcRange}]\``
+            : isEn
+              ? 'see archive'
+              : '详见归档';
+          out.push(
+            isEn
+              ? `> _(Earlier Codex reply folded — read on demand via \`read_file\` at ${ptr}: ${clipped})_`
+              : `> _（早期 Codex 回复已折叠，${ptr} 按需 \`read_file\` 查阅：${clipped}）_`
+          );
+          out.push('');
+        } else {
+          out.push(m.text);
+          out.push('');
+        }
       }
       return out;
     }
