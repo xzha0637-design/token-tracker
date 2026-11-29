@@ -2,10 +2,10 @@
   <img src="./assets/logo.svg" alt="Token Tracker Logo" width="76" height="76" />
   <h1>Token Tracker for Antigravity</h1>
   <p>
-    <strong>The local cockpit for Antigravity: real-time quota &amp; context monitor + bidirectional OpenAI Codex collaboration.</strong>
+    <strong>Zero-Invasion Native Sidecar Cockpit &amp; Bidirectional Codex Workbench for Antigravity</strong>
   </p>
   <p>
-    <sub>100% local · Zero <code>npm install</code> · 0-LLM instant slash commands · Bilingual EN / 中文</sub>
+    <sub>100% Official Native Sidecar + MCP + Hooks · Zero <code>app.asar</code> patching / Zero CDP injection · Zero <code>npm install</code> · Apple HIG UI</sub>
   </p>
   <p>
     <strong>English</strong> &nbsp;·&nbsp; <a href="./README.zh-CN.md">简体中文</a>
@@ -36,9 +36,34 @@
 
 ---
 
-## 🚀 Quick Install
+## 🛡️ Why Token Tracker? (Zero-Invasion Security Boundary)
 
-Zero `npm install`, zero external runtime dependencies — pre-bundled pure JavaScript for **macOS, Linux & Windows**.
+Many Antigravity monitors patch `app.asar` or force `--remote-debugging-port=0` to inject scripts into the host Electron window. **Token Tracker stays 100% inside Antigravity's official plugin APIs** with zero binary patching and zero credential access:
+
+| Dimension | **Token Tracker (`v2.6.0`)** | `app.asar` Patch / CDP Injection Tools |
+| :--- | :--- | :--- |
+| **Host Integration** | **100% Official Native Sidecar + MCP + Hooks** | Patches `app.asar` or injects into host Electron DOM |
+| **macOS Signing & Enterprise Safety** | **Zero risk** (no modified app bundle, no OS shortcut edits, no debug port) | Can break `ElectronAsarIntegrity` signing or expose local CDP port |
+| **OAuth / Account Credentials** | **Zero access** (strictly local logs + official local services) | Often reads local OAuth credentials or polls remote account APIs |
+| **Permanent Turn-0 Context Bloat** | **0 always-on rules** (no `rules/*.md`, 0-LLM instant slash hooks) | Varies |
+| **Warm Query Latency** | **`0.01 ms`** (Worker boot pre-warm + multi-endpoint LRU + hot-reload) | Varies |
+| **Antigravity ↔ Codex Workflow** | **Full loop** (chat-first dispatch + unbound hard gate + workspace inheritance + symmetrical `[Codex #N]` ↔ `[AGY #N]` naming) | Read-only monitoring only |
+
+---
+
+## 🚀 Quick Install (Zero `npm install`)
+
+### 🤖 Option 1: One-Sentence AI Agent Install (Recommended)
+
+Copy and send this sentence directly to **Antigravity** (or any coding agent):
+
+```text
+Please install the Token Tracker for Antigravity plugin by running `curl -fsSL https://raw.githubusercontent.com/xzha0637-design/token-tracker/main/install.sh | bash` (on Windows PowerShell: `irm https://raw.githubusercontent.com/xzha0637-design/token-tracker/main/install.ps1 | iex`), then tell me how to open the dashboard.
+```
+
+### 💻 Option 2: Direct Terminal Command (macOS / Linux / Windows)
+
+Pre-bundled pure JavaScript with zero runtime dependencies:
 
 **macOS / Linux:**
 ```bash

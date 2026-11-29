@@ -2,10 +2,10 @@
   <img src="./assets/logo.svg" alt="Token Tracker Logo" width="76" height="76" />
   <h1>Token Tracker for Antigravity</h1>
   <p>
-    <strong>Antigravity 本地驾驶舱：实时额度与上下文监控 + OpenAI Codex 双向协同与一键迁移。</strong>
+    <strong>Antigravity 零侵入原生驾驶舱 &amp; Codex 双向协同工作台</strong>
   </p>
   <p>
-    <sub>100% 本地运行 · 免 <code>npm install</code> · 0-LLM 秒出指令 · 中英双语自动同步</sub>
+    <sub>100% 官方 Native Sidecar + MCP + Hook · 零改盘 / 零 CDP 注入 · 免 <code>npm install</code> · Apple macOS 视觉 · 0-LLM 秒出指令</sub>
   </p>
   <p>
     <a href="./README.md">English</a> &nbsp;·&nbsp; <strong>简体中文</strong>
@@ -36,9 +36,34 @@
 
 ---
 
+## 🛡️ 为什么选择 Token Tracker？（零侵入安全边界对比）
+
+市面上不少 Antigravity 监控工具采用**改写 `app.asar`** 或**强开 `--remote-debugging-port=0` 注入主窗口 DOM** 的方案。Token Tracker 坚持 **100% 官方协议、零侵入、零账号凭证触碰**：
+
+| 维度 | **Token Tracker (`v2.6.0`)** | 改盘 / CDP 注入类监控工具 |
+| :--- | :--- | :--- |
+| **宿主挂载方式** | **100% 官方 Native Sidecar + MCP + Hook** | 修改 `app.asar` 或注入宿主 Electron DOM |
+| **macOS 签名 / 企业电脑安全** | **零风险**（不改客户端文件、不改系统快捷方式、不开调试端口） | 易触发 `ElectronAsarIntegrity` 拦截或本机调试端口暴露 |
+| **账号凭证 / OAuth 触碰** | **零触碰**（纯本地只读日志与官方本地服务） | 部分需读取本地 OAuth / 凭证或轮询远端账号接口 |
+| **常驻 Turn-0 上下文开销** | **0 常驻规则**（无 `rules/*.md`，斜杠指令 0-LLM 直出） | 视实现而定 |
+| **热查与切页性能** | **`0.01 ms`**（Worker 后台预热 + 多接口 LRU + 热更新不断连） | 视实现而定 |
+| **Antigravity ↔ Codex 协同** | **独家闭环**（对话窗派活 + 未绑定硬门禁 + 自动继承工作区 + 双端官方对称命名） | 仅单向只读监控 |
+
+---
+
 ## 🚀 一行安装（免 `npm install`）
 
-预打包零依赖纯 JS，开箱支持 **macOS / Linux / Windows**：
+### 🤖 方式一：一句话让 AI 自动安装（推荐）
+
+直接复制下面这句话发给 **Antigravity**（或任意 AI 编程助手）：
+
+```text
+请帮我安装 Token Tracker for Antigravity 插件：运行 curl -fsSL https://raw.githubusercontent.com/xzha0637-design/token-tracker/main/install.sh | bash（Windows 请用 irm https://raw.githubusercontent.com/xzha0637-design/token-tracker/main/install.ps1 | iex），完成后告诉我如何打开面板。
+```
+
+### 💻 方式二：终端一行命令（macOS / Linux / Windows）
+
+预打包零依赖纯 JS，开箱即用：
 
 **macOS / Linux：**
 ```bash
