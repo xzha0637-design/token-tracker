@@ -341,7 +341,7 @@ export async function handleApiRequest(pathname, method, data = {}) {
   if (cleanPath === '/api/codex/migrate') {
     invalidateCodexLru();
     const statsMod = await getStatsModule();
-    const res = await statsMod.migrateCodexToAntigravity({
+    const res = await statsMod.migrateCodexSessionsToAntigravity({
       ids: Array.isArray(data.ids) ? data.ids : null,
       days: Number.isFinite(Number(data.days)) && Number(data.days) > 0 ? Number(data.days) : 3,
       workspace: data.workspace || '',

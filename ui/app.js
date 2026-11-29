@@ -3414,7 +3414,7 @@
           );
           return;
         }
-        showCodexToast(d.message || errs[0]?.error || T('迁移未创建新会话', 'No sessions migrated'), false);
+        showCodexToast(d.message || d.error || errs[0]?.error || T('迁移未创建新会话', 'No sessions migrated'), false);
         return;
       } catch (err) {
         showCodexToast(String(err?.message || err), false);

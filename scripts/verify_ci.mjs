@@ -1088,6 +1088,9 @@ console.log(JSON.stringify({ type: 'item.completed', item: { type: 'agent_messag
     const scCodex = await handleApiRequest('/api/codex/sessions', 'GET', {});
     assert.equal(scCodex.status, 200);
     assert.ok(Array.isArray(scCodex.body.sessions), 'Sidecar /api/codex/sessions should return sessions array');
+    const scMig = await handleApiRequest('/api/codex/migrate', 'POST', { dryRun: true, days: 30 });
+    assert.equal(scMig.status, 200, 'Sidecar /api/codex/migrate dryRun must succeed');
+    assert.equal(scMig.body.ok, true);
   } finally {
     process.env.HOME = prevHome;
     if (prevData === undefined) delete process.env.TOKEN_TRACKER_DATA_DIR;
