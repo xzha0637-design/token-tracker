@@ -985,10 +985,50 @@ console.log(JSON.stringify({ type: 'item.completed', item: { type: 'agent_messag
   assert.equal(unboundGateRes.result?.structuredContent?.needsBindConfirmation, true);
 
   // Verify symmetrical Antigravity title formatting (`[Codex #N]` apply & clean restore)
-  const { formatAntigravityPairTitle } = await import(new URL('../scripts/token_stats.mjs', import.meta.url));
+  const {
+    formatAntigravityPairTitle,
+    computeCodexMessageHash,
+    buildCodexWarmupPrompt,
+  } = await import(new URL('../scripts/token_stats.mjs', import.meta.url));
   assert.equal(formatAntigravityPairTitle('Auth refactor', 7), '[Codex #7] Auth refactor');
   assert.equal(formatAntigravityPairTitle('[Codex #3] Auth refactor', 7), '[Codex #7] Auth refactor');
   assert.equal(formatAntigravityPairTitle('[Codex #7] Auth refactor', null), 'Auth refactor');
+  // Verify hash anchor determinism & progressive externalized `.md` archival on >24K-char transcripts
+  const h1 = computeCodexMessageHash({ role: 'user', text: 'hello world' });
+  const h2 = computeCodexMessageHash({ role: 'user', text: 'hello world' });
+  assert.equal(h1.length, 12);
+  assert.equal(h1, h2);
+  const longMsgs = Array.from({ length: 14 }, (_, i) => ({
+    role: i % 2 === 0 ? 'user' : 'assistant',
+    text: `Turn ${i + 1}: ` + 'x'.repeat(2400),
+  }));
+  const prevDataForArchive = process.env.TOKEN_TRACKER_DATA_DIR;
+  try {
+    process.env.TOKEN_TRACKER_DATA_DIR = join(fakeHome, '.gemini', 'antigravity', 'plugin_data', 'token-tracker');
+    const progPrompt = buildCodexWarmupPrompt(
+      {
+        meta: { rawId: 'codex-long-test-1234', title: 'Long Task', workspacePath: '', modelDisplayName: 'GPT-5', tokensUsed: 50000 },
+        turnCount: 14,
+        userRequests: ['Build feature X'],
+        qaMilestones: [],
+        fullMessages: longMsgs,
+        modifiedFiles: [],
+        recentCommands: [],
+        recentErrors: [],
+        latestReply: 'Done',
+        compactionCount: 1,
+        compactionSummaries: ['Earlier compaction summary: finalized schema and auth.'],
+      },
+      'en',
+      { depth: 'full', intent: 'warmup', includeGitState: false }
+    );
+    assert.ok(progPrompt.includes('migrated-transcripts/codex-long-test-1234.md'), 'Expected externalized clean .md archive path');
+    assert.ok(progPrompt.includes('Earlier compaction summary: finalized schema and auth.'), 'Expected native Codex compaction summary');
+    assert.ok(readFileSync(join(process.env.TOKEN_TRACKER_DATA_DIR, 'migrated-transcripts', 'codex-long-test-1234.md'), 'utf8').includes('Turn 1:'));
+  } finally {
+    if (prevDataForArchive === undefined) delete process.env.TOKEN_TRACKER_DATA_DIR;
+    else process.env.TOKEN_TRACKER_DATA_DIR = prevDataForArchive;
+  }
 
   proc.kill();
   console.log(`  ✓ MCP Server (${toolNames.length} tools, 3 UI HTML apps compiled via vm.Script, v2.0.0 hardening) passed`);
