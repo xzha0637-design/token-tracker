@@ -5662,6 +5662,11 @@ export async function generateCodexHandoffBrief(target = '1', langOpt = null) {
     lines.push(
       `- **Source Model**: ${meta.modelDisplayName} · **Cumulative Tokens**: ${fmtShort(meta.tokensUsed)} · **Turns**: ${detail.turnCount}${compactionCount ? ` · **Compactions**: ${compactionCount}` : ''}`
     );
+    if (meta.rolloutPath) {
+      lines.push(
+        `- **Raw Codex Transcript**: \`${meta.rolloutPath}\` _(read on demand only if you need raw tool outputs or full terminal logs)_`
+      );
+    }
     lines.push(`- **Original Goal**: ${firstGoal}`);
     if (tailReqs.length > 0) {
       lines.push('');
@@ -5707,6 +5712,11 @@ export async function generateCodexHandoffBrief(target = '1', langOpt = null) {
     lines.push(
       `- **原模型**：${meta.modelDisplayName} · **累计 Token**：${fmtShort(meta.tokensUsed)} · **轮次**：${detail.turnCount}${compactionCount ? ` · **压缩**：${compactionCount} 次` : ''}`
     );
+    if (meta.rolloutPath) {
+      lines.push(
+        `- **Codex 原始轨迹文件**：\`${meta.rolloutPath}\` _（仅在需要追溯原始终端输出或工具调用细节时按需读取）_`
+      );
+    }
     lines.push(`- **初始目标**：${firstGoal}`);
     if (tailReqs.length > 0) {
       lines.push('');
@@ -6098,6 +6108,11 @@ export function buildCodexWarmupPrompt(detail, langOpt = null, options = {}) {
     lines.push(
       `- **Source Model**: ${meta.modelDisplayName} · **Cumulative Tokens**: ${fmtShort(meta.tokensUsed)} · **Turns**: ${detail.turnCount}${compactionCount ? ` · **Compactions**: ${compactionCount}` : ''}`
     );
+    if (meta.rolloutPath) {
+      lines.push(
+        `- **Raw Codex Transcript**: \`${meta.rolloutPath}\` _(read on demand only if you need raw tool outputs or full terminal logs)_`
+      );
+    }
     lines.push(`- **Original Goal**: ${firstGoal}`);
     if (filesList.length > 0) {
       lines.push('');
@@ -6165,6 +6180,11 @@ export function buildCodexWarmupPrompt(detail, langOpt = null, options = {}) {
     lines.push(
       `- **原模型**：${meta.modelDisplayName} · **累计 Token**：${fmtShort(meta.tokensUsed)} · **轮次**：${detail.turnCount}${compactionCount ? ` · **压缩**：${compactionCount} 次` : ''}`
     );
+    if (meta.rolloutPath) {
+      lines.push(
+        `- **Codex 原始轨迹文件**：\`${meta.rolloutPath}\` _（仅在需要追溯原始终端输出或工具调用细节时按需读取）_`
+      );
+    }
     lines.push(`- **初始目标**：${firstGoal}`);
     if (filesList.length > 0) {
       lines.push('');
