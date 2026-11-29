@@ -239,14 +239,6 @@ try {
   process.exit(0);
 }
 
-// Fast-exit on multi-step tool loop continuations (`invocationNum` is 0-indexed
-// in Antigravity Desktop and may be 1-indexed in CLI; instant slash commands
-// always terminate on their very first invocation).
-if (payload.invocationNum && payload.invocationNum > 1) {
-  process.stdout.write('{}');
-  process.exit(0);
-}
-
 let commandText = extractCommandText(payload.lastUserInput);
 let parsed = parseInstantCommand(commandText);
 
@@ -344,6 +336,10 @@ async function tryPeriodicCodexAutoSync(hookPayload) {
 }
 
 if (!parsed) {
+  if (payload.invocationNum && payload.invocationNum > 1) {
+    process.stdout.write('{}');
+    process.exit(0);
+  }
   const autoSyncCtx = await tryPeriodicCodexAutoSync(payload);
   if (autoSyncCtx) {
     process.stdout.write(
@@ -360,6 +356,13 @@ if (!parsed) {
   } else {
     process.stdout.write('{}');
   }
+  process.exit(0);
+}
+
+// Keep invocationNum > 1 passthrough for normal slash commands, but ALWAYS intercept `codex-whoami`
+// (it carries a single-use nonce and must never leak to the LLM on multi-turn chats).
+if (parsed.kind !== 'codex-whoami' && payload.invocationNum && payload.invocationNum > 1) {
+  process.stdout.write('{}');
   process.exit(0);
 }
 
