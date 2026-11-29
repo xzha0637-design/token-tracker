@@ -3485,8 +3485,11 @@
     }
     const depthSel = $('codex-depth-select');
     if (depthSel) {
-      depthSel.options[0].textContent = T('深度多轮', 'Deep (Multi-turn)');
-      depthSel.options[1].textContent = T('精简摘要', 'Compact');
+      for (const opt of depthSel.options) {
+        if (opt.value === 'full') opt.textContent = T('完整历史', 'Full History');
+        else if (opt.value === 'deep') opt.textContent = T('深度多轮', 'Deep (Multi-turn)');
+        else if (opt.value === 'compact') opt.textContent = T('精简摘要', 'Compact');
+      }
       depthSel.value = state.codexDepth;
     }
     const syncPill = $('btn-codex-sync-pill');
@@ -3605,6 +3608,15 @@
     }
     const cliHint = $('codex-cli-hint');
     const topCodexBtn = $('btn-codex-workbench');
+    const autoSyncSel = $('codex-autosync-select');
+    if (autoSyncSel) {
+      const mins = Number(data?.codexAutoSyncMinutes || 0);
+      for (const opt of autoSyncSel.options) {
+        const v = Number(opt.value);
+        opt.textContent = v === 0 ? T('自动同步: 关', 'Auto-Sync: Off') : T(`自动同步: ${v}m`, `Auto-Sync: ${v}m`);
+      }
+      autoSyncSel.value = String([0, 5, 15, 30, 60].includes(mins) ? mins : 0);
+    }
     const collabEnabled = data?.codexCollabEnabled !== false;
     const collabToggle = $('codex-collab-toggle');
     const collabLbl = $('codex-collab-toggle-lbl');
@@ -3790,12 +3802,14 @@
     const titleEl = $('codex-detail-title');
     const bodyEl = $('codex-detail-body');
     const migBtn = $('btn-codex-migrate-one');
+    const deltaBtn = $('btn-codex-delta');
     const copyBtn = $('btn-codex-copy-warmup');
     const d = state.codexDetail;
 
     if (!d || !d.found) {
       if (titleEl) titleEl.textContent = T('选择左侧 Codex 会话预览', 'Select a Codex session to preview');
       if (migBtn) migBtn.disabled = true;
+      if (deltaBtn) deltaBtn.disabled = true;
       if (copyBtn) copyBtn.disabled = true;
       if (bodyEl && !state.codexSelectedId) {
         bodyEl.innerHTML = `<div class="empty-state">${T(
@@ -3812,6 +3826,10 @@
     if (migBtn) {
       migBtn.disabled = false;
       migBtn.textContent = directSend ? T('⚡ 迁移此会话', '⚡ Migrate Chat') : T('📋 复制迁移指令', '📋 Copy Migrate Cmd');
+    }
+    if (deltaBtn) {
+      deltaBtn.disabled = false;
+      deltaBtn.textContent = T('↻ 增量同步', '↻ Pull Delta');
     }
     if (copyBtn) {
       copyBtn.disabled = false;
@@ -3962,7 +3980,8 @@
   });
 
   $('codex-depth-select')?.addEventListener('change', (ev) => {
-    state.codexDepth = ev.target.value === 'compact' ? 'compact' : 'deep';
+    const v = ev.target.value;
+    state.codexDepth = v === 'compact' ? 'compact' : v === 'full' ? 'full' : 'deep';
     if (state.codexSelectedId) fetchCodexDetail(state.codexSelectedId);
   });
 
@@ -4016,6 +4035,68 @@
   $('btn-codex-migrate-one')?.addEventListener('click', () => {
     if (state.codexSelectedId) {
       triggerCodexMigration({ ids: [state.codexSelectedId] });
+    }
+  });
+
+  $('btn-codex-delta')?.addEventListener('click', async () => {
+    if (!state.codexSelectedId) return;
+    const btn = $('btn-codex-delta');
+    if (btn) btn.disabled = true;
+    try {
+      const r = await fetch(`/api/codex/delta?id=${encodeURIComponent(state.codexSelectedId)}&lang=${state.lang}`);
+      const data = await r.json();
+      if (!data.found) {
+        showCodexToast(data.error || T('未找到该 Codex 会话', 'Codex session not found'), false);
+      } else if (!data.hasDelta) {
+        showCodexToast(data.deltaPrompt || T('暂无新增对话需要同步', 'No new messages since last sync'), true);
+      } else {
+        const directSend = Boolean(window.__TOKEN_TRACKER_MCP__?.canSendMessage?.());
+        if (directSend && window.__TOKEN_TRACKER_MCP__?.sendMessage) {
+          await window.__TOKEN_TRACKER_MCP__.sendMessage(data.deltaPrompt);
+          showCodexToast(T(`✓ 已增量同步 ${data.newMessageCount} 条新消息到当前对话！`, `✓ Synced ${data.newMessageCount} new messages to chat!`), true);
+        } else if (window.__TOKEN_TRACKER_MCP__?.copyText) {
+          await window.__TOKEN_TRACKER_MCP__.copyText(data.deltaPrompt);
+          showCodexToast(T(`✓ 已复制 ${data.newMessageCount} 条增量消息，粘贴到对话即可同步！`, `✓ Copied ${data.newMessageCount} delta messages!`), true);
+        }
+      }
+    } catch (err) {
+      showCodexToast(String(err?.message || err), false);
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  });
+
+  $('btn-codex-review')?.addEventListener('click', async () => {
+    const btn = $('btn-codex-review');
+    const resBox = $('codex-send-result');
+    if (!btn || btn.dataset.busy === '1') return;
+    const cwd = state.codexDetail?.meta?.workspacePath || '';
+    btn.dataset.busy = '1';
+    btn.disabled = true;
+    const origTxt = btn.textContent;
+    btn.textContent = T('🔍 审查中…', '🔍 Reviewing…');
+    if (resBox) {
+      resBox.classList.remove('hidden');
+      resBox.innerHTML = `<div class="codex-send-loading">${T('Codex 正在只读审查当前 git 改动（P0/P1/P2）…', 'Codex is reviewing current git diff (read-only)…')}</div>`;
+    }
+    try {
+      const r = await fetch('/api/codex/review', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ cwd, lang: state.lang }),
+      });
+      const data = await r.json();
+      if (resBox) {
+        resBox.innerHTML = data.ok
+          ? `<div class="codex-send-ok"><strong>${T('🔍 Codex 独立 Review 报告（只读）', '🔍 Codex Second-Opinion Review (Read-Only)')}</strong><pre class="codex-send-reply">${esc(data.reply || '')}</pre></div>`
+          : `<div class="codex-send-err">${esc(data.error || T('独立 Review 失败', 'Review failed'))}</div>`;
+      }
+    } catch (err) {
+      if (resBox) resBox.innerHTML = `<div class="codex-send-err">${esc(String(err?.message || err))}</div>`;
+    } finally {
+      btn.dataset.busy = '0';
+      btn.disabled = false;
+      btn.textContent = origTxt;
     }
   });
 
@@ -4166,6 +4247,25 @@
     try {
       const fetcher = window.sidecar?.fetch || fetch;
       await fetcher('/api/codex/cancel', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+    } catch {}
+  });
+
+  $('codex-autosync-select')?.addEventListener('change', async (ev) => {
+    const mins = Math.max(0, Math.floor(Number(ev.target.value) || 0));
+    if (state.codexData) state.codexData.codexAutoSyncMinutes = mins;
+    try {
+      const fetcher = window.sidecar?.fetch || fetch;
+      await fetcher('/api/prefs', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ codexAutoSyncMinutes: mins }),
+      });
+      showCodexToast(
+        mins > 0
+          ? T(`✓ 已开启定期增量同步（每 ${mins} 分钟检查一次，仅补充上下文不干活）`, `✓ Periodic auto-sync enabled (every ${mins}m, context-only)`)
+          : T('✓ 已关闭定期增量同步', '✓ Periodic auto-sync disabled'),
+        true
+      );
     } catch {}
   });
 

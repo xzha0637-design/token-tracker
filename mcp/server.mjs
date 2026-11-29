@@ -183,10 +183,11 @@ function buildDashboardHtml() {
   const bridgeJs = readFileSync(files[3], 'utf-8');
 
   const bodyMatch = /<body[^>]*>([\s\S]*?)<\/body>/i.exec(rawHtml);
-  const bodyContent = (bodyMatch ? bodyMatch[1] : rawHtml).replace(
-    /<script\s+src="\/app\.js[^"]*"\s*><\/script>/gi,
-    ''
-  );
+  const bodyContent = (bodyMatch ? bodyMatch[1] : rawHtml)
+    .replace(/<script\s+src="\/app\.js[^"]*"\s*><\/script>/gi, '')
+    .replace(/<!--[\s\S]*?-->/g, '')
+    .replace(/>\s+</g, '><')
+    .trim();
 
   // Map MCP Apps host CSS tokens (--color-*, --font-sans) onto Token Tracker's theme variables.
   const mcpThemeCss = `
@@ -421,7 +422,7 @@ function compactStatsPayload(stats, { lightweight = false } = {}) {
 
 const server = new McpServer({
   name: 'token-tracker-dashboard',
-  version: '2.1.6',
+  version: '2.2.0',
 });
 
 // 1A. Full Dashboard UI Resource (`global` + `aux_pane`)
@@ -904,7 +905,9 @@ registerAppTool(
     });
     res.codexCli = await runnerMod.detectCodexCliAsync();
     res.bindings = runnerMod.listWorkspaceCodexBindings();
-    res.codexCollabEnabled = statsMod.isCodexCollabEnabled();
+    const uiPrefs = statsMod.getUiPrefs();
+    res.codexCollabEnabled = uiPrefs.codexCollabEnabled !== false;
+    res.codexAutoSyncMinutes = uiPrefs.codexAutoSyncMinutes || 0;
     return {
       content: [{ type: 'text', text: `ok (${res.totalMatched} codex sessions)` }],
       structuredContent: res,
@@ -987,12 +990,15 @@ registerAppTool(
     description: 'Internal app-only tool to clear the persisted workspace -> Codex session binding.',
     inputSchema: {
       cwd: z.string().min(1),
+      conversationId: z.string().optional(),
     },
     _meta: { ui: { visibility: ['app'] } },
   },
   async (args = {}) => {
     const runnerMod = await getCodexRunnerModule();
-    const removed = runnerMod.clearWorkspaceCodexBinding(args.cwd);
+    const removed = runnerMod.clearWorkspaceCodexBinding(args.cwd, {
+      conversationId: args.conversationId || '',
+    });
     return {
       content: [{ type: 'text', text: removed ? 'unbound' : 'not_found' }],
       structuredContent: { ok: true, removed, bindings: runnerMod.listWorkspaceCodexBindings() },
@@ -1006,7 +1012,7 @@ registerAppTool(
   {
     title: 'Delegate Task or Send Message to OpenAI Codex',
     description:
-      'Send an instruction from Antigravity to local OpenAI Codex CLI (`codex app-server --stdio` for native Desktop-visible threads, `codex queue` for open Desktop threads, or `codex exec` fallback). Use when the user asks Antigravity to orchestrate/delegate coding, debugging, or test execution to Codex and review its output.',
+      'Send an instruction from Antigravity to local OpenAI Codex CLI (`codex app-server --stdio` for native Desktop-visible threads, `codex queue` for open Desktop threads, or `codex exec` fallback). Supports optional `async: true` for non-blocking background runs (poll with `get_codex_run_status`, abort with `cancel_codex_run`) and `conversationId` scoping to prevent multi-window binding collisions.',
     inputSchema: {
       prompt: z
         .string()
@@ -1016,6 +1022,10 @@ registerAppTool(
         .string()
         .optional()
         .describe('Optional existing Codex session ID, ID prefix, or #1..#60 index to resume. When omitted, automatically reuses the active Codex session bound to `cwd` unless `newSession: true`.'),
+      conversationId: z
+        .string()
+        .optional()
+        .describe('Optional Antigravity conversation ID to scope workspace session binding so parallel chats in the same repo do not collide.'),
       newSession: z
         .boolean()
         .optional()
@@ -1032,6 +1042,10 @@ registerAppTool(
         .string()
         .optional()
         .describe('Optional Codex model override (e.g. "gpt-5-codex").'),
+      async: z
+        .boolean()
+        .optional()
+        .describe('Set true for long tasks to start Codex in the background and return `runId` immediately instead of blocking.'),
       timeoutSec: z
         .number()
         .int()
@@ -1048,8 +1062,8 @@ registerAppTool(
     if (!statsMod.isCodexCollabEnabled()) {
       const zh = (args.lang || statsMod.resolveLang()) !== 'en';
       const msg = zh
-        ? 'Codex 双向协同派单功能当前已在 Token Tracker 设置中关闭。如需使用，请在 Codex 工作台顶栏重新开启「协同派单」开关。'
-        : 'Codex collaboration delegation is currently disabled in Token Tracker settings. Re-enable "Codex Dispatch" in the Codex Workbench header to use it.';
+        ? 'Codex 双向协同派单功能当前已在 Token Tracker 设置中关闭。如需使用，请在 Codex 工作台顶栏重新开启「协同工作」开关。'
+        : 'Codex collaboration delegation is currently disabled in Token Tracker settings. Re-enable the collaboration switch in the Codex Workbench header to use it.';
       return {
         content: [{ type: 'text', text: msg }],
         structuredContent: { ok: false, disabled: true, error: msg },
@@ -1076,19 +1090,104 @@ registerAppTool(
       }
     }
 
-    const res = await runnerMod.runCodexTask({
+    const taskOpts = {
       prompt: args.prompt,
       cwd: resolvedCwd,
       sessionId: resolvedSessionId,
+      conversationId: args.conversationId || '',
       newSession: Boolean(args.newSession),
       sandbox: args.sandbox || 'read-only',
       model: args.model || '',
       timeoutMs: (args.timeoutSec || 180) * 1000,
-    });
+    };
+
+    if (args.async) {
+      const started = await runnerMod.startCodexTaskAsync(taskOpts);
+      return {
+        content: [{ type: 'text', text: started.ok ? started.message : started.error || 'Failed to start Codex task' }],
+        structuredContent: started,
+      };
+    }
+
+    const res = await runnerMod.runCodexTask(taskOpts);
     const resolvedLang = args.lang || (typeof statsMod.resolveLang === 'function' ? statsMod.resolveLang() : 'en');
     const md = runnerMod.renderCodexRunMarkdown(res, resolvedLang);
     return {
       content: [{ type: 'text', text: md }],
+      structuredContent: res,
+    };
+  }
+);
+
+registerAppTool(
+  server,
+  'codex_review_changes',
+  {
+    title: 'Second-Opinion Code Review via OpenAI Codex (Read-Only)',
+    description:
+      'Run a strictly read-only, cross-model independent Code Review on current uncommitted git changes (or against baseRef) using local OpenAI Codex CLI, returning P0/P1/P2 findings.',
+    inputSchema: {
+      cwd: z.string().optional().describe('Git workspace directory path to review.'),
+      baseRef: z.string().optional().describe('Optional git base ref (e.g. "main" or "HEAD~1") to diff against instead of uncommitted changes.'),
+      focus: z.string().optional().describe('Optional specific review focus (e.g. concurrency, SQL injection, edge cases).'),
+      model: z.string().optional().describe('Optional Codex model override.'),
+      lang: z.enum(['zh', 'en']).optional(),
+    },
+    _meta: { ui: { visibility: ['model', 'app'] } },
+  },
+  async (args = {}) => {
+    const [statsMod, runnerMod] = await Promise.all([getStatsModule(), getCodexRunnerModule()]);
+    const resolvedLang = args.lang || (typeof statsMod.resolveLang === 'function' ? statsMod.resolveLang() : 'en');
+    if (!statsMod.isCodexCollabEnabled()) {
+      const msg = resolvedLang !== 'en'
+        ? 'Codex 协同工作开关当前为 OFF，请在 Codex 工作台顶栏开启后再发起独立 Review。'
+        : 'Codex collaboration switch is currently OFF. Enable it in the Codex Workbench header to run Second-Opinion Review.';
+      return {
+        content: [{ type: 'text', text: msg }],
+        structuredContent: { ok: false, disabled: true, error: msg },
+      };
+    }
+    const res = await runnerMod.runCodexSecondOpinionReview({
+      cwd: args.cwd || '',
+      baseRef: args.baseRef || '',
+      focus: args.focus || '',
+      model: args.model || '',
+      lang: resolvedLang,
+    });
+    const text = res.noChanges
+      ? res.reply
+      : runnerMod.renderCodexRunMarkdown(res, resolvedLang);
+    return {
+      content: [{ type: 'text', text }],
+      structuredContent: res,
+    };
+  }
+);
+
+registerAppTool(
+  server,
+  'sync_codex_delta',
+  {
+    title: 'Pull New Codex Messages Since Last Sync (Incremental Delta)',
+    description:
+      'Extract only new messages added to a local Codex session since its last migration/sync watermark, so an already-migrated Antigravity conversation can stay in sync without re-sending full history.',
+    inputSchema: {
+      id: z.string().describe('Codex session ID, ID prefix, or #1..#60 index.'),
+      sinceMessageCount: z.number().int().min(0).optional().describe('Optional explicit message index watermark override.'),
+      updateWatermark: z.boolean().optional().describe('Advance the persisted sync watermark (default true).'),
+      lang: z.enum(['zh', 'en']).optional(),
+    },
+    _meta: { ui: { visibility: ['model', 'app'] } },
+  },
+  async (args = {}) => {
+    const statsMod = await getStatsModule();
+    const res = await statsMod.getCodexSessionDelta(args.id || '1', {
+      sinceMessageCount: typeof args.sinceMessageCount === 'number' ? args.sinceMessageCount : null,
+      updateWatermark: args.updateWatermark !== false,
+      lang: args.lang || null,
+    });
+    return {
+      content: [{ type: 'text', text: res.found ? res.deltaPrompt : res.error || 'Codex session not found' }],
       structuredContent: res,
     };
   }
@@ -1103,7 +1202,7 @@ registerAppTool(
     inputSchema: {
       id: z.string(),
       lang: z.enum(['zh', 'en']).optional(),
-      depth: z.enum(['compact', 'deep']).optional(),
+      depth: z.enum(['compact', 'deep', 'full']).optional(),
       intent: z.enum(['warmup', 'resume']).optional(),
     },
     _meta: { ui: { visibility: ['app'] } },
@@ -1130,6 +1229,7 @@ registerAppTool(
     inputSchema: {
       lang: z.enum(['zh', 'en']).optional(),
       codexCollabEnabled: z.boolean().optional(),
+      codexAutoSyncMinutes: z.number().int().min(0).max(1440).optional(),
     },
     _meta: { ui: { visibility: ['app'] } },
   },

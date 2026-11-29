@@ -35,12 +35,22 @@ function getDataDir(env = process.env) {
   return join(homedir(), '.gemini', 'antigravity', 'plugin_data', 'token-tracker');
 }
 
-function normalizeBindKey(rawPath) {
+function normalizeBindKey(rawPath, scope = '') {
   if (!rawPath || typeof rawPath !== 'string') return '';
   let s = rawPath.trim().replace(/\\/g, '/');
   if (/^\/[A-Za-z]:\//.test(s)) s = s.slice(1);
   if (/^[A-Za-z]:\//.test(s)) s = s[0].toLowerCase() + s.slice(1);
-  return s.replace(/\/+$/, '');
+  const base = s.replace(/\/+$/, '');
+  const cleanScope = String(scope || '').trim();
+  return cleanScope ? `${base}::${cleanScope}` : base;
+}
+
+function resolveBindingScope({ conversationId = '', branch = '' } = {}) {
+  const cid = String(conversationId || '').trim();
+  if (cid) return `conv:${cid}`;
+  const br = String(branch || '').trim();
+  if (br && br !== 'main' && br !== 'master' && br !== 'HEAD') return `branch:${br}`;
+  return '';
 }
 
 function loadBindingsFile(env = process.env) {
@@ -67,16 +77,25 @@ export function listWorkspaceCodexBindings({ env = process.env } = {}) {
     .sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)));
 }
 
-export function getWorkspaceCodexBinding(cwd, { env = process.env } = {}) {
-  const key = normalizeBindKey(cwd);
-  if (!key) return null;
+export function getWorkspaceCodexBinding(cwd, { env = process.env, conversationId = '', branch = '' } = {}) {
+  const scope = resolveBindingScope({ conversationId, branch });
+  const scopedKey = normalizeBindKey(cwd, scope);
+  const baseKey = normalizeBindKey(cwd);
+  if (!baseKey) return null;
   const data = loadBindingsFile(env);
-  const entry = data.byWorkspace[key];
+  if (scope) {
+    const scoped = data.byWorkspace[scopedKey];
+    if (scoped && typeof scoped.sessionId === 'string') return { ...scoped, scope };
+    // When explicitly scoped by conversationId, do not silently cross-contaminate with another conversation's workspace binding
+    if (conversationId) return null;
+  }
+  const entry = data.byWorkspace[baseKey];
   return entry && typeof entry.sessionId === 'string' ? entry : null;
 }
 
-export function saveWorkspaceCodexBinding(cwd, sessionId, { env = process.env } = {}) {
-  const key = normalizeBindKey(cwd);
+export function saveWorkspaceCodexBinding(cwd, sessionId, { env = process.env, conversationId = '', branch = '' } = {}) {
+  const scope = resolveBindingScope({ conversationId, branch });
+  const key = normalizeBindKey(cwd, scope);
   const sid = String(sessionId || '').trim().replace(/^(?:codex:|#)/i, '');
   if (!key || !sid) return;
   try {
@@ -87,16 +106,17 @@ export function saveWorkspaceCodexBinding(cwd, sessionId, { env = process.env } 
       updatedAt: new Date().toISOString(),
     };
     const entries = Object.entries(data.byWorkspace);
-    if (entries.length > 64) {
+    if (entries.length > 96) {
       entries.sort((a, b) => String(b[1]?.updatedAt || '').localeCompare(String(a[1]?.updatedAt || '')));
-      data.byWorkspace = Object.fromEntries(entries.slice(0, 64));
+      data.byWorkspace = Object.fromEntries(entries.slice(0, 96));
     }
     atomicWriteJson(join(dir, 'codex-bindings.json'), data);
   } catch {}
 }
 
-export function clearWorkspaceCodexBinding(cwd, { env = process.env } = {}) {
-  const key = normalizeBindKey(cwd);
+export function clearWorkspaceCodexBinding(cwd, { env = process.env, conversationId = '', branch = '' } = {}) {
+  const scope = resolveBindingScope({ conversationId, branch });
+  const key = normalizeBindKey(cwd, scope);
   if (!key) return false;
   try {
     const dir = getDataDir(env);
@@ -458,6 +478,8 @@ function serializeRun(rec) {
     modifiedFiles: rec.modifiedFiles,
     commands: rec.commands,
     gitDiffStat: rec.gitDiffStat,
+    netChanges: rec.netChanges || null,
+    reply: rec.status !== 'running' && rec.result?.reply ? rec.result.reply.slice(0, 4000) : null,
     error: rec.error,
   };
 }
@@ -496,10 +518,95 @@ export function cancelCodexRun(runId = '') {
   return { ok: true, runId: rec.runId, status: 'cancelled' };
 }
 
+async function captureGitStatusSnapshot(cwd, env) {
+  const map = new Map();
+  if (!cwd || !existsSync(cwd)) return { isGitRepo: false, branch: '', files: map };
+  let branch = '';
+  try {
+    const { stdout: bOut } = await execFileAsync('git', ['rev-parse', '--abbrev-ref', 'HEAD'], {
+      cwd,
+      env,
+      encoding: 'utf8',
+      timeout: 2_000,
+    });
+    branch = String(bOut || '').trim();
+  } catch {
+    return { isGitRepo: false, branch: '', files: map };
+  }
+  try {
+    const { stdout } = await execFileAsync('git', ['status', '--porcelain', '-uall'], {
+      cwd,
+      env,
+      encoding: 'utf8',
+      timeout: 3_000,
+      maxBuffer: 512 * 1024,
+    });
+    for (const line of String(stdout || '').split(/\r?\n/)) {
+      if (line.length < 4) continue;
+      const code = line.slice(0, 2);
+      const rawPath = line.slice(3).trim();
+      const arrowIdx = rawPath.indexOf(' -> ');
+      const filePath = (arrowIdx >= 0 ? rawPath.slice(arrowIdx + 4) : rawPath).replace(/^"|"$/g, '');
+      if (filePath) map.set(filePath, code);
+    }
+  } catch {}
+  return { isGitRepo: true, branch, files: map };
+}
+
+function shellQuoteArg(p) {
+  return `'${String(p || '').replace(/'/g, `'\\''`)}'`;
+}
+
+function computeNetGitChanges(preSnap, postSnap, codexReportedFiles = []) {
+  if (!preSnap?.isGitRepo || !postSnap?.isGitRepo) return null;
+  const preFiles = preSnap.files || new Map();
+  const postFiles = postSnap.files || new Map();
+  const codexOnlyTracked = [];
+  const codexOnlyUntracked = [];
+  const sharedWithUser = [];
+  const reportedSet = new Set(
+    (codexReportedFiles || []).map((f) => String(f?.path || '').replace(/^\.\//, ''))
+  );
+
+  for (const [filePath, code] of postFiles.entries()) {
+    const wasDirty = preFiles.has(filePath);
+    if (!wasDirty) {
+      if (code === '??') codexOnlyUntracked.push(filePath);
+      else codexOnlyTracked.push(filePath);
+    } else if (reportedSet.has(filePath)) {
+      sharedWithUser.push(filePath);
+    }
+  }
+
+  const undoParts = [];
+  if (codexOnlyTracked.length > 0) {
+    undoParts.push(`git checkout -- ${codexOnlyTracked.slice(0, 25).map(shellQuoteArg).join(' ')}`);
+  }
+  if (codexOnlyUntracked.length > 0) {
+    undoParts.push(`rm -f -- ${codexOnlyUntracked.slice(0, 25).map(shellQuoteArg).join(' ')}`);
+  }
+  const safeUndoCommand = undoParts.length > 0 ? undoParts.join(' && ') : null;
+
+  return {
+    preDirtyCount: preFiles.size,
+    codexOnlyTracked,
+    codexOnlyUntracked,
+    sharedWithUser,
+    dirtyWorkspaceWarning: preFiles.size > 0,
+    safeUndoCommand,
+  };
+}
+
 async function captureGitDiff(cwd, env) {
-  if (!cwd || !existsSync(cwd)) return { stat: null, patch: null };
+  const empty = { stat: null, patch: null, truncated: false, totalBytes: 0, files: [], omittedFiles: [] };
+  if (!cwd || !existsSync(cwd)) return empty;
   let stat = null;
   let patch = null;
+  let truncated = false;
+  let totalBytes = 0;
+  const files = [];
+  const omittedFiles = [];
+
   try {
     const { stdout } = await execFileAsync('git', ['diff', '--stat', '--no-color'], {
       cwd,
@@ -508,24 +615,60 @@ async function captureGitDiff(cwd, env) {
       timeout: 3_000,
     });
     const trimmed = String(stdout || '').trim();
-    if (trimmed) stat = trimmed.slice(0, 2000);
+    if (trimmed) stat = trimmed.slice(0, 3000);
   } catch {}
-  if (stat) {
+
+  try {
+    const { stdout } = await execFileAsync('git', ['diff', '--numstat', '--no-color'], {
+      cwd,
+      env,
+      encoding: 'utf8',
+      timeout: 3_000,
+    });
+    for (const line of String(stdout || '').split(/\r?\n/)) {
+      if (!line.trim()) continue;
+      const parts = line.split('\t');
+      if (parts.length < 3) continue;
+      const isBinary = parts[0] === '-' || parts[1] === '-';
+      files.push({
+        path: parts.slice(2).join('\t'),
+        insertions: isBinary ? 0 : Number(parts[0]) || 0,
+        deletions: isBinary ? 0 : Number(parts[1]) || 0,
+        isBinary,
+      });
+    }
+  } catch {}
+
+  if (stat || files.length > 0) {
     try {
       const { stdout } = await execFileAsync('git', ['diff', '-U2', '--no-color'], {
         cwd,
         env,
         encoding: 'utf8',
         timeout: 3_000,
-        maxBuffer: 1024 * 1024,
+        maxBuffer: 2 * 1024 * 1024,
       });
       const trimmed = String(stdout || '').trim();
-      if (trimmed && trimmed.length <= 8192) {
-        patch = maskSecrets(trimmed);
+      totalBytes = Buffer.byteLength(trimmed, 'utf8');
+      if (trimmed) {
+        const MAX_PATCH = 8192;
+        if (trimmed.length <= MAX_PATCH) {
+          patch = maskSecrets(trimmed);
+        } else {
+          truncated = true;
+          const head = trimmed.slice(0, MAX_PATCH);
+          patch = maskSecrets(head) + `\n... [diff truncated: ${totalBytes} bytes total; inspect omitted files via read_file]`;
+          // Identify which files did not appear inside the first 8KB preview
+          for (const f of files) {
+            if (!head.includes(`diff --git a/${f.path}`) && !head.includes(`b/${f.path}`)) {
+              omittedFiles.push(f.path);
+            }
+          }
+        }
       }
     } catch {}
   }
-  return { stat, patch };
+  return { stat, patch, truncated, totalBytes, files, omittedFiles };
 }
 
 function parseCodexJsonlOutput(stdoutText) {
@@ -1275,20 +1418,34 @@ export async function runCodexTask({
   prompt,
   cwd = '',
   sessionId = '',
+  conversationId = '',
   newSession = false,
   sandbox = 'read-only',
   model = '',
   timeoutMs = 180_000,
   skipGitRepoCheck = true,
   env = process.env,
+  preCreatedRunRec = null,
 } = {}) {
   const cleanPrompt = String(prompt || '').trim();
   const safeSandbox = ALLOWED_SANDBOXES.has(sandbox) ? sandbox : 'read-only';
   const cleanCwd = String(cwd || '').trim();
+  const cleanConvId = String(conversationId || '').trim();
+  const effectiveCwd = cleanCwd || process.cwd();
+  const preGitSnap =
+    cleanCwd && existsSync(cleanCwd)
+      ? await captureGitStatusSnapshot(cleanCwd, env)
+      : { isGitRepo: false, branch: '', files: new Map() };
+  const activeBranch = preGitSnap.branch || '';
+
   let cleanSession = String(sessionId || '').trim().replace(/^(?:codex:|#)/i, '');
   let reusedBinding = false;
   if (!cleanSession && !newSession && cleanCwd) {
-    const bound = getWorkspaceCodexBinding(cleanCwd, { env });
+    const bound = getWorkspaceCodexBinding(cleanCwd, {
+      env,
+      conversationId: cleanConvId,
+      branch: activeBranch,
+    });
     if (bound?.sessionId) {
       cleanSession = bound.sessionId;
       reusedBinding = true;
@@ -1357,32 +1514,57 @@ export async function runCodexTask({
     };
   }
 
-  const runRec = createRunRecord({
-    prompt: cleanPrompt,
-    cwd: cleanCwd,
-    sessionId: cleanSession,
-    sandbox: safeSandbox,
-    model: cleanModel,
-  });
+  const runRec =
+    preCreatedRunRec ||
+    createRunRecord({
+      prompt: cleanPrompt,
+      cwd: cleanCwd,
+      sessionId: cleanSession,
+      sandbox: safeSandbox,
+      model: cleanModel,
+    });
 
-  const lockKey = cleanSession ? `sid:${cleanSession}` : `ws:${normalizeBindKey(cleanCwd || process.cwd())}`;
+  const bindScope = resolveBindingScope({ conversationId: cleanConvId, branch: activeBranch });
+  const lockKey = cleanSession
+    ? `sid:${cleanSession}`
+    : `ws:${normalizeBindKey(effectiveCwd, bindScope)}`;
   return withSessionLock(lockKey, async () => {
     const target = resolveSpawnTarget(cli.binPath);
     const finalize = async (res) => {
       let gitDiffStat = null;
       let gitDiffPatch = null;
+      let gitDiffTruncated = false;
+      let gitDiffTotalBytes = 0;
+      let gitDiffFiles = [];
+      let gitDiffOmittedFiles = [];
+      let netChanges = null;
       if (res && res.ok && safeSandbox === 'workspace-write') {
-        const diff = await captureGitDiff(cleanCwd || res.cwd, env);
+        const workCwd = cleanCwd || res.cwd;
+        const [diff, postGitSnap] = await Promise.all([
+          captureGitDiff(workCwd, env),
+          captureGitStatusSnapshot(workCwd, env),
+        ]);
         gitDiffStat = diff.stat;
         gitDiffPatch = diff.patch;
+        gitDiffTruncated = diff.truncated;
+        gitDiffTotalBytes = diff.totalBytes;
+        gitDiffFiles = diff.files;
+        gitDiffOmittedFiles = diff.omittedFiles;
+        netChanges = computeNetGitChanges(preGitSnap, postGitSnap, res.modifiedFiles);
       }
       if (res && res.ok && res.sessionId && (cleanCwd || res.cwd)) {
-        saveWorkspaceCodexBinding(cleanCwd || res.cwd, res.sessionId, { env });
+        saveWorkspaceCodexBinding(cleanCwd || res.cwd, res.sessionId, {
+          env,
+          conversationId: cleanConvId,
+          branch: activeBranch,
+        });
       }
       runRec.sessionId = res?.sessionId || runRec.sessionId;
       runRec.modifiedFiles = res?.modifiedFiles || runRec.modifiedFiles;
       runRec.commands = res?.commands || runRec.commands;
       runRec.gitDiffStat = gitDiffStat;
+      runRec.netChanges = netChanges;
+      runRec.result = res;
       runRec.finishedAt = Date.now();
       runRec.status = runRec.cancelled ? 'cancelled' : res?.ok ? 'completed' : 'failed';
       runRec.error = res?.error || null;
@@ -1392,6 +1574,10 @@ export async function runCodexTask({
         runId: runRec.runId,
         ...(gitDiffStat ? { gitDiffStat } : {}),
         ...(gitDiffPatch ? { gitDiffPatch } : {}),
+        ...(gitDiffTruncated ? { gitDiffTruncated, gitDiffTotalBytes, gitDiffOmittedFiles } : {}),
+        ...(gitDiffFiles.length > 0 ? { gitDiffFiles } : {}),
+        ...(netChanges ? { netChanges } : {}),
+        ...(bindScope ? { bindingScope: bindScope } : {}),
         ...(reusedBinding ? { reusedBinding: true } : {}),
       };
     };
@@ -1563,8 +1749,26 @@ export function renderCodexRunMarkdown(res, lang = 'zh') {
         `- **执行命令 (${res.commands.length})**：${res.commands.slice(-4).map((c) => `\`${c.cmd}\`${c.exitCode ? ` (exit ${c.exitCode})` : ''}`).join(' · ')}`
       );
     }
+    if (res.netChanges) {
+      const nc = res.netChanges;
+      const pureCount = (nc.codexOnlyTracked?.length || 0) + (nc.codexOnlyUntracked?.length || 0);
+      if (nc.dirtyWorkspaceWarning) {
+        lines.push(
+          `- **工作区隔离提示**：派单前已有 \`${nc.preDirtyCount}\` 个未提交改动；本次纯 Codex 净改动 \`${pureCount}\` 个文件${nc.sharedWithUser?.length ? `，与用户未提交改动重叠 \`${nc.sharedWithUser.length}\` 个（${nc.sharedWithUser.map((f) => `\`${f}\``).join(', ')}）` : ''}`
+        );
+      }
+      if (nc.safeUndoCommand) {
+        lines.push(`- **安全回滚（仅撤销 Codex 净改动）**：\`${nc.safeUndoCommand}\``);
+      }
+    }
     if (res.gitDiffStat) {
       lines.push('', '#### Git Diff 摘要', '```text', res.gitDiffStat, '```');
+    }
+    if (res.gitDiffTruncated && res.gitDiffOmittedFiles?.length > 0) {
+      lines.push(
+        '',
+        `> ⚠️ **Diff 超过 8 KB（总计 ${(res.gitDiffTotalBytes / 1024).toFixed(1)} KB）**，以下文件未在下方 patch 中完整展示，请使用 \`read_file\` 逐一复核：${res.gitDiffOmittedFiles.map((f) => `\`${f}\``).join(' · ')}`
+      );
     }
     if (res.gitDiffPatch) {
       lines.push('', '#### 精简 Diff（≤8KB）', '```diff', res.gitDiffPatch, '```');
@@ -1595,8 +1799,26 @@ export function renderCodexRunMarkdown(res, lang = 'zh') {
         `- **Commands (${res.commands.length})**: ${res.commands.slice(-4).map((c) => `\`${c.cmd}\`${c.exitCode ? ` (exit ${c.exitCode})` : ''}`).join(' · ')}`
       );
     }
+    if (res.netChanges) {
+      const nc = res.netChanges;
+      const pureCount = (nc.codexOnlyTracked?.length || 0) + (nc.codexOnlyUntracked?.length || 0);
+      if (nc.dirtyWorkspaceWarning) {
+        lines.push(
+          `- **Workspace Isolation**: \`${nc.preDirtyCount}\` pre-existing uncommitted files; \`${pureCount}\` net Codex-only files${nc.sharedWithUser?.length ? `, \`${nc.sharedWithUser.length}\` overlapping user edits (${nc.sharedWithUser.map((f) => `\`${f}\``).join(', ')})` : ''}`
+        );
+      }
+      if (nc.safeUndoCommand) {
+        lines.push(`- **Safe Undo (Codex net changes only)**: \`${nc.safeUndoCommand}\``);
+      }
+    }
     if (res.gitDiffStat) {
       lines.push('', '#### Git Diff Summary', '```text', res.gitDiffStat, '```');
+    }
+    if (res.gitDiffTruncated && res.gitDiffOmittedFiles?.length > 0) {
+      lines.push(
+        '',
+        `> ⚠️ **Diff exceeded 8 KB (${(res.gitDiffTotalBytes / 1024).toFixed(1)} KB total)** — inspect these omitted files with \`read_file\` before approving: ${res.gitDiffOmittedFiles.map((f) => `\`${f}\``).join(' · ')}`
+      );
     }
     if (res.gitDiffPatch) {
       lines.push('', '#### Compact Diff (≤8KB)', '```diff', res.gitDiffPatch, '```');
@@ -1608,4 +1830,149 @@ export function renderCodexRunMarkdown(res, lang = 'zh') {
     }
   }
   return lines.join('\n');
+}
+
+/**
+ * Non-blocking async dispatch: immediately creates a run record, launches runCodexTask
+ * in the background, and returns { ok: true, started: true, runId, status: 'running' }
+ * so the caller (e.g. Antigravity main chat) can inspect live progress via getCodexRunStatus
+ * or abort via cancelCodexRun without blocking in a black box.
+ */
+export async function startCodexTaskAsync(options = {}) {
+  const cleanPrompt = String(options.prompt || '').trim();
+  const safeSandbox = ALLOWED_SANDBOXES.has(options.sandbox) ? options.sandbox : 'read-only';
+  const cleanCwd = String(options.cwd || '').trim();
+  if (!cleanPrompt) {
+    return { ok: false, started: false, error: 'Prompt is required.' };
+  }
+  const cli = await detectCodexCliAsync({ env: options.env || process.env });
+  if (!cli.available || !cli.binPath) {
+    return {
+      ok: false,
+      started: false,
+      codexAvailable: false,
+      installHint: cli.installHint,
+      error: `OpenAI Codex CLI (\`codex\`) not found on this machine. ${cli.installHint}`,
+    };
+  }
+  if (cleanCwd && !existsSync(cleanCwd)) {
+    return { ok: false, started: false, error: `Workspace directory does not exist: ${cleanCwd}` };
+  }
+  const runRec = createRunRecord({
+    prompt: cleanPrompt,
+    cwd: cleanCwd,
+    sessionId: String(options.sessionId || '').trim().replace(/^(?:codex:|#)/i, ''),
+    sandbox: safeSandbox,
+    model: String(options.model || '').trim(),
+  });
+  // Fire-and-forget background execution tracked in activeRuns
+  runCodexTask({ ...options, preCreatedRunRec: runRec }).catch((err) => {
+    runRec.finishedAt = Date.now();
+    runRec.status = 'failed';
+    runRec.error = String(err?.message || err || 'Unknown error');
+    pushRunEvent(runRec, 'failed', runRec.error);
+  });
+  return {
+    ok: true,
+    started: true,
+    async: true,
+    runId: runRec.runId,
+    status: 'running',
+    cwd: cleanCwd || process.cwd(),
+    sandbox: safeSandbox,
+    message: `Dispatched to Codex in background (runId=${runRec.runId}). Poll get_codex_run_status or stop via cancel_codex_run.`,
+  };
+}
+
+/**
+ * Cross-model Second-Opinion Code Review: strictly read-only, gathers current git diff
+ * (uncommitted or against baseRef) and asks local OpenAI Codex for an independent P0/P1/P2 audit.
+ */
+export async function runCodexSecondOpinionReview({
+  cwd = '',
+  baseRef = '',
+  focus = '',
+  sessionId = '',
+  model = '',
+  timeoutMs = 180_000,
+  lang = 'zh',
+  env = process.env,
+} = {}) {
+  const workDir = String(cwd || '').trim() || process.cwd();
+  if (!existsSync(workDir)) {
+    return { ok: false, error: `Workspace directory does not exist: ${workDir}` };
+  }
+  const zh = lang !== 'en';
+  const cleanRef = String(baseRef || '').trim();
+  // Validate baseRef against safe git ref chars to prevent flag injection
+  if (cleanRef && !/^[A-Za-z0-9._/~^-]+$/.test(cleanRef)) {
+    return { ok: false, error: `Invalid git baseRef: ${cleanRef}` };
+  }
+
+  let statusText = '';
+  let diffStat = '';
+  let diffBody = '';
+  try {
+    const { stdout } = await execFileAsync('git', ['status', '--short'], { cwd: workDir, env, encoding: 'utf8', timeout: 3_000 });
+    statusText = String(stdout || '').trim().slice(0, 2000);
+  } catch {
+    return { ok: false, error: `Not a git repository (or git unavailable): ${workDir}` };
+  }
+
+  const diffArgs = cleanRef ? ['diff', `${cleanRef}...HEAD`, '--no-color'] : ['diff', 'HEAD', '--no-color'];
+  try {
+    const { stdout } = await execFileAsync('git', [...diffArgs, '--stat'], { cwd: workDir, env, encoding: 'utf8', timeout: 3_000 });
+    diffStat = String(stdout || '').trim().slice(0, 3000);
+  } catch {}
+  try {
+    const { stdout } = await execFileAsync('git', [...diffArgs, '-U3'], { cwd: workDir, env, encoding: 'utf8', timeout: 5_000, maxBuffer: 2 * 1024 * 1024 });
+    diffBody = maskSecrets(String(stdout || '').trim());
+  } catch {}
+
+  if (!diffBody && !statusText) {
+    return {
+      ok: true,
+      noChanges: true,
+      cwd: workDir,
+      sandbox: 'read-only',
+      durationMs: 0,
+      reply: zh ? '当前工作区没有未提交的改动需要审查。' : 'No uncommitted changes found in this workspace to review.',
+    };
+  }
+
+  const MAX_DIFF_CHARS = 32_000;
+  const diffSnippet = diffBody.length > MAX_DIFF_CHARS
+    ? diffBody.slice(0, MAX_DIFF_CHARS) + `\n... [truncated at 32KB; total ${diffBody.length} chars — inspect remaining files directly if needed]`
+    : diffBody;
+
+  const focusLine = String(focus || '').trim();
+  const prompt = zh
+    ? [
+        '请作为独立的代码审查专家（Second-Opinion Reviewer，严格只读，不要修改任何文件），对当前仓库的改动做高信噪比缺陷审计。',
+        focusLine ? `重点关注：${focusLine}` : '重点排查：逻辑 Bug、边界条件/空值、并发竞态、安全与注入风险、性能退化、破坏向后兼容的回归。',
+        '输出要求：按 **P0（必须修）/ P1（建议修）/ P2（可选优化）** 分级列出真实问题，附精确文件路径与行号及修复建议；不要客套话，不要复述代码，如无真实问题请直接说明"未发现明显缺陷"。',
+        statusText ? `\n## git status --short\n\`\`\`text\n${statusText}\n\`\`\`` : '',
+        diffStat ? `\n## git diff --stat\n\`\`\`text\n${diffStat}\n\`\`\`` : '',
+        diffSnippet ? `\n## git diff\n\`\`\`diff\n${diffSnippet}\n\`\`\`` : '',
+      ].filter(Boolean).join('\n')
+    : [
+        'Act as an independent Second-Opinion Code Reviewer (strictly read-only; do NOT modify any files). Audit the workspace diff below for real defects.',
+        focusLine ? `Focus areas: ${focusLine}` : 'Focus on: logic bugs, edge cases/null handling, race conditions, security/injection risks, performance regressions, and breaking changes.',
+        'Output format: Group real findings by **P0 (Blocker) / P1 (Important) / P2 (Nice-to-have)** with exact file paths, line references, and concrete fixes. Skip fluff; if no real issues exist, state "No material defects found."',
+        statusText ? `\n## git status --short\n\`\`\`text\n${statusText}\n\`\`\`` : '',
+        diffStat ? `\n## git diff --stat\n\`\`\`text\n${diffStat}\n\`\`\`` : '',
+        diffSnippet ? `\n## git diff\n\`\`\`diff\n${diffSnippet}\n\`\`\`` : '',
+      ].filter(Boolean).join('\n');
+
+  const res = await runCodexTask({
+    prompt,
+    cwd: workDir,
+    sessionId,
+    newSession: !sessionId,
+    sandbox: 'read-only',
+    model,
+    timeoutMs,
+    env,
+  });
+  return { ...res, reviewMode: true, baseRef: cleanRef || 'HEAD', gitDiffStat: diffStat || res.gitDiffStat || null };
 }

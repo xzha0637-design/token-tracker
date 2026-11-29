@@ -281,9 +281,17 @@
               <option value="warmup">仅熟悉(不干活)</option>
               <option value="resume">直接续做</option>
             </select>
-            <select id="codex-depth-select" class="codex-model-sel" aria-label="上下文打包深度" title="选择提取多轮关键进展或精简摘要">
-              <option value="deep">深度多轮</option>
+            <select id="codex-depth-select" class="codex-model-sel" aria-label="上下文打包深度" title="选择完整历史原文、多轮关键进展或精简摘要">
+              <option value="full">完整历史</option>
+              <option value="deep" selected>深度多轮</option>
               <option value="compact">精简摘要</option>
+            </select>
+            <select id="codex-autosync-select" class="codex-model-sel" aria-label="定期自动增量同步" title="定期通过 Hook 检测 Codex 新消息并自动同步到对应 Antigravity 对话（仅了解上下文）">
+              <option value="0">自动同步: 关</option>
+              <option value="5">自动同步: 5m</option>
+              <option value="15">自动同步: 15m</option>
+              <option value="30">自动同步: 30m</option>
+              <option value="60">自动同步: 60m</option>
             </select>
             <button type="button" id="btn-codex-migrate-batch" class="primary-btn codex-cta-btn">⚡ 一键迁移近 3 天活跃对话</button>
           </div>
@@ -332,6 +340,7 @@
               </div>
               <div style="display:flex;gap:6px;flex-shrink:0">
                 <button type="button" id="btn-codex-migrate-one" class="primary-btn codex-mini-cta" disabled>⚡ 迁移此会话</button>
+                <button type="button" id="btn-codex-delta" class="icon-btn text-btn" disabled title="拉取上次迁移之后的新增对话">↻ 增量同步</button>
                 <button type="button" id="btn-codex-copy-warmup" class="icon-btn text-btn" disabled>复制预热词</button>
               </div>
             </div>
@@ -360,6 +369,7 @@
                   <option value="workspace-write">可改文件</option>
                 </select>
                 <button type="button" id="btn-codex-stop" class="icon-btn text-btn hidden" title="停止当前 Codex 任务">■ 停止</button>
+                <button type="button" id="btn-codex-review" class="icon-btn text-btn" title="让 Codex 以只读模式独立审查当前未提交改动">🔍 独立 Review</button>
                 <button type="button" id="btn-codex-send" class="primary-btn codex-mini-cta">➤ 发给 Codex</button>
               </div>
               <div id="codex-cli-hint" class="codex-cli-hint hidden"></div>

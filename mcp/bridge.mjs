@@ -179,7 +179,7 @@ async function mcpFetch(urlStr, init = {}) {
     const lang = u.searchParams.get('lang');
     if (lang) args.lang = lang;
     const depth = u.searchParams.get('depth');
-    if (depth === 'compact' || depth === 'deep') args.depth = depth;
+    if (depth === 'compact' || depth === 'deep' || depth === 'full') args.depth = depth;
     const intent = u.searchParams.get('intent');
     if (intent === 'warmup' || intent === 'resume') args.intent = intent;
     const result = await app.callServerTool({
@@ -239,6 +239,31 @@ async function mcpFetch(urlStr, init = {}) {
     const result = await app.callServerTool({
       name: 'unbind_codex_workspace',
       arguments: body,
+    });
+    return { ok: !result?.isError, status: result?.isError ? 500 : 200, json: async () => result?.structuredContent || {} };
+  }
+
+  if (u.pathname === '/api/codex/review') {
+    let body = {};
+    try {
+      body = typeof init?.body === 'string' ? JSON.parse(init.body) : init?.body || {};
+    } catch {}
+    const result = await app.callServerTool(
+      {
+        name: 'codex_review_changes',
+        arguments: body,
+      },
+      620_000
+    );
+    return { ok: !result?.isError, status: result?.isError ? 500 : 200, json: async () => result?.structuredContent || {} };
+  }
+
+  if (u.pathname === '/api/codex/delta') {
+    const id = u.searchParams.get('id') || '1';
+    const lang = u.searchParams.get('lang') || undefined;
+    const result = await app.callServerTool({
+      name: 'sync_codex_delta',
+      arguments: { id, ...(lang ? { lang } : {}) },
     });
     return { ok: !result?.isError, status: result?.isError ? 500 : 200, json: async () => result?.structuredContent || {} };
   }

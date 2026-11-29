@@ -5,7 +5,7 @@ description: Antigravity ↔ OpenAI Codex 双向协同与迁移（跟/和 Codex 
 
 # Codex ↔ Antigravity Bidirectional Workflow (`/codex`)
 
-Supports both **Codex → Antigravity migration** (read-only `~/.codex` SQLite + JSONL) and **Antigravity → Codex delegation** (Antigravity orchestrates & reviews while local OpenAI Codex CLI executes via `codex app-server --stdio` → `codex queue` → `codex exec` fallback, with native Codex Desktop visibility and workspace auto-binding). Always use the `token-tracker_dashboard` MCP tools (`codex_status`, `send_to_codex`, `get_codex_run_status`, `cancel_codex_run`) instead of improvising raw `codex` shell commands.
+Supports both **Codex → Antigravity migration** (read-only `~/.codex` SQLite + JSONL, supporting `full` unclipped history / `deep` / `compact`, plus incremental `sync_codex_delta`) and **Antigravity → Codex delegation** (`send_to_codex` with git baseline isolation, safe net-change undo, smart diff index, optional `async: true`, `conversationId` binding scope, and `codex_review_changes` read-only Second-Opinion Review). Always use the `token-tracker_dashboard` MCP tools (`codex_status`, `send_to_codex`, `codex_review_changes`, `sync_codex_delta`, `get_codex_run_status`, `cancel_codex_run`) instead of improvising raw `codex` shell commands.
 
 ## Commands & Modes
 
