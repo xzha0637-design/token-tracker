@@ -2,6 +2,11 @@
 
 All notable changes to **Token Tracker for Antigravity** are documented in this file.
 
+## [2.0.4] - 2026-11-29
+
+### Improved
+- **Session Continuity & Migrated-Chat Prompt Rule**: Updated `rules/codex-collab.md` and `skills/codex-handoff/SKILL.md` so delegated Codex chats always default to the current workspace and stay in the same Codex session unless explicitly asked to open a new one; when the current Antigravity chat was migrated from Codex, the agent now asks whether to continue in the original Codex session or start a fresh session before the first delegation.
+
 ## [2.0.3] - 2026-11-29
 
 ### Improved

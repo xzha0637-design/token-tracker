@@ -14,7 +14,8 @@ Supports both **Codex → Antigravity migration** (read-only `~/.codex` SQLite +
    - `/codex 1` or `/codex <idPrefix>` → prints a secret-masked handoff brief right in chat.
 2. **Antigravity Orchestrates → Codex Executes (`/codex run` & `/codex send`, or natural language like "让 Codex 去写/改/测...")**:
    - Use the `send_to_codex` MCP tool directly (and `codex_status` first if unsure whether `codex` CLI is installed/authenticated):
-     - **Seamless workspace auto-binding**: `send_to_codex({ prompt: "<clear task + verification command>", cwd: "<workspace_path>", sandbox: "workspace-write" })` automatically reuses the active Codex Desktop thread bound to `cwd` (survives compaction!). Pass `newSession: true` only when the user explicitly wants a brand-new Codex thread.
+     - **Default same-workspace & persistent session**: Always pass `cwd: "<current_workspace_path>"`. Unless the user explicitly asks to open a fresh session, keep all follow-up delegations in the **same** Codex session (reusing the workspace-bound thread or same `sessionId`; do NOT pass `newSession: true` unprompted).
+     - **Migrated-from-Codex check**: If the current Antigravity chat was migrated from Codex (e.g. `[Codex]` title or warm-up/handoff context containing an original Codex `sessionId`), **ask the user before the first delegation** whether to continue inside that original Codex session (`sessionId: "<oldId>"`) or start a brand-new Codex session in the same workspace (`newSession: true`).
      - **Target a specific Codex thread**: `send_to_codex({ sessionId: "<id-or-#index>", prompt: "<next instruction>", sandbox: "workspace-write" })` (auto-inherits that session's workspace, and seamlessly queues live into Codex Desktop if the thread is currently open there).
    - **3-Step Review Guardrail**:
      1. Always include explicit acceptance criteria + the exact test/check command in `prompt`.
