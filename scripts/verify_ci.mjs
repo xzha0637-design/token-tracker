@@ -976,6 +976,14 @@ console.log(JSON.stringify({ type: 'item.completed', item: { type: 'agent_messag
     assert.ok(hOut.injectSteps?.[0]?.systemMessage?.systemMessage?.length > 20);
   }
 
+  // Verify send_to_codex hard-blocks unbound Antigravity conversations without createNewAndBind: true
+  const unboundGateRes = await call('tools/call', {
+    name: 'send_to_codex',
+    arguments: { prompt: 'Run unit tests', conversationId: 'conv-unbound-9999', lang: 'en' },
+  });
+  assert.equal(unboundGateRes.result?.isError, true, 'Unbound chat without createNewAndBind must be hard-blocked');
+  assert.equal(unboundGateRes.result?.structuredContent?.needsBindConfirmation, true);
+
   proc.kill();
   console.log(`  ✓ MCP Server (${toolNames.length} tools, 3 UI HTML apps compiled via vm.Script, v2.0.0 hardening) passed`);
 

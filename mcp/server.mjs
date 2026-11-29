@@ -1030,7 +1030,7 @@ registerAppTool(
   {
     title: 'Delegate Task or Send Message to OpenAI Codex',
     description:
-      'Send an instruction from Antigravity to local OpenAI Codex CLI (`codex app-server --stdio` for native Desktop-visible threads, `codex queue` for open Desktop threads, or `codex exec` fallback). Supports optional `async: true` for non-blocking background runs (poll with `get_codex_run_status`, abort with `cancel_codex_run`) and `conversationId` scoping to prevent multi-window binding collisions.',
+      'Delegate an implementation or test task from Antigravity to local OpenAI Codex CLI (`codex app-server --stdio` / `codex queue` / `codex exec`). HARD GATE: Only runs automatically when the current Antigravity conversation is already 1:1 linked to a Codex session (reusing that linked session). If the current conversation is NOT linked yet, this tool BLOCKS unless the user explicitly asked/confirmed to create a new Codex session (`createNewAndBind: true`), which immediately creates and 1:1 binds the new Codex thread.',
     inputSchema: {
       prompt: z
         .string()
@@ -1039,15 +1039,19 @@ registerAppTool(
       sessionId: z
         .string()
         .optional()
-        .describe('Optional existing Codex session ID, ID prefix, or #1..#60 index to resume. When omitted, automatically reuses the active Codex session bound to `cwd` unless `newSession: true`.'),
+        .describe('Optional existing Codex session ID, ID prefix, or #1..#60 index. When the current Antigravity chat is already 1:1 bound, the bound Codex session is reused automatically.'),
       conversationId: z
         .string()
         .optional()
-        .describe('Optional Antigravity conversation ID to scope workspace session binding so parallel chats in the same repo do not collide.'),
+        .describe('Current Antigravity conversation ID (auto-detected from active hook state if omitted).'),
+      createNewAndBind: z
+        .boolean()
+        .optional()
+        .describe('Set true ONLY when the current Antigravity chat is unbound AND the user explicitly requested or confirmed creating a brand-new Codex session and automatically 1:1 binding it to this chat.'),
       newSession: z
         .boolean()
         .optional()
-        .describe('Set true to force creating a brand-new Codex thread instead of reusing the workspace-bound thread.'),
+        .describe('Alias for creating a new Codex thread; requires explicit user confirmation via `createNewAndBind: true` on unbound chats.'),
       cwd: z
         .string()
         .optional()
@@ -1077,20 +1081,66 @@ registerAppTool(
   },
   async (args = {}) => {
     const [statsMod, runnerMod] = await Promise.all([getStatsModule(), getCodexRunnerModule()]);
+    const zh = (args.lang || statsMod.resolveLang()) !== 'en';
     if (!statsMod.isCodexCollabEnabled()) {
-      const zh = (args.lang || statsMod.resolveLang()) !== 'en';
       const msg = zh
-        ? 'Codex 双向协同派单功能当前已在 Token Tracker 设置中关闭。如需使用，请在 Codex 工作台顶栏重新开启「协同工作」开关。'
-        : 'Codex collaboration delegation is currently disabled in Token Tracker settings. Re-enable the collaboration switch in the Codex Workbench header to use it.';
+        ? 'Codex 双向协同派单功能当前已在 Token Tracker 设置中关闭。如需使用，请在 Codex 工作台顶栏重新开启「允许派活 Codex」开关。'
+        : 'Codex collaboration delegation is currently disabled in Token Tracker settings. Re-enable the "Codex Dispatch: ON" switch in the Codex Workbench header to use it.';
       return {
         content: [{ type: 'text', text: msg }],
         structuredContent: { ok: false, disabled: true, error: msg },
       };
     }
+
+    // Resolve active Antigravity conversation ID (explicit arg or fresh PreInvocation hook state)
+    let effectiveConvId = String(args.conversationId || '').trim();
+    if (!effectiveConvId) {
+      try {
+        const activeFile = join(statsMod.getPluginDataDir(), 'active-conversation.json');
+        if (existsSync(activeFile)) {
+          const info = JSON.parse(readFileSync(activeFile, 'utf8'));
+          if (info?.conversationId && Date.now() - Number(info.tsMs || 0) < 30 * 60_000) {
+            effectiveConvId = String(info.conversationId).trim();
+          }
+        }
+      } catch {}
+    }
+
     let resolvedSessionId = String(args.sessionId || '').trim().replace(/^(?:codex:|#)/i, '');
     let resolvedCwd = String(args.cwd || '').trim();
+    const createNewAndBind = Boolean(args.createNewAndBind);
 
-    if (resolvedSessionId) {
+    // Hard Gate: check whether this Antigravity conversation already has a 1:1 linked Codex session
+    const rich = await statsMod.listCodexSessionsRich({ limit: 80 }).catch(() => ({ sessions: [] }));
+    const existingLinks = effectiveConvId
+      ? statsMod.listCodexLinksForConversation(effectiveConvId, rich.sessions || [])
+      : [];
+
+    if (!createNewAndBind && existingLinks.length > 0 && !resolvedSessionId) {
+      // Bound conversation → automatically reuse its 1:1 linked Codex session
+      resolvedSessionId = existingLinks[0].codexId;
+      if (!resolvedCwd && existingLinks[0].workspacePath) {
+        resolvedCwd = existingLinks[0].workspacePath;
+      }
+    } else if (!createNewAndBind && existingLinks.length === 0 && !resolvedSessionId) {
+      // Unbound conversation → HARD BLOCK until user explicitly asks/confirms creating & binding a new Codex session
+      const convTag = effectiveConvId ? ` (${effectiveConvId.slice(0, 8)})` : '';
+      const msg = zh
+        ? `已拦截派活：当前 Antigravity 对话窗口${convTag}尚未绑定任何 Codex 会话。为避免随意触发 Codex，请先明确询问用户：\n1. 是否由系统**新建一个 Codex 会话并自动与当前窗口 1:1 绑定**来执行（用户确认后请传 \`createNewAndBind: true\` 重新调用 \`send_to_codex\`）；\n2. 或者让用户先在右侧 Token Tracker → Codex 协同面板中绑定一个已有 Codex 会话。`
+        : `Dispatch blocked: this Antigravity conversation${convTag} is NOT linked to any Codex session yet. Ask the user whether to:\n1. Create a brand-new Codex session and automatically 1:1 bind it to this chat (re-call \`send_to_codex\` with \`createNewAndBind: true\` after confirmation), or\n2. Link an existing Codex session in the Token Tracker Codex panel first.`;
+      return {
+        isError: true,
+        content: [{ type: 'text', text: msg }],
+        structuredContent: {
+          ok: false,
+          needsBindConfirmation: true,
+          conversationId: effectiveConvId || null,
+          error: msg,
+        },
+      };
+    }
+
+    if (resolvedSessionId && !createNewAndBind) {
       const sessions = await statsMod.listCodexSessions({ limit: 80, includeArchived: true });
       let matched = null;
       if (/^\d+$/.test(resolvedSessionId)) {
@@ -1111,9 +1161,9 @@ registerAppTool(
     const taskOpts = {
       prompt: args.prompt,
       cwd: resolvedCwd,
-      sessionId: resolvedSessionId,
-      conversationId: args.conversationId || '',
-      newSession: Boolean(args.newSession),
+      sessionId: createNewAndBind ? '' : resolvedSessionId,
+      conversationId: effectiveConvId,
+      newSession: Boolean(createNewAndBind || args.newSession),
       sandbox: args.sandbox || 'read-only',
       model: args.model || '',
       timeoutMs: (args.timeoutSec || 180) * 1000,
@@ -1128,17 +1178,35 @@ registerAppTool(
     }
 
     const res = await runnerMod.runCodexTask(taskOpts);
-    if (res?.ok && res.sessionId && args.conversationId) {
+    if (res?.ok && res.sessionId && effectiveConvId) {
       const link = statsMod.ensureCodexPairLink({
-        agyConvId: args.conversationId,
+        agyConvId: effectiveConvId,
         codexId: res.sessionId,
       });
-      if (link?.pairId) res.pairId = link.pairId;
+      if (link?.pairId) {
+        res.pairId = link.pairId;
+        res.autoBound = { agyConvId: effectiveConvId, codexId: res.sessionId, pairId: link.pairId };
+        // Best-effort official rename of newly created/bound Codex thread to `[AGY #N] <title>`
+        try {
+          const baseTitle = String(args.prompt || '').replace(/\s+/g, ' ').trim().slice(0, 48) || `Chat ${effectiveConvId.slice(0, 8)}`;
+          const nextTitle = runnerMod.formatCodexPairTitle(baseTitle, link.pairId);
+          await runnerMod.renameCodexThread({
+            threadId: res.sessionId,
+            name: nextTitle,
+            cwd: resolvedCwd || '',
+          });
+        } catch {}
+      }
     }
     const resolvedLang = args.lang || (typeof statsMod.resolveLang === 'function' ? statsMod.resolveLang() : 'en');
     const md = runnerMod.renderCodexRunMarkdown(res, resolvedLang);
+    const bindNote = res?.autoBound
+      ? zh
+        ? `\n\n> 🔗 已自动将新 Codex 会话 \`#${String(res.autoBound.codexId).slice(0, 8)}\` 与当前 Antigravity 窗口完成 1:1 绑定（\`[AGY #${res.autoBound.pairId}]\`）。`
+        : `\n\n> 🔗 Automatically 1:1 bound Codex session \`#${String(res.autoBound.codexId).slice(0, 8)}\` to this Antigravity chat (\`[AGY #${res.autoBound.pairId}]\`).`
+      : '';
     return {
-      content: [{ type: 'text', text: md }],
+      content: [{ type: 'text', text: md + bindNote }],
       structuredContent: res,
     };
   }

@@ -336,6 +336,17 @@ async function tryPeriodicCodexAutoSync(hookPayload) {
 }
 
 if (!parsed) {
+  if (payload.conversationId) {
+    try {
+      const dataDir = getPluginDataDir();
+      mkdirSync(dataDir, { recursive: true });
+      writeFileSync(
+        join(dataDir, 'active-conversation.json'),
+        JSON.stringify({ conversationId: String(payload.conversationId).trim(), tsMs: Date.now() }),
+        'utf8'
+      );
+    } catch {}
+  }
   if (payload.invocationNum && payload.invocationNum > 1) {
     process.stdout.write('{}');
     process.exit(0);

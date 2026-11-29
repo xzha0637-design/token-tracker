@@ -12,15 +12,15 @@ Supports both **Codex → Antigravity migration** (read-only `~/.codex` SQLite +
 1. **Instant 0-LLM Inspection** (handled automatically by `PreInvocation` hook, ~38 ms, 0 LLM calls):
    - `/codex` or `/codex list` → lists the latest 10 Codex sessions (`#1..#10`).
    - `/codex 1` or `/codex <idPrefix>` → prints a secret-masked handoff brief right in chat.
-2. **Antigravity Orchestrates → Codex Executes (`/codex run` & `/codex send`, or natural language like "让 Codex 去写/改/测...")**:
-   - Use the `send_to_codex` MCP tool directly (and `codex_status` first if unsure whether `codex` CLI is installed/authenticated):
-     - **Default same-workspace & persistent session**: Always pass `cwd: "<current_workspace_path>"`. Unless the user explicitly asks to open a fresh session, keep all follow-up delegations in the **same** Codex session (reusing the workspace-bound thread or same `sessionId`; do NOT pass `newSession: true` unprompted).
-     - **Migrated-from-Codex check**: If the current Antigravity chat was migrated from Codex (e.g. `[Codex]` title or warm-up/handoff context containing an original Codex `sessionId`), **ask the user before the first delegation** whether to continue inside that original Codex session (`sessionId: "<oldId>"`) or start a brand-new Codex session in the same workspace (`newSession: true`).
-     - **Target a specific Codex thread**: `send_to_codex({ sessionId: "<id-or-#index>", prompt: "<next instruction>", sandbox: "workspace-write" })` (auto-inherits that session's workspace, and seamlessly queues live into Codex Desktop if the thread is currently open there).
+2. **Antigravity Plans → Codex Executes (Strict Binding Gate + Tier-A Cadence)**:
+   - Always use the `send_to_codex` MCP tool (NEVER run raw `codex` shell commands directly).
+   - **Strict Unbound Gate (do NOT trigger Codex unprompted!)**:
+     - If the current Antigravity chat is **NOT bound** to a Codex session: **do NOT proactively suggest or trigger Codex** on normal coding tasks. Only create a new Codex session when the user **explicitly asks to create/start a new Codex session** (or confirms after being asked); then pass `createNewAndBind: true`, which creates the thread and automatically 1:1 binds it to the current chat.
+     - If the current Antigravity chat **IS already 1:1 bound** to a Codex session (and `允许派活 Codex` is ON): handle analysis, investigation, and concrete design/planning directly in Antigravity first; once the plan is confirmed for implementation/testing (or the user explicitly asks Codex to do it), call `send_to_codex` — it automatically reuses the bound Codex session and streams the result + diff back into this chat.
    - **3-Step Review Guardrail**:
      1. Always include explicit acceptance criteria + the exact test/check command in `prompt`.
      2. Inspect Codex's returned `modifiedFiles`, `commands` exit codes, and `reply` — never blindly trust "done".
-     3. If checks fail or edge cases remain, follow up on the same `sessionId` for **at most 2 automatic retry rounds**, then report current state to the user to avoid runaway token burn.
+     3. If checks fail or edge cases remain, follow up on the same bound session for **at most 2 automatic retry rounds**, then report current state to the user to avoid runaway token burn.
 3. **One-Click Batch Migration into Matching Antigravity Workspaces (`/codex migrate ...`)**:
    - Automatically matches each Codex session's `cwd` to its Antigravity `projectId`, deduplicates already-migrated sessions (`tags: ["codex-migrated"]`), and creates an Antigravity conversation via the official `ConversationService/CreateConversation` API with a warm-up prompt asking the agent to **familiarize itself with past Codex history and NOT execute concrete work yet**.
    - Run directly in shell (which receives `ANTIGRAVITY_LS_ADDRESS` & `ANTIGRAVITY_CSRF_TOKEN`):
