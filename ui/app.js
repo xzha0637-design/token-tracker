@@ -3605,12 +3605,19 @@
     }
     const cliHint = $('codex-cli-hint');
     const topCodexBtn = $('btn-codex-workbench');
+    const collabEnabled = data?.codexCollabEnabled !== false;
+    const collabToggle = $('codex-collab-toggle');
+    const collabLbl = $('codex-collab-toggle-lbl');
+    const composerEl = $('codex-composer');
+    if (collabToggle) collabToggle.checked = collabEnabled;
+    if (collabLbl) collabLbl.textContent = T('协同派单', 'Codex Dispatch');
+    if (composerEl) composerEl.classList.toggle('hidden', !collabEnabled);
     if (cliHint) {
       const cli = data?.codexCli;
       if (topCodexBtn) {
-        topCodexBtn.textContent = cli?.available
+        topCodexBtn.textContent = collabEnabled && cli?.available
           ? T('● Codex 协同', '● Codex')
-          : T('Codex 协同', 'Codex');
+          : T('Codex 迁移', 'Codex Migrate');
       }
       if (cli && cli.available === false) {
         cliHint.classList.remove('hidden');
@@ -4144,6 +4151,21 @@
     try {
       const fetcher = window.sidecar?.fetch || fetch;
       await fetcher('/api/codex/cancel', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+    } catch {}
+  });
+
+  $('codex-collab-toggle')?.addEventListener('change', async (ev) => {
+    const enabled = Boolean(ev.target.checked);
+    $('codex-composer')?.classList.toggle('hidden', !enabled);
+    if (state.codexData) state.codexData.codexCollabEnabled = enabled;
+    try {
+      const fetcher = window.sidecar?.fetch || fetch;
+      await fetcher('/api/prefs', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ codexCollabEnabled: enabled }),
+      });
+      renderCodexWorkbench();
     } catch {}
   });
 

@@ -421,7 +421,7 @@ function compactStatsPayload(stats, { lightweight = false } = {}) {
 
 const server = new McpServer({
   name: 'token-tracker-dashboard',
-  version: '2.1.1',
+  version: '2.1.4',
 });
 
 // 1A. Full Dashboard UI Resource (`global` + `aux_pane`)
@@ -904,6 +904,7 @@ registerAppTool(
     });
     res.codexCli = await runnerMod.detectCodexCliAsync();
     res.bindings = runnerMod.listWorkspaceCodexBindings();
+    res.codexCollabEnabled = statsMod.isCodexCollabEnabled();
     return {
       content: [{ type: 'text', text: `ok (${res.totalMatched} codex sessions)` }],
       structuredContent: res,
@@ -1044,6 +1045,16 @@ registerAppTool(
   },
   async (args = {}) => {
     const [statsMod, runnerMod] = await Promise.all([getStatsModule(), getCodexRunnerModule()]);
+    if (!statsMod.isCodexCollabEnabled()) {
+      const zh = (args.lang || statsMod.resolveLang()) !== 'en';
+      const msg = zh
+        ? 'Codex 双向协同派单功能当前已在 Token Tracker 设置中关闭。如需使用，请在 Codex 工作台顶栏重新开启「协同派单」开关。'
+        : 'Codex collaboration delegation is currently disabled in Token Tracker settings. Re-enable "Codex Dispatch" in the Codex Workbench header to use it.';
+      return {
+        content: [{ type: 'text', text: msg }],
+        structuredContent: { ok: false, disabled: true, error: msg },
+      };
+    }
     let resolvedSessionId = String(args.sessionId || '').trim().replace(/^(?:codex:|#)/i, '');
     let resolvedCwd = String(args.cwd || '').trim();
 
@@ -1114,18 +1125,19 @@ registerAppTool(
   server,
   'save_ui_prefs',
   {
-    title: 'Save UI Language Preference',
-    description: 'Internal app-only tool to persist Token Tracker UI language so /context and /token-usage match.',
+    title: 'Save Token Tracker UI Preferences',
+    description: 'Internal app-only tool to persist Token Tracker UI language and Codex collaboration toggle.',
     inputSchema: {
-      lang: z.enum(['zh', 'en']),
+      lang: z.enum(['zh', 'en']).optional(),
+      codexCollabEnabled: z.boolean().optional(),
     },
     _meta: { ui: { visibility: ['app'] } },
   },
   async (args = {}) => {
     const statsMod = await getStatsModule();
-    const saved = statsMod.saveLangPreference(args.lang || 'zh');
+    const saved = statsMod.saveUiPrefs(args || {});
     return {
-      content: [{ type: 'text', text: `Saved language preference: ${saved.lang}` }],
+      content: [{ type: 'text', text: `Saved UI prefs (lang=${saved.lang || 'auto'}, codexCollab=${saved.codexCollabEnabled})` }],
       structuredContent: { ok: true, ...saved },
     };
   }

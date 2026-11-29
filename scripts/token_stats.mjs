@@ -115,9 +115,9 @@ function getUiPrefsPath() {
   return join(getPluginDataDir(), 'ui-prefs.json');
 }
 
-let uiPrefsCache = { path: '', mtimeMs: -1, lang: null };
+let uiPrefsCache = { path: '', mtimeMs: -1, data: { lang: null, codexCollabEnabled: true } };
 
-export function getSavedLangPreference() {
+export function getUiPrefs() {
   const p = getUiPrefsPath();
   let mtimeMs = 0;
   try {
@@ -126,26 +126,56 @@ export function getSavedLangPreference() {
     mtimeMs = 0;
   }
   if (uiPrefsCache.path === p && uiPrefsCache.mtimeMs === mtimeMs) {
-    return uiPrefsCache.lang;
+    return uiPrefsCache.data;
   }
   let lang = null;
+  let codexCollabEnabled = true;
   if (mtimeMs > 0) {
     try {
       const parsed = JSON.parse(readFileSync(p, 'utf8'));
       const raw = String(parsed?.lang || '').toLowerCase();
       if (raw === 'zh' || raw === 'en') lang = raw;
+      if (typeof parsed?.codexCollabEnabled === 'boolean') {
+        codexCollabEnabled = parsed.codexCollabEnabled;
+      }
     } catch {}
   }
-  uiPrefsCache = { path: p, mtimeMs, lang };
-  return lang;
+  const data = { lang, codexCollabEnabled };
+  uiPrefsCache = { path: p, mtimeMs, data };
+  return data;
+}
+
+export function getSavedLangPreference() {
+  return getUiPrefs().lang;
+}
+
+export function isCodexCollabEnabled() {
+  return getUiPrefs().codexCollabEnabled !== false;
+}
+
+export function saveUiPrefs(patch = {}) {
+  const prev = getUiPrefs();
+  const nextLang =
+    patch.lang !== undefined
+      ? String(patch.lang || '').toLowerCase().startsWith('zh')
+        ? 'zh'
+        : 'en'
+      : prev.lang;
+  const nextCollab =
+    patch.codexCollabEnabled !== undefined ? Boolean(patch.codexCollabEnabled) : prev.codexCollabEnabled;
+  const p = getUiPrefsPath();
+  const payload = {
+    ...(nextLang ? { lang: nextLang } : {}),
+    codexCollabEnabled: nextCollab,
+    updatedAt: new Date().toISOString(),
+  };
+  atomicWriteJson(p, payload);
+  uiPrefsCache = { path: p, mtimeMs: -1, data: { lang: nextLang, codexCollabEnabled: nextCollab } };
+  return { path: p, lang: nextLang, codexCollabEnabled: nextCollab };
 }
 
 export function saveLangPreference(lang) {
-  const clean = String(lang || '').toLowerCase().startsWith('zh') ? 'zh' : 'en';
-  const p = getUiPrefsPath();
-  atomicWriteJson(p, { lang: clean, updatedAt: new Date().toISOString() });
-  uiPrefsCache = { path: p, mtimeMs: -1, lang: clean };
-  return { path: p, lang: clean };
+  return saveUiPrefs({ lang });
 }
 
 export function resolveLang(explicitLang = null, fallbackLocale = null) {

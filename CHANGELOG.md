@@ -2,6 +2,11 @@
 
 All notable changes to **Token Tracker for Antigravity** are documented in this file.
 
+## [2.1.4] - 2026-11-29
+
+### Added
+- **Toggleable Codex Collaboration (`协同派单` / `Codex Dispatch`)**: Users who don't need Antigravity → Codex task delegation can turn it off in one click from the Codex Workbench header (`codexCollabEnabled` persisted in `ui-prefs.json`), immediately hiding the Send-to-Codex composer and cleanly blocking `send_to_codex` MCP calls until re-enabled.
+
 ## [2.1.3] - 2026-11-29
 
 ### Improved (First-Run Onboarding)
