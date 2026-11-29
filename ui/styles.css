@@ -3105,8 +3105,18 @@ select.codex-model-sel {
   gap: 2px;
 }
 
-.range-pill,
 .text-tab {
+  border-radius: 7px;
+  padding: 4px 10px;
+  font-size: 12px;
+  line-height: 1.35;
+  font-weight: 500;
+  white-space: nowrap;
+  letter-spacing: 0;
+  transition: background 0.16s ease, color 0.16s ease, box-shadow 0.16s ease;
+}
+
+.range-pill {
   border-radius: 7px;
   font-weight: 500;
   transition: background 0.16s ease, color 0.16s ease, box-shadow 0.16s ease;
@@ -3116,6 +3126,7 @@ select.codex-model-sel {
 .text-tab.active {
   background: var(--tt-card);
   color: var(--tt-fg);
+  font-weight: 600;
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.1), 0 0.5px 1px rgba(0, 0, 0, 0.06);
 }
 
