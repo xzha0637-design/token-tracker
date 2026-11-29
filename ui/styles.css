@@ -2355,7 +2355,7 @@ html, body {
 .codex-session-list {
   display: flex;
   flex-direction: column;
-  gap: 5px;
+  gap: 2px;
   flex: 1;
   min-height: 0;
   overflow-y: auto;
@@ -2366,22 +2366,27 @@ html, body {
   display: flex;
   align-items: flex-start;
   gap: 8px;
-  padding: 8px 10px;
-  border-radius: 9px;
-  border: 1px solid var(--tt-divider);
-  background: var(--tt-subtle);
+  padding: 9px 10px;
+  border-radius: 8px;
+  border: 1px solid transparent;
+  border-bottom-color: var(--tt-divider);
+  background: transparent;
   cursor: pointer;
   transition: border-color 0.12s ease, background 0.12s ease;
 }
 
+.codex-row:last-child {
+  border-bottom-color: transparent;
+}
+
 .codex-row:hover {
-  border-color: var(--tt-primary);
-  background: var(--tt-card);
+  border-color: transparent;
+  background: var(--tt-hover);
 }
 
 .codex-row.selected {
-  border-color: var(--tt-primary);
-  background: color-mix(in srgb, var(--tt-primary) 9%, var(--tt-card));
+  border-color: color-mix(in srgb, var(--tt-primary) 30%, transparent);
+  background: color-mix(in srgb, var(--tt-primary) 9%, transparent);
 }
 
 .codex-row input[type="checkbox"] {
@@ -2421,17 +2426,16 @@ html, body {
   display: inline-flex;
   align-items: center;
   padding: 1px 6px;
-  border-radius: 999px;
+  border-radius: 6px;
   font-size: 10.5px;
   font-weight: 550;
-  background: var(--tt-card);
-  border: 1px solid var(--tt-divider);
+  background: var(--tt-subtle);
+  border: none;
   color: var(--tt-fg-2);
 }
 
 .codex-pill.matched {
-  background: rgba(16, 185, 129, 0.12);
-  border-color: rgba(16, 185, 129, 0.28);
+  background: rgba(16, 185, 129, 0.1);
   color: #059669;
 }
 
@@ -2440,9 +2444,17 @@ html, body {
 }
 
 .codex-pill.migrated {
-  background: rgba(37, 99, 235, 0.12);
-  border-color: rgba(37, 99, 235, 0.25);
+  background: rgba(0, 122, 255, 0.1);
   color: var(--tt-primary);
+}
+
+#codex-wb-sub,
+#codex-detail-hint {
+  display: none !important;
+}
+
+.model-bar-fill {
+  min-width: 4px;
 }
 
 .codex-detail-head {
@@ -2859,10 +2871,11 @@ html, body {
 
 .codex-pair-bar {
   margin-top: 8px;
-  padding: 7px 11px;
-  border-radius: 9px;
-  border: 1px solid color-mix(in srgb, var(--accent, #2563eb) 30%, var(--border));
-  background: color-mix(in srgb, var(--accent, #2563eb) 6%, transparent);
+  padding: 8px 0 0;
+  border-radius: 0;
+  border: none;
+  border-top: 1px solid var(--tt-divider);
+  background: transparent;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -2876,31 +2889,41 @@ html, body {
   flex-direction: column;
   gap: 10px;
 }
+select.codex-model-sel,
+select.ctx-select {
+  appearance: none !important;
+  -webkit-appearance: none !important;
+  -moz-appearance: none !important;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+  padding-right: 26px !important;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12' fill='none'%3E%3Cpath d='M3 4.5L6 7.5L9 4.5' stroke='%2386868b' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") !important;
+  background-repeat: no-repeat !important;
+  background-position: right 8px center !important;
+  background-size: 12px 12px !important;
+}
 select.codex-model-sel {
-  appearance: none;
-  -webkit-appearance: none;
   height: 30px;
   min-height: 30px;
   max-height: 30px;
   padding: 0 26px 0 9px;
   line-height: 28px;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'%3E%3Cpath fill='%236b7280' d='M3 4.5l3 3 3-3'/%3E%3C/svg%3E");
-  background-repeat: no-repeat;
-  background-position: right 8px center;
-  background-size: 12px 12px;
 }
 .codex-pair-view select.codex-model-sel,
 .codex-pair-bar select.codex-model-sel {
   width: auto;
-  max-width: 220px;
+  max-width: min(220px, 100%);
 }
 .btn-danger-ghost {
   color: #dc2626 !important;
-  border-color: rgba(220, 38, 38, 0.25) !important;
+  border-color: transparent !important;
+  background: transparent !important;
 }
 .btn-danger-ghost:hover {
   background: rgba(220, 38, 38, 0.08) !important;
-  border-color: rgba(220, 38, 38, 0.45) !important;
+  border-color: rgba(220, 38, 38, 0.28) !important;
 }
 .top-grid.context-compact {
   display: block !important;

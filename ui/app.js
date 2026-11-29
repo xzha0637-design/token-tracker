@@ -106,7 +106,15 @@
     const prBtn = $('btn-pricing');
     if (prBtn) prBtn.textContent = T('定价', 'Pricing');
     const mdBtn = $('btn-copy-md');
-    if (mdBtn) mdBtn.title = T('一键复制当前视图 Markdown 复盘', 'Copy current Markdown report');
+    if (mdBtn) {
+      mdBtn.textContent = T('导出 MD', 'Export MD');
+      mdBtn.title = T('一键复制当前视图 Markdown 复盘', 'Copy current Markdown report');
+    }
+    const expBtn = $('btn-export');
+    if (expBtn) {
+      expBtn.textContent = T('导出 CSV', 'Export CSV');
+      expBtn.title = T('下载当前筛选 CSV 明细', 'Download filtered CSV report');
+    }
     const ctxMdBtn = $('btn-ctx-copy-md');
     if (ctxMdBtn) ctxMdBtn.title = T('复制该会话上下文诊断 Markdown', 'Copy session context Markdown');
     const ctxHoBtn = $('btn-ctx-handoff');
@@ -1688,10 +1696,8 @@
       .map((p, i) => `${i === 0 ? 'M' : 'L'}${p.x.toFixed(1)},${p.y.toFixed(1)}`)
       .join(' ');
 
-    const compactY =
-      data.context?.compactAt && data.context.compactAt <= yMax
-        ? yCtx(data.context.compactAt)
-        : null;
+    const compactAt = data.context?.compactAt || 0;
+    const compactY = compactAt && compactAt <= yMax ? yCtx(compactAt) : null;
 
     const hitRects = steps
       .map((s, idx) => {
@@ -1977,15 +1983,12 @@
         </div>
         <div class="ctx-stacked-track" id="ctx-stacked-track">${segsHtml}</div>
         <div class="ctx-meta-strip">
-          ${ttlInfo.text ? `<span id="ctx-ttl-pill" class="ctx-ttl-pill${ttlInfo.cls}">${escapeHtml(ttlInfo.text)}</span><span>·</span>` : ''}
+          ${ttlInfo.text ? `<span id="ctx-ttl-pill" class="ctx-ttl-pill${ttlInfo.cls}">${escapeHtml(ttlInfo.text)}</span>` : ''}
           <span>${T('原生窗口', 'Native')} <strong>${fmtShortTok(c.apiWindow)}</strong></span>
-          <span>·</span>
           <span>${T('最新命中', 'Hit')} <strong>${fmtPct(c.latestCacheHitRate)}</strong></span>
-          <span>·</span>
           <span>${T('已压缩', 'Compacts')} <strong>${c.compactionCount || 0}</strong>${T(' 次', '')}</span>
-          <span>·</span>
           <span>${T('历史峰值', 'Peak')} <strong>${fmtShortTok(c.peakContextTokens)}</strong></span>
-          ${data.workspaceName ? `<span>·</span><span>📁 ${escapeHtml(data.workspaceName)}</span>` : ''}
+          ${data.workspaceName ? `<span>${escapeHtml(data.workspaceName)}</span>` : ''}
         </div>
       `;
 
@@ -3875,6 +3878,8 @@
     if (grid) grid.classList.toggle('hidden', open);
     if (view) view.classList.toggle('hidden', !open);
     if (actionsRow) actionsRow.classList.toggle('hidden', open);
+    const banner = view?.closest('#tab-codex')?.querySelector('.codex-banner');
+    if (banner) banner.classList.toggle('hidden', open);
 
     if (bar) {
       if (!convId || open) {
@@ -4049,17 +4054,19 @@
           const openTitle = canNativeJump
             ? T('跳转到此 Antigravity 对话窗口', 'Jump to this Antigravity chat')
             : T('切换工作台查看该配对的 Antigravity 与 Codex 详情', 'Inspect this paired Antigravity & Codex session');
+          const pairBadge = row.pairId ? `[Codex #${row.pairId}]` : T('已关联', 'Linked');
+          const primaryTitle = String(row.title || row.agyTitle || row.agyConvId.slice(0, 8));
           return `<div class="codex-all-link-row${isCur ? ' is-current' : ''}">
             <div class="codex-all-link-main">
               <div class="codex-all-link-pair">
-                <span class="codex-all-agy" title="${escapeHtml(row.agyTitle)} (${escapeHtml(row.agyConvId.slice(0, 8))})">${isCur ? `<span class="codex-pill current-pill">${T('当前', 'Now')}</span> ` : ''}<strong>${escapeHtml(String(row.agyTitle || row.agyConvId.slice(0, 8)).slice(0, 26))}</strong></span>
-                <span style="color:var(--text-muted)">↔</span>
-                <span class="codex-pill migrated">[Codex #${row.pairId || '?'}]</span>
-                <span class="codex-all-cx" title="${escapeHtml(row.title)}">${escapeHtml(String(row.title || '').slice(0, 32))}</span>
+                ${isCur ? `<span class="codex-pill current-pill">${T('当前', 'Now')}</span>` : ''}
+                <strong class="codex-all-cx" title="${escapeHtml(primaryTitle)}">${escapeHtml(primaryTitle.slice(0, 42))}</strong>
+                <span class="codex-pill migrated">${pairBadge}</span>
               </div>
               <div class="codex-all-link-sub">
+                <span style="font-family:ui-monospace,SFMono-Regular,monospace;font-size:10.5px;color:var(--tt-fg-muted)" title="${escapeHtml(row.agyTitle || '')}">${escapeHtml(row.agyConvId.slice(0, 8))}</span>
                 <span class="codex-pill">${kindLbl}</span>
-                ${row.workspaceName ? `<span class="codex-pill">📁 ${escapeHtml(row.workspaceName)}</span>` : ''}
+                ${row.workspaceName ? `<span class="codex-pill">${escapeHtml(row.workspaceName)}</span>` : ''}
               </div>
             </div>
             <div class="codex-all-link-actions">
@@ -4076,7 +4083,7 @@
             <button type="button" class="icon-btn text-btn" id="btn-pair-back">← ${T('返回会话列表', 'Back to Sessions')}</button>
             <strong>${T('绑定与迁移管理', 'Codex Link & Migration Manager')}</strong>
           </div>
-          <span style="font-size:11px;color:var(--text-muted)">${T('当前窗口', 'Active')}: ${escapeHtml(convTitle.slice(0, 22))} (<code>${escapeHtml(convId.slice(0, 8))}</code>)</span>
+          <span style="font-size:11px;color:var(--tt-fg-muted);max-width:260px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${escapeHtml(convTitle)} (${escapeHtml(convId.slice(0, 8))})">${T('当前窗口', 'Active')}: ${escapeHtml(convTitle)} (<code>${escapeHtml(convId.slice(0, 8))}</code>)</span>
         </div>
         ${cards || `<div class="codex-pair-empty-inline">${T('当前 Antigravity 窗口尚未绑定 Codex 会话', 'Current Antigravity chat is not linked to a Codex session')}</div>`}
         <div class="codex-all-links-section">
@@ -4657,14 +4664,14 @@
   }, 1000);
   state.pollTimer = setInterval(() => {
     if (!document.hidden && state.tab !== 'codex') {
-      fetchStats();
       if (state.tab === 'context') fetchConversationContext();
+      else fetchStats();
     }
   }, 5000);
   document.addEventListener('visibilitychange', () => {
     if (!document.hidden && state.tab !== 'codex') {
-      fetchStats();
       if (state.tab === 'context') fetchConversationContext();
+      else fetchStats();
     }
   });
 })();
