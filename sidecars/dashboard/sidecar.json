@@ -1,0 +1,26 @@
+{
+  "command": "node",
+  "args": ["main.mjs"],
+  "env": {
+    "TOKEN_TRACKER_DATA_DIR": "${PLUGIN_DATA}"
+  },
+  "restart_policy": "always",
+  "display_name": "Token Tracker",
+  "description": "Native Antigravity Token Analytics, Context Monitor, and Codex Collaboration & Migration Workbench with automatic current-window detection.",
+  "has_web_ui": true,
+  "ui_config": {
+    "display_name": "Token Tracker",
+    "views": [
+      {
+        "path": "/",
+        "entrypoint": "SIDECAR_UI_ENTRYPOINT_AUX_PANE",
+        "title": "Token Tracker"
+      },
+      {
+        "path": "/?tab=codex",
+        "entrypoint": "SIDECAR_UI_ENTRYPOINT_AUX_PANE",
+        "title": "Codex Migrate"
+      }
+    ]
+  }
+}

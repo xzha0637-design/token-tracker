@@ -3198,16 +3198,19 @@
       state.codexUserPickedWindow = true;
     }
     if (args.workspace) state.codexWorkspace = String(args.workspace);
+    const isSidecar = Boolean(window.__TOKEN_TRACKER_MCP__?.isSidecar);
+    if (args.conversationId) {
+      state.codexTargetAgyConvId = String(args.conversationId);
+      try { sessionStorage.setItem('tt_codex_agy_conv', state.codexTargetAgyConvId); } catch {}
+    }
     if (args.tab === 'codex') {
-      if (args.conversationId) {
-        state.codexTargetAgyConvId = String(args.conversationId);
-        try { sessionStorage.setItem('tt_codex_agy_conv', state.codexTargetAgyConvId); } catch {}
-      }
       switchTab('codex');
-    } else if (args.conversationId) {
+    } else if (args.conversationId && (!isSidecar || args.tab === 'context')) {
       inspectConversation(args.conversationId);
     } else if (args.tab && ['overview', 'context', 'tools', 'workspaces', 'daily', 'sessions', 'codex'].includes(args.tab)) {
       switchTab(args.tab);
+    } else if (args.conversationId && isSidecar) {
+      state.contextConvId = String(args.conversationId);
     }
     if (args.tab !== 'codex') {
       fetchStats({ force: true });
@@ -3345,6 +3348,52 @@
         ? `/codex migrate --ids ${ids.join(',')} ${flags.join(' ')}`
         : `/codex migrate --days ${days || state.codexDays || 3} ${flags.join(' ')}`;
 
+    if (window.__TOKEN_TRACKER_MCP__?.canDirectMigrate?.() && typeof window.__TOKEN_TRACKER_MCP__?.directMigrate === 'function') {
+      showCodexToast(T('⚡ 正在按匹配工作区直连建窗迁移…', '⚡ Migrating directly via ConversationService…'), true);
+      try {
+        const res = await window.__TOKEN_TRACKER_MCP__.directMigrate({
+          ids: Array.isArray(ids) && ids.length > 0 ? ids : null,
+          days: days || state.codexDays || 3,
+          workspace: !ids?.length ? state.codexWorkspace || '' : '',
+          minTurns: !ids?.length && state.codexHideShort ? 3 : 0,
+          model,
+          depth,
+          intent,
+          lang: state.lang,
+        });
+        const d = res?.data || {};
+        const created = Array.isArray(d.created) ? d.created : [];
+        const skipped = Array.isArray(d.skipped) ? d.skipped : [];
+        const errs = Array.isArray(d.errors) ? d.errors : [];
+        if (created.length > 0) {
+          showCodexToast(
+            T(
+              `✓ 已直接新建 ${created.length} 个 Antigravity 对话并完成 1:1 绑定${skipped.length ? `（跳过 ${skipped.length} 条已迁移）` : ''}`,
+              `✓ Created ${created.length} matched Antigravity chat(s) & paired 1:1${skipped.length ? ` (${skipped.length} skipped)` : ''}`
+            ),
+            true
+          );
+          fetchCodexSessions({ force: true });
+          if (created.length === 1 && created[0]?.antigravityConvId) {
+            window.__TOKEN_TRACKER_MCP__?.openConversationLink?.(created[0].antigravityConvId);
+          }
+          return;
+        }
+        if (skipped.length > 0 && errs.length === 0) {
+          showCodexToast(
+            T(`✓ 选中的 ${skipped.length} 条会话此前已迁移，无需重复建窗`, `✓ ${skipped.length} session(s) already migrated`),
+            true
+          );
+          return;
+        }
+        showCodexToast(d.message || errs[0]?.error || T('迁移未创建新会话', 'No sessions migrated'), false);
+        return;
+      } catch (err) {
+        showCodexToast(String(err?.message || err), false);
+        return;
+      }
+    }
+
     if (window.__TOKEN_TRACKER_MCP__?.sendChatMessage) {
       const sent = await window.__TOKEN_TRACKER_MCP__.sendChatMessage(cmd, { target: 'new' });
       const ok = typeof sent === 'object' ? Boolean(sent?.ok) : Boolean(sent);
@@ -3388,7 +3437,9 @@
   function updateCodexBatchCta() {
     const btn = $('btn-codex-migrate-batch');
     if (!btn) return;
-    const direct = Boolean(window.__TOKEN_TRACKER_MCP__?.canSendMessage?.());
+    const direct = Boolean(
+      window.__TOKEN_TRACKER_MCP__?.canDirectMigrate?.() || window.__TOKEN_TRACKER_MCP__?.canSendMessage?.()
+    );
     const verbZh = direct ? '⚡ 一键迁移' : '📋 复制迁移指令';
     const verbEn = direct ? '⚡ Migrate' : '📋 Copy Migrate Cmd';
     const checkedCnt = state.codexCheckedIds.size;
@@ -3697,7 +3748,7 @@
     }
     const gHint = $('codex-global-hint');
     if (gHint && data) {
-      const uiVer = '2.5.0';
+      const uiVer = '2.6.0';
       if (data.serverVersion !== uiVer) {
         gHint.classList.remove('hidden');
         gHint.textContent = T(
@@ -3860,9 +3911,13 @@
           .map((c) => `<option value="${escapeHtml(c.conversationId)}"${c.conversationId === convId ? ' selected' : ''}>${escapeHtml(String(c.title || c.conversationId.slice(0, 8)).slice(0, 28))}</option>`)
           .join('');
         const agySelHtml = `<select class="codex-model-sel" id="codex-agy-conv-select" title="${T('切换要查看/绑定的 Antigravity 对话', 'Select Antigravity conversation')}">${agyOpts}</select>`;
-        const detectBtnHtml = window.__TOKEN_TRACKER_MCP__?.canSendMessage?.()
-          ? `<button type="button" class="icon-btn text-btn" id="btn-detect-agy-conv" title="${T('发一条 0-Token 指令自动识别当前所在 Antigravity 窗口', 'Send a 0-token ping to detect this exact chat window')}">🎯 ${T('识别当前窗口', 'Detect Window')}</button>`
-          : '';
+        const nativeConvId = window.__TOKEN_TRACKER_MCP__?.getNativeConversationId?.() || '';
+        const detectBtnHtml =
+          window.__TOKEN_TRACKER_MCP__?.isSidecar && nativeConvId
+            ? `<span class="codex-tag" style="color:var(--green);border-color:rgba(16,185,129,0.35)" title="${T('Native Sidecar 已自动实时追踪当前 Antigravity 对话窗口', 'Native Sidecar automatically tracks the active Antigravity chat')}">🔒 ${T('自动锁定当前窗口', 'Auto-locked')}</span>`
+            : window.__TOKEN_TRACKER_MCP__?.canSendMessage?.()
+              ? `<button type="button" class="icon-btn text-btn" id="btn-detect-agy-conv" title="${T('发一条 0-Token 指令自动识别当前所在 Antigravity 窗口', 'Send a 0-token ping to detect this exact chat window')}">🎯 ${T('识别当前窗口', 'Detect Window')}</button>`
+              : '';
         if (links.length > 0) {
           const tags = links.map((l) => `[Codex #${l.pairId || '?'}] ${escapeHtml(l.title)}`).join(' · ');
           bar.innerHTML = `<div style="display:flex;align-items:center;gap:6px;min-width:0;flex:1;flex-wrap:wrap"><span>🔗</span>${agySelHtml}${detectBtnHtml}<span>${T('已绑定', 'linked to')}: <strong style="display:inline-block;max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;vertical-align:bottom" title="${tags}">${tags}</strong></span></div><button type="button" class="icon-btn text-btn" id="btn-open-pair-view">${T('管理绑定与同步 ▸', 'Manage Link ▸')}</button>`;
@@ -4613,6 +4668,20 @@
       const tabBtns = [...document.querySelectorAll('[data-tab]')];
       const targetBtn = tabBtns[parseInt(ev.key, 10) - 1];
       if (targetBtn) targetBtn.click();
+    }
+  });
+
+  // Live-track active conversation changes in Native Sidecar mode
+  window.__TOKEN_TRACKER_MCP__?.onConversationChange?.((newConvId) => {
+    if (!newConvId) return;
+    state.codexTargetAgyConvId = newConvId;
+    try { sessionStorage.setItem('tt_codex_agy_conv', newConvId); } catch {}
+    if (state.tab === 'codex') {
+      fetchCodexSessions({ force: true });
+    } else if (state.tab === 'context') {
+      state.contextConvId = newConvId;
+      state.contextEtag = null;
+      fetchConversationContext({ force: true });
     }
   });
 

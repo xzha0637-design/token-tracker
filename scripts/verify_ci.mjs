@@ -979,6 +979,45 @@ console.log(JSON.stringify({ type: 'item.completed', item: { type: 'agent_messag
   proc.kill();
   console.log(`  ✓ MCP Server (${toolNames.length} tools, 3 UI HTML apps compiled via vm.Script, v2.0.0 hardening) passed`);
 
+  // 5B. Verify Native Antigravity UI Sidecar (manifest, syntax, worker API)
+  step('5B. Verify Native Antigravity UI Sidecar');
+  for (const rel of [
+    'sidecars/dashboard/main.mjs',
+    'sidecars/dashboard/worker.mjs',
+    'sidecars/dashboard/sidecar-bridge.js',
+  ]) {
+    execFileSync(process.execPath, ['--check', join(ROOT, rel)], { stdio: 'inherit' });
+  }
+  const sidecarManifest = JSON.parse(readFileSync(join(ROOT, 'sidecars/dashboard/sidecar.json'), 'utf8'));
+  assert.equal(sidecarManifest.has_web_ui, true, 'Sidecar must declare has_web_ui: true');
+  assert.ok(
+    Array.isArray(sidecarManifest.ui_config?.views) &&
+      sidecarManifest.ui_config.views.some((v) => v.entrypoint === 'SIDECAR_UI_ENTRYPOINT_AUX_PANE'),
+    'Sidecar must expose SIDECAR_UI_ENTRYPOINT_AUX_PANE view'
+  );
+  const { handleApiRequest } = await import(new URL('../sidecars/dashboard/worker.mjs', import.meta.url));
+  const healthRes = await handleApiRequest('/api/health', 'GET', {});
+  assert.equal(healthRes.status, 200);
+  assert.equal(healthRes.body.ok, true);
+  assert.equal(healthRes.body.mode, 'sidecar');
+  const prevHome = process.env.HOME;
+  const prevData = process.env.TOKEN_TRACKER_DATA_DIR;
+  try {
+    process.env.HOME = fakeHome;
+    process.env.TOKEN_TRACKER_DATA_DIR = join(fakeHome, '.gemini', 'antigravity', 'plugin_data', 'token-tracker');
+    const scStats = await handleApiRequest('/api/stats', 'GET', { range: '7d' });
+    assert.equal(scStats.status, 200);
+    assert.ok(scStats.body.totals?.calls >= 1, 'Sidecar /api/stats should return synthetic calls');
+    const scCodex = await handleApiRequest('/api/codex/sessions', 'GET', {});
+    assert.equal(scCodex.status, 200);
+    assert.ok(Array.isArray(scCodex.body.sessions), 'Sidecar /api/codex/sessions should return sessions array');
+  } finally {
+    process.env.HOME = prevHome;
+    if (prevData === undefined) delete process.env.TOKEN_TRACKER_DATA_DIR;
+    else process.env.TOKEN_TRACKER_DATA_DIR = prevData;
+  }
+  console.log('  ✓ Native Sidecar manifest, syntax, worker /api/health, /api/stats & /api/codex/sessions passed');
+
   // 6. Repo-wide privacy leak check
   step('6. Privacy leak check');
   const sensitivePattern = /\/Users\/[a-zA-Z0-9._-]+\/|C:\\Users\\[a-zA-Z0-9._-]+\\/;
@@ -997,6 +1036,10 @@ console.log(JSON.stringify({ type: 'item.completed', item: { type: 'agent_messag
     'mcp/bridge.mjs',
     'mcp/inline-bridge.mjs',
     'mcp/context-card-bridge.mjs',
+    'sidecars/dashboard/sidecar.json',
+    'sidecars/dashboard/main.mjs',
+    'sidecars/dashboard/worker.mjs',
+    'sidecars/dashboard/sidecar-bridge.js',
     'ui/app.js',
     'skills/codex-handoff/SKILL.md',
   ]) {

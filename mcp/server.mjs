@@ -420,7 +420,7 @@ function compactStatsPayload(stats, { lightweight = false } = {}) {
   return out;
 }
 
-const SERVER_VERSION = '2.5.0';
+const SERVER_VERSION = '2.6.0';
 const server = new McpServer({
   name: 'token-tracker-dashboard',
   version: SERVER_VERSION,
@@ -524,7 +524,6 @@ registerAppTool(
       'com.google.antigravity/ui': {
         entrypoints: [
           { type: 'global', title: 'Token Tracker' },
-          { type: 'aux_pane', title: 'Token Tracker' },
         ],
       },
     },
@@ -600,9 +599,6 @@ registerAppTool(
     },
     _meta: {
       ui: { resourceUri: DASHBOARD_URI },
-      'com.google.antigravity/ui': {
-        entrypoints: [{ type: 'aux_pane', title: 'Codex Migrate' }],
-      },
     },
   },
   async (args = {}) => {

@@ -1,0 +1,465 @@
+/**
+ * Token Tracker Native Sidecar — Backend Worker Thread.
+ *
+ * Executed inside a `node:worker_threads` isolate supervised by `main.mjs`.
+ * When plugin files are updated on disk, `main.mjs` cleanly terminates and
+ * respawns this worker while keeping the host `SidecarApp` port connected.
+ */
+
+import { existsSync, readFileSync, statSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { parentPort } from 'node:worker_threads';
+
+const __dirname = dirname(fileURLToPath(import.meta.url));
+const PLUGIN_ROOT = join(__dirname, '..', '..');
+const STATS_SCRIPT_PATH = join(PLUGIN_ROOT, 'scripts', 'token_stats.mjs');
+const CODEX_RUNNER_PATH = join(PLUGIN_ROOT, 'scripts', 'codex_runner.mjs');
+const PLUGIN_JSON_PATH = join(PLUGIN_ROOT, 'plugin.json');
+
+function readPluginVersion() {
+  try {
+    return JSON.parse(readFileSync(PLUGIN_JSON_PATH, 'utf8')).version || '2.6.0';
+  } catch {
+    return '2.6.0';
+  }
+}
+
+const SERVER_VERSION = readPluginVersion();
+
+let cachedStatsMod = null;
+let cachedStatsMtime = 0;
+let cachedRunnerMod = null;
+let cachedRunnerMtime = 0;
+
+async function getStatsModule() {
+  try {
+    const mtime = statSync(STATS_SCRIPT_PATH).mtimeMs;
+    if (!cachedStatsMod || mtime !== cachedStatsMtime) {
+      cachedStatsMod = await import(`${pathToFileURL(STATS_SCRIPT_PATH).href}?v=${mtime}`);
+      cachedStatsMtime = mtime;
+    }
+  } catch {
+    if (!cachedStatsMod) {
+      cachedStatsMod = await import(pathToFileURL(STATS_SCRIPT_PATH).href);
+    }
+  }
+  return cachedStatsMod;
+}
+
+async function getCodexRunnerModule() {
+  try {
+    const mtime = statSync(CODEX_RUNNER_PATH).mtimeMs;
+    if (!cachedRunnerMod || mtime !== cachedRunnerMtime) {
+      cachedRunnerMod = await import(`${pathToFileURL(CODEX_RUNNER_PATH).href}?v=${mtime}`);
+      cachedRunnerMtime = mtime;
+    }
+  } catch {
+    if (!cachedRunnerMod) {
+      cachedRunnerMod = await import(pathToFileURL(CODEX_RUNNER_PATH).href);
+    }
+  }
+  return cachedRunnerMod;
+}
+
+function parseQueryOptions(data = {}, statsMod = null) {
+  const range = String(data.range || 'today').toLowerCase();
+  let date =
+    typeof data.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(data.date)
+      ? data.date
+      : null;
+  const model =
+    typeof data.model === 'string' && data.model.trim() ? data.model.trim() : null;
+  const workspace =
+    typeof data.workspace === 'string' && data.workspace.trim()
+      ? data.workspace.trim()
+      : null;
+  const source =
+    typeof data.source === 'string' && data.source.trim()
+      ? data.source.trim().toLowerCase()
+      : null;
+  const search =
+    typeof data.search === 'string' && data.search.trim() ? data.search.trim() : null;
+
+  let days = null;
+  if (!date && range === 'yesterday' && statsMod?.getLocalTodayKey && statsMod?.shiftDateKey) {
+    date = statsMod.shiftDateKey(statsMod.getLocalTodayKey(), -1);
+  }
+  if (!date) {
+    if (range === 'today' || range === '1d') days = 1;
+    else if (range === '7d') days = 7;
+    else if (range === '30d') days = 30;
+    else if (range === 'all') days = null;
+    else {
+      const parsed = parseInt(range, 10);
+      if (Number.isFinite(parsed) && parsed > 0) days = parsed;
+    }
+  }
+  return { days, date, model, workspace, source, search, topConversationsLimit: 30 };
+}
+
+function compactStatsPayload(stats, { lightweight = false } = {}) {
+  const out = {
+    generatedAt: stats.generatedAt,
+    today: stats.today,
+    timezone: stats.timezone,
+    etag: stats.etag,
+    filter: stats.filter,
+    pricing: stats.pricing,
+    totals: stats.totals,
+    byModel: (stats.byModel || []).slice(0, 25),
+    bySource: stats.bySource || [],
+    byDay: stats.byDay || [],
+    byHour: stats.byHour || [],
+    activity30d: stats.activity30d || [],
+    burn5h: stats.burn5h || null,
+    subagentSplit: stats.subagentSplit || null,
+    cacheSavingsUsd: stats.cacheSavingsUsd || 0,
+    uiPrefs: stats.uiPrefs || {},
+    serverVersion: SERVER_VERSION,
+  };
+  if (!lightweight) {
+    out.byTool = (stats.byTool || []).slice(0, 40);
+    out.byWorkspace = (stats.byWorkspace || []).slice(0, 30);
+    out.topConversations = (stats.topConversations || []).slice(0, 30);
+    out.recentConversations = (stats.recentConversations || []).slice(0, 30);
+  } else {
+    out.topConversations = (stats.topConversations || []).slice(0, 5);
+  }
+  return out;
+}
+
+function compactContextPayload(ctx, maxSteps = 150) {
+  if (!ctx || !ctx.found) return ctx || { found: false };
+  const steps = Array.isArray(ctx.steps) ? ctx.steps : [];
+  const trimmedSteps = steps.length > maxSteps ? steps.slice(-maxSteps) : steps;
+  return { ...ctx, steps: trimmedSteps, serverVersion: SERVER_VERSION };
+}
+
+function hasDirectConversationService() {
+  return Boolean(process.env.ANTIGRAVITY_LS_ADDRESS && process.env.ANTIGRAVITY_CSRF_TOKEN);
+}
+
+/**
+ * Pure API router usable both inside the worker thread and in unit tests.
+ */
+export async function handleApiRequest(pathname, method, data = {}) {
+  const cleanPath = String(pathname || '').split('?')[0];
+
+  if (cleanPath === '/api/health') {
+    return {
+      status: 200,
+      body: {
+        ok: true,
+        mode: 'sidecar',
+        serverVersion: SERVER_VERSION,
+        canDirectMigrate: hasDirectConversationService(),
+      },
+    };
+  }
+
+  if (cleanPath === '/api/stats') {
+    const statsMod = await getStatsModule();
+    const opts = parseQueryOptions(data, statsMod);
+    if (data.forceRescan === '1' || data.forceRescan === 'true' || data.forceRescan === true) {
+      opts.forceRescan = true;
+    }
+    if (data.lightweight === '1' || data.lightweight === true) {
+      opts.lightweight = true;
+    }
+    const stats = await statsMod.collectTokenStats(opts);
+    if (data.etag && data.etag === stats.etag) {
+      return { status: 200, body: { unchanged: true, etag: stats.etag } };
+    }
+    return { status: 200, body: compactStatsPayload(stats, { lightweight: Boolean(opts.lightweight) }) };
+  }
+
+  if (cleanPath === '/api/context') {
+    const statsMod = await getStatsModule();
+    const ctx = await statsMod.analyzeConversationContext(data.conversationId || null, {
+      etag: data.etag || null,
+    });
+    if (ctx.unchanged) {
+      return { status: 200, body: ctx };
+    }
+    return { status: 200, body: compactContextPayload(ctx, data.compact ? 110 : 150) };
+  }
+
+  if (cleanPath === '/api/codex/sessions') {
+    const [statsMod, runnerMod] = await Promise.all([getStatsModule(), getCodexRunnerModule()]);
+    const daysNum = data.days !== undefined && data.days !== '' ? Number(data.days) : null;
+    const minTurnsNum = data.minTurns !== undefined && data.minTurns !== '' ? Number(data.minTurns) : 0;
+    const res = await statsMod.listCodexSessionsRich({
+      days: Number.isFinite(daysNum) && daysNum > 0 ? daysNum : null,
+      search: data.search || '',
+      workspace: data.workspace || '',
+      minTurns: Number.isFinite(minTurnsNum) && minTurnsNum > 0 ? minTurnsNum : 0,
+      includeTmp: data.includeTmp === '1' || data.includeTmp === true,
+    });
+    res.codexCli = await runnerMod.detectCodexCliAsync();
+    res.bindings = runnerMod.listWorkspaceCodexBindings();
+    const uiPrefs = statsMod.getUiPrefs();
+    res.codexCollabEnabled = uiPrefs.codexCollabEnabled !== false;
+    res.codexAutoSyncMinutes = uiPrefs.codexAutoSyncMinutes || 0;
+    res.serverVersion = SERVER_VERSION;
+    res.canDirectMigrate = hasDirectConversationService();
+
+    let currentConvId = String(data.conversationId || '').trim();
+    const recentAgyConversations = await statsMod
+      .listRecentAntigravityConversations({ limit: 15, ensureConvId: currentConvId })
+      .catch(() => []);
+    if (!currentConvId && recentAgyConversations.length > 0) {
+      currentConvId = recentAgyConversations[0].conversationId;
+    }
+    const matchedConv = recentAgyConversations.find((c) => c.conversationId === currentConvId);
+    res.currentConvId = currentConvId || null;
+    res.currentConvTitle = matchedConv?.title || (currentConvId ? currentConvId.slice(0, 8) : '');
+    res.recentAgyConversations = recentAgyConversations;
+    res.currentConvLinks = currentConvId
+      ? statsMod.listCodexLinksForConversation(currentConvId, res.sessions || [])
+      : [];
+    return { status: 200, body: res };
+  }
+
+  if (cleanPath === '/api/codex/detail') {
+    const statsMod = await getStatsModule();
+    const res = await statsMod.getCodexSessionPreview(data.id || '1', data.lang || null, {
+      depth: data.depth === 'compact' || data.depth === 'full' ? data.depth : 'deep',
+      intent: data.intent === 'resume' ? 'resume' : 'warmup',
+    });
+    return { status: 200, body: res };
+  }
+
+  if (cleanPath === '/api/codex/migrate') {
+    const statsMod = await getStatsModule();
+    const res = await statsMod.migrateCodexToAntigravity({
+      ids: Array.isArray(data.ids) ? data.ids : null,
+      days: Number.isFinite(Number(data.days)) && Number(data.days) > 0 ? Number(data.days) : 3,
+      workspace: data.workspace || '',
+      minTurns: Number.isFinite(Number(data.minTurns)) ? Number(data.minTurns) : 0,
+      model: data.model || 'gemini-4-neon-medium',
+      depth: data.depth === 'compact' || data.depth === 'full' ? data.depth : 'deep',
+      intent: data.intent === 'resume' ? 'resume' : 'warmup',
+      lang: data.lang || null,
+      force: Boolean(data.force),
+      dryRun: Boolean(data.dryRun),
+    });
+    return { status: res.ok ? 200 : 400, body: res };
+  }
+
+  if (cleanPath === '/api/codex/send') {
+    const [statsMod, runnerMod] = await Promise.all([getStatsModule(), getCodexRunnerModule()]);
+    const uiPrefs = statsMod.getUiPrefs();
+    if (uiPrefs.codexCollabEnabled === false) {
+      return {
+        status: 403,
+        body: {
+          ok: false,
+          disabled: true,
+          error: 'Codex collaboration is currently paused in Token Tracker.',
+        },
+      };
+    }
+    const res = await runnerMod.runCodexTask({
+      prompt: String(data.prompt || ''),
+      cwd: data.cwd || undefined,
+      sessionId: data.sessionId || undefined,
+      newSession: Boolean(data.newSession),
+      model: data.model || undefined,
+      sandbox: data.sandbox || 'workspace-write',
+      timeoutSec: Number(data.timeoutSec) || 600,
+      async: Boolean(data.async),
+      conversationId: data.conversationId || undefined,
+      branch: data.branch || undefined,
+    });
+    return { status: res.ok === false ? 500 : 200, body: res };
+  }
+
+  if (cleanPath === '/api/codex/run-status') {
+    const runnerMod = await getCodexRunnerModule();
+    const res = runnerMod.getCodexRunStatus(data.runId || null);
+    return { status: 200, body: res };
+  }
+
+  if (cleanPath === '/api/codex/cancel') {
+    const runnerMod = await getCodexRunnerModule();
+    const res = runnerMod.cancelCodexRun(data.runId || null);
+    return { status: 200, body: res };
+  }
+
+  if (cleanPath === '/api/codex/unbind') {
+    const runnerMod = await getCodexRunnerModule();
+    const res = runnerMod.unbindWorkspaceCodex({
+      cwd: data.cwd || '',
+      conversationId: data.conversationId || '',
+      branch: data.branch || '',
+      allScopes: Boolean(data.allScopes),
+    });
+    return { status: 200, body: res };
+  }
+
+  if (cleanPath === '/api/codex/review') {
+    const runnerMod = await getCodexRunnerModule();
+    const res = await runnerMod.runCodexReview({
+      cwd: data.cwd || '',
+      focus: data.focus || '',
+      baseRef: data.baseRef || '',
+      model: data.model || undefined,
+      timeoutSec: Number(data.timeoutSec) || 600,
+    });
+    return { status: res.ok === false ? 500 : 200, body: res };
+  }
+
+  if (cleanPath === '/api/codex/delta') {
+    const statsMod = await getStatsModule();
+    const res = await statsMod.getCodexSessionDelta(data.id || '1', {
+      lang: data.lang || null,
+      agyConvId: data.agyConvId || null,
+    });
+    return { status: 200, body: res };
+  }
+
+  if (cleanPath === '/api/codex/link') {
+    const [statsMod, runnerMod] = await Promise.all([getStatsModule(), getCodexRunnerModule()]);
+    if (data.action === 'read_whoami') {
+      let info = null;
+      try {
+        const p = join(statsMod.getPluginDataDir(), 'last-whoami.json');
+        if (existsSync(p)) info = JSON.parse(readFileSync(p, 'utf8'));
+      } catch {}
+      return { status: 200, body: { ok: Boolean(info?.conversationId), ...(info || {}) } };
+    }
+    let result = null;
+    let renamed = null;
+    const preRich = await statsMod.listCodexSessionsRich({ limit: 80 });
+    const targetSession = (preRich.sessions || []).find(
+      (s) => String(s.rawId || '').toLowerCase() === String(data.codexId || '').toLowerCase()
+    );
+    if (data.action === 'unbind') {
+      const removed = statsMod.removeCodexPairLink({
+        agyConvId: data.agyConvId || '',
+        codexId: data.codexId || '',
+      });
+      result = { ok: true, removed };
+      if (removed && targetSession) {
+        const afterRich = await statsMod.listCodexSessionsRich({ limit: 80 });
+        const afterSess = (afterRich.sessions || []).find(
+          (s) => String(s.rawId || '').toLowerCase() === String(data.codexId || '').toLowerCase()
+        );
+        const remainingPair = afterSess?.pairId || null;
+        const nextTitle = runnerMod.formatCodexPairTitle(targetSession.title, remainingPair);
+        if (nextTitle !== targetSession.title) {
+          renamed = await runnerMod.renameCodexThread({
+            threadId: targetSession.rawId,
+            name: nextTitle,
+            cwd: targetSession.workspacePath || '',
+          });
+        }
+      }
+    } else {
+      const linked = statsMod.ensureCodexPairLink({
+        agyConvId: data.agyConvId || '',
+        codexId: data.codexId || '',
+        autoSyncMinutes: data.autoSyncMinutes === undefined ? undefined : data.autoSyncMinutes,
+      });
+      result = { ok: Boolean(linked), link: linked };
+      if (data.action === 'bind' && linked?.pairId && targetSession) {
+        for (const oldCid of linked.displacedCodexIds || []) {
+          const oldSess = (preRich.sessions || []).find(
+            (s) => String(s.rawId || '').toLowerCase() === String(oldCid).toLowerCase()
+          );
+          if (oldSess) {
+            const restored = runnerMod.formatCodexPairTitle(oldSess.title, null);
+            if (restored !== oldSess.title) {
+              await runnerMod.renameCodexThread({
+                threadId: oldSess.rawId,
+                name: restored,
+                cwd: oldSess.workspacePath || '',
+              });
+            }
+          }
+        }
+        const nextTitle = runnerMod.formatCodexPairTitle(targetSession.title, linked.pairId);
+        if (nextTitle !== targetSession.title) {
+          renamed = await runnerMod.renameCodexThread({
+            threadId: targetSession.rawId,
+            name: nextTitle,
+            cwd: targetSession.workspacePath || '',
+          });
+        }
+      }
+    }
+    const rich = await statsMod.listCodexSessionsRich({ limit: 80 });
+    const links = data.agyConvId
+      ? statsMod.listCodexLinksForConversation(data.agyConvId, rich.sessions || [])
+      : [];
+    return {
+      status: 200,
+      body: { ...result, ...(renamed ? { renamed } : {}), currentConvLinks: links },
+    };
+  }
+
+  if (cleanPath === '/api/prefs') {
+    const statsMod = await getStatsModule();
+    const saved = statsMod.saveUiPrefs(data || {});
+    return { status: 200, body: { ok: true, ...saved } };
+  }
+
+  if (cleanPath === '/api/pricing') {
+    const statsMod = await getStatsModule();
+    const saved = statsMod.savePricingOverrides(data.models || {});
+    return { status: 200, body: { ok: true, ...saved } };
+  }
+
+  if (cleanPath === '/api/export/csv') {
+    const statsMod = await getStatsModule();
+    const opts = parseQueryOptions(data, statsMod);
+    const stats = await statsMod.collectTokenStats({ ...opts, lightweight: true });
+    const csv = statsMod.renderCsv(stats);
+    return { status: 200, body: { csv, filename: `antigravity-tokens-${stats.today}.csv` } };
+  }
+
+  if (cleanPath === '/api/export/markdown') {
+    const statsMod = await getStatsModule();
+    const lang = data.lang || null;
+    if (data.mode === 'handoff') {
+      const brief = await statsMod.generateSessionHandoffBrief(data.conversationId || null, lang);
+      return { status: 200, body: { markdown: brief.markdown, filesCount: brief.filesCount || 0 } };
+    }
+    if (data.mode === 'context') {
+      const ctx = await statsMod.analyzeConversationContext(data.conversationId || null);
+      return { status: 200, body: { markdown: statsMod.renderContextMarkdown(ctx, lang) } };
+    }
+    const opts = parseQueryOptions(data, statsMod);
+    const stats = await statsMod.collectTokenStats(opts);
+    return { status: 200, body: { markdown: statsMod.renderMarkdownReport(stats, lang) } };
+  }
+
+  return { status: 404, body: { error: `Unsupported endpoint: ${cleanPath}` } };
+}
+
+if (parentPort) {
+  parentPort.on('message', async (msg) => {
+    if (!msg || typeof msg !== 'object') return;
+    if (msg.type === 'shutdown') {
+      try {
+        cachedStatsMod?.flushDiskCacheNow?.();
+      } catch {}
+      parentPort.postMessage({ id: msg.id, type: 'shutdown_ack', ok: true });
+      return;
+    }
+    if (msg.type === 'api') {
+      try {
+        const res = await handleApiRequest(msg.pathname, msg.method, msg.data || {});
+        parentPort.postMessage({ id: msg.id, type: 'api_result', ok: true, response: res });
+      } catch (err) {
+        parentPort.postMessage({
+          id: msg.id,
+          type: 'api_result',
+          ok: false,
+          error: String(err?.message || err),
+        });
+      }
+    }
+  });
+}
