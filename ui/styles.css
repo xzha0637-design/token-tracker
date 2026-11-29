@@ -565,27 +565,31 @@ html, body {
 
 .burn-5h-pill {
   font-size: 10.5px;
-  font-weight: 550;
-  color: var(--tt-primary);
-  background: color-mix(in srgb, var(--tt-primary) 10%, transparent);
+  font-weight: 500;
+  color: var(--tt-fg-2);
+  background: var(--tt-subtle);
+  border: 1px solid var(--tt-border);
   padding: 2px 8px;
-  border-radius: 999px;
+  border-radius: 6px;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
+  cursor: default;
 }
 
 :root[data-theme="dark"] .burn-5h-pill {
-  color: #60a5fa;
+  color: var(--tt-fg-2);
 }
 
 .role-split-pill {
   font-size: 10.5px;
   color: var(--tt-fg-muted);
-  background: var(--tt-subtle);
+  background: transparent;
+  border: 1px solid var(--tt-border);
   padding: 2px 8px;
-  border-radius: 999px;
+  border-radius: 6px;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
+  cursor: default;
 }
 
 .hero-number-row {
@@ -1335,7 +1339,16 @@ html, body {
     display: grid;
     grid-template-columns: minmax(0, 1.12fr) minmax(0, 1fr);
     gap: 16px;
-    align-items: start;
+    align-items: stretch;
+  }
+  #tab-overview.active > .surface {
+    display: flex;
+    flex-direction: column;
+  }
+  #tab-overview.active #models-list {
+    max-height: 330px;
+    overflow-y: auto;
+    padding-right: 4px;
   }
   #tab-context.active {
     display: grid;
@@ -2693,17 +2706,19 @@ html, body {
 
 .codex-composer-row {
   display: flex;
-  align-items: flex-end;
+  align-items: center;
+  justify-content: flex-end;
   gap: 6px;
   flex-wrap: wrap;
 }
 
 .codex-composer-row .session-search-input {
-  flex: 1 1 200px;
+  flex: 1 1 100%;
   min-width: 0;
   height: auto;
-  padding: 7px 10px;
+  padding: 8px 10px;
   font-family: inherit;
+  border-radius: 8px;
   transition: border-color 0.14s ease, box-shadow 0.14s ease;
 }
 

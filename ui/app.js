@@ -1455,7 +1455,7 @@
             </div>
             <div class="model-row-sub">
               <div class="model-meta-items">
-                <span>等效 ${fmtUsd(cost)}</span>
+                <span>估算 ${fmtUsd(cost)}</span>
                 <span>·</span>
                 <span>缓存 ${fmtPct(m.cacheHitRate)}</span>
                 <span>·</span>
@@ -1705,7 +1705,7 @@
         ${compactY !== null ? `<line x1="${PAD_L}" y1="${compactY.toFixed(1)}" x2="${W - PAD_R}" y2="${compactY.toFixed(1)}" stroke="#f59e0b" stroke-opacity="0.5" stroke-dasharray="4 3" />` : ''}
         ${ctxArea ? `<path d="${ctxArea}" fill="url(#dash-ctx-grad)" />` : ''}
         ${ctxLine ? `<path d="${ctxLine}" fill="none" stroke="#2563eb" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />` : ''}
-        ${hitLine ? `<path d="${hitLine}" fill="none" stroke="#10b981" stroke-width="1.5" stroke-opacity="0.85" stroke-linecap="round" stroke-linejoin="round" />` : ''}
+        ${hitLine ? `<path d="${hitLine}" fill="none" stroke="#10b981" stroke-width="1.3" stroke-opacity="0.48" stroke-dasharray="3 2" stroke-linecap="round" stroke-linejoin="round" />` : ''}
         ${markers.join('')}
         <text x="${PAD_L - 5}" y="${PLOT_T + 3.5}" text-anchor="end" class="trend-axis-text">${fmtShortTok(yMax)}</text>
         <text x="${PAD_L - 5}" y="${(PLOT_T + PLOT_H / 2 + 3.5).toFixed(1)}" text-anchor="end" class="trend-axis-text">${fmtShortTok(yMax / 2)}</text>
@@ -1951,7 +1951,7 @@
         <div class="ctx-gauge-top">
           <div class="ctx-gauge-nums">
             <span class="ctx-gauge-val">${fmtShortTok(c.currentTokens)}</span>
-            <span class="ctx-gauge-limit">/ ${fmtShortTok(c.effectiveLimit)} (${usedPct.toFixed(1)}%)</span>
+            <span class="ctx-gauge-limit">/ ${fmtShortTok(c.effectiveLimit)} ${T('自动压缩线', 'compact')} (${usedPct.toFixed(1)}%)</span>
           </div>
           <span class="ctx-rem-pill${sevCls}">${T(`距自动压缩还剩 ${fmtShortTok(c.remainingToCompact)}`, `${fmtShortTok(c.remainingToCompact)} left before compact`)}</span>
         </div>
@@ -2144,7 +2144,7 @@
               <div class="think-model-row">
                 <div class="think-model-top">
                   <span class="model-identity"><span class="swatch" style="background:${colorForModel(m.model)}"></span><span class="model-title">${escapeHtml(m.displayName)}</span></span>
-                  <span><strong>思考 ${mt.toFixed(1)}%</strong> · 输出 ${fmtShortTok(m.outputTokens)}</span>
+                  <span><strong>${T('思考占比', 'Think')} ${mt.toFixed(1)}%</strong> · ${T('输出', 'Out')} ${fmtShortTok(m.outputTokens)}</span>
                 </div>
                 <div class="think-micro-bar">
                   ${mt > 0 ? `<div style="width:${mt.toFixed(1)}%;background:#8b5cf6"></div>` : ''}
@@ -2321,7 +2321,7 @@
             </div>
             <div class="model-row-sub">
               <div class="model-meta-items">
-                <span>等效 ${fmtUsd(cost)}</span>
+                <span>估算 ${fmtUsd(cost)}</span>
                 <span>·</span>
                 <span>缓存 ${fmtPct(w.cacheHitRate)}</span>
                 <span>·</span>
@@ -3643,8 +3643,8 @@
     }
     if (collabLbl) {
       collabLbl.textContent = collabEnabled
-        ? T('协同工作 ON · 可与 Codex 一起工作', 'Codex Collab ON · Ready')
-        : T('协同工作 OFF · 开启后才可与 Codex 一起工作', 'Codex Collab OFF · Turn ON to collaborate');
+        ? T('协同工作 ON', 'Codex Collab ON')
+        : T('协同工作 OFF · 开启后可用', 'Codex Collab OFF');
     }
     if (composerEl) composerEl.classList.toggle('hidden', !collabEnabled);
     if (offNoteEl) {
@@ -3694,7 +3694,7 @@
     }
     const gHint = $('codex-global-hint');
     if (gHint && data) {
-      const uiVer = '2.3.10';
+      const uiVer = '2.4.0';
       if (data.serverVersion !== uiVer) {
         gHint.classList.remove('hidden');
         gHint.textContent = T(
@@ -3861,8 +3861,8 @@
           ? `<button type="button" class="icon-btn text-btn" id="btn-detect-agy-conv" title="${T('发一条 0-Token 指令自动识别当前所在 Antigravity 窗口', 'Send a 0-token ping to detect this exact chat window')}">🎯 ${T('识别当前窗口', 'Detect Window')}</button>`
           : '';
         if (links.length > 0) {
-          const tags = links.map((l) => `[Codex #${l.pairId || '?'}] ${escapeHtml(l.title).slice(0, 22)}`).join(' · ');
-          bar.innerHTML = `<div style="display:flex;align-items:center;gap:6px;min-width:0;flex:1;flex-wrap:wrap"><span>🔗</span>${agySelHtml}${detectBtnHtml}<span>${T('已绑定', 'linked to')}: <strong>${tags}</strong></span></div><button type="button" class="icon-btn text-btn" id="btn-open-pair-view">${T('管理绑定与同步 ▸', 'Manage Link ▸')}</button>`;
+          const tags = links.map((l) => `[Codex #${l.pairId || '?'}] ${escapeHtml(l.title)}`).join(' · ');
+          bar.innerHTML = `<div style="display:flex;align-items:center;gap:6px;min-width:0;flex:1;flex-wrap:wrap"><span>🔗</span>${agySelHtml}${detectBtnHtml}<span>${T('已绑定', 'linked to')}: <strong style="display:inline-block;max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;vertical-align:bottom" title="${tags}">${tags}</strong></span></div><button type="button" class="icon-btn text-btn" id="btn-open-pair-view">${T('管理绑定与同步 ▸', 'Manage Link ▸')}</button>`;
           $('btn-open-pair-view')?.addEventListener('click', () => {
             state.codexPairViewOpen = true;
             renderCodexPairUi(state.codexData);
