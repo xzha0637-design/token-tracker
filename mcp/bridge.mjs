@@ -243,6 +243,18 @@ async function mcpFetch(urlStr, init = {}) {
     return { ok: !result?.isError, status: result?.isError ? 500 : 200, json: async () => result?.structuredContent || {} };
   }
 
+  if (u.pathname === '/api/prefs') {
+    let body = {};
+    try {
+      body = typeof init?.body === 'string' ? JSON.parse(init.body) : init?.body || {};
+    } catch {}
+    const result = await app.callServerTool({
+      name: 'save_ui_prefs',
+      arguments: body,
+    });
+    return { ok: !result?.isError, status: result?.isError ? 500 : 200, json: async () => result?.structuredContent || {} };
+  }
+
   return {
     ok: false,
     status: 404,

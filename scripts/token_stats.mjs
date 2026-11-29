@@ -111,10 +111,49 @@ function getLiveStatusPath() {
   return join(getPluginDataDir(), 'live-status.json');
 }
 
-export function resolveLang(explicitLang = null) {
+function getUiPrefsPath() {
+  return join(getPluginDataDir(), 'ui-prefs.json');
+}
+
+let uiPrefsCache = { path: '', mtimeMs: -1, lang: null };
+
+export function getSavedLangPreference() {
+  const p = getUiPrefsPath();
+  let mtimeMs = 0;
+  try {
+    mtimeMs = statSync(p).mtimeMs;
+  } catch {
+    mtimeMs = 0;
+  }
+  if (uiPrefsCache.path === p && uiPrefsCache.mtimeMs === mtimeMs) {
+    return uiPrefsCache.lang;
+  }
+  let lang = null;
+  if (mtimeMs > 0) {
+    try {
+      const parsed = JSON.parse(readFileSync(p, 'utf8'));
+      const raw = String(parsed?.lang || '').toLowerCase();
+      if (raw === 'zh' || raw === 'en') lang = raw;
+    } catch {}
+  }
+  uiPrefsCache = { path: p, mtimeMs, lang };
+  return lang;
+}
+
+export function saveLangPreference(lang) {
+  const clean = String(lang || '').toLowerCase().startsWith('zh') ? 'zh' : 'en';
+  const p = getUiPrefsPath();
+  atomicWriteJson(p, { lang: clean, updatedAt: new Date().toISOString() });
+  uiPrefsCache = { path: p, mtimeMs: -1, lang: clean };
+  return { path: p, lang: clean };
+}
+
+export function resolveLang(explicitLang = null, fallbackLocale = null) {
   const raw =
     explicitLang ||
     process.env.TOKEN_TRACKER_LANG ||
+    getSavedLangPreference() ||
+    fallbackLocale ||
     process.env.LC_ALL ||
     process.env.LANG ||
     Intl.DateTimeFormat().resolvedOptions().locale ||
@@ -2939,6 +2978,7 @@ export async function collectTokenStats(options = {}) {
 
   const result = {
     generatedAt: new Date().toISOString(),
+    savedLang: getSavedLangPreference(),
     today,
     timezone: tz,
     tzOffset,

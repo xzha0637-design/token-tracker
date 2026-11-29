@@ -1112,6 +1112,27 @@ registerAppTool(
 
 registerAppTool(
   server,
+  'save_ui_prefs',
+  {
+    title: 'Save UI Language Preference',
+    description: 'Internal app-only tool to persist Token Tracker UI language so /context and /token-usage match.',
+    inputSchema: {
+      lang: z.enum(['zh', 'en']),
+    },
+    _meta: { ui: { visibility: ['app'] } },
+  },
+  async (args = {}) => {
+    const statsMod = await getStatsModule();
+    const saved = statsMod.saveLangPreference(args.lang || 'zh');
+    return {
+      content: [{ type: 'text', text: `Saved language preference: ${saved.lang}` }],
+      structuredContent: { ok: true, ...saved },
+    };
+  }
+);
+
+registerAppTool(
+  server,
   'save_pricing_config',
   {
     title: 'Save Custom Model Pricing',

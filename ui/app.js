@@ -538,6 +538,9 @@
       const data = hydrateStatsFallback(raw);
       state.etag = data.etag;
       state.stats = data;
+      if (!state.userOverrodeLang && (data.savedLang === 'zh' || data.savedLang === 'en')) {
+        state.lang = data.savedLang;
+      }
       for (const m of data.byModel || []) colorForModel(m.model);
       for (const w of data.byWorkspace || []) colorForWorkspace(w.key);
       if (!Array.isArray(data.activityCalendar)) {
@@ -3030,6 +3033,14 @@
     state.userOverrodeLang = true;
     state.lang = state.lang === 'zh' ? 'en' : 'zh';
     render();
+    try {
+      const fetcher = window.sidecar?.fetch || fetch;
+      fetcher('/api/prefs', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ lang: state.lang }),
+      }).catch(() => {});
+    } catch {}
   });
 
   $('btn-copy-md')?.addEventListener('click', async () => {

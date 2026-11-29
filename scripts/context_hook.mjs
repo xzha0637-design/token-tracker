@@ -262,10 +262,9 @@ if (!parsed) {
   process.exit(0);
 }
 
-const lang = parsed.explicitLang || payload.locale || null;
-
 try {
   const statsMod = await import('./token_stats.mjs');
+  const lang = parsed.explicitLang || statsMod.getSavedLangPreference() || payload.locale || null;
   let markdown = '';
 
   if (parsed.kind === 'context') {

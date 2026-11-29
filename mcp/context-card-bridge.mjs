@@ -706,6 +706,9 @@ $('cm-btn-lang')?.addEventListener('click', () => {
   state.userOverrodeLang = true;
   state.lang = state.lang === 'zh' ? 'en' : 'zh';
   render();
+  connectPromise.then((ok) => {
+    if (ok) app.callServerTool({ name: 'save_ui_prefs', arguments: { lang: state.lang } }).catch(() => {});
+  });
 });
 
 $('cm-btn-handoff')?.addEventListener('click', async () => {
