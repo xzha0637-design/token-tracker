@@ -4730,7 +4730,7 @@ export async function generateSessionHandoffBrief(targetConvId = null, langOpt =
       lines.push('## [P2 On-Demand] Raw Transcript & Command Index');
       if (readPath) {
         lines.push(
-          `- **Raw Transcript**: \`${readPath}\` _(use \`read_file(StartLine, EndLine)\` with the \`[jsonl Lx]\` anchors above instead of scanning the full file)_`
+          `- **Raw Transcript**: \`${readPath}\` _(for \`[jsonl L]\` anchors, use \`read_file(StartLine=L, EndLine=L+3)\` to cover the call + adjacent output; avoid reading dozens of JSONL lines at once)_`
         );
       }
       for (const cmd of cmdsList) lines.push(`- \`${cmd.cmd}\` \`[jsonl L${cmd.lineNo}]\``);
@@ -4795,7 +4795,7 @@ export async function generateSessionHandoffBrief(targetConvId = null, langOpt =
       lines.push('## [P2 按需查阅] 原始轨迹与命令索引');
       if (readPath) {
         lines.push(
-          `- **原始对话日志**：\`${readPath}\` _（按需配合上方 \`[jsonl Lx]\` 行号锚点直接 \`read_file(StartLine, EndLine)\` 精准读取，无需扫描整份文件）_`
+          `- **原始对话日志**：\`${readPath}\` _（查 \`[jsonl L]\` 锚点时用 \`read_file(StartLine=L, EndLine=L+3)\` 覆盖调用与紧邻输出；勿一次扫几十行，JSONL 单行可能极大）_`
         );
       }
       for (const cmd of cmdsList) lines.push(`- \`${cmd.cmd}\` \`[jsonl L${cmd.lineNo}]\``);
@@ -6570,18 +6570,15 @@ export function buildCodexWarmupPrompt(detail, langOpt = null, options = {}) {
     );
     lines.push('');
     lines.push('## [P0 Must-Read] Session Snapshot & Critical Signals');
-    lines.push(`- **Title**: ${meta.title}`);
+    lines.push(`- **Original Goal**: ${firstGoal}`);
+    if (userRequests.length > 1) {
+      const lastReq = userRequests[userRequests.length - 1];
+      const lastReqText = typeof lastReq === 'string' ? lastReq : lastReq?.text || '';
+      if (lastReqText) lines.push(`- **Latest Request (#${userRequests.length})**: ${lastReqText}`);
+    }
     lines.push(
       `- **Workspace**: \`${meta.workspacePath || '(global)'}\`${meta.gitBranch ? ` (branch: \`${meta.gitBranch}\`)` : ''}`
     );
-    lines.push(
-      `- **Source Model**: ${meta.modelDisplayName} · **Cumulative Tokens**: ${fmtShort(meta.tokensUsed)} · **Turns**: ${detail.turnCount}${compactionCount ? ` · **Compactions**: ${compactionCount}` : ''}`
-    );
-    if (persistentArchivePath) {
-      lines.push(
-        `- **Persistent Handoff Archive (Anti-Compaction)**: \`${persistentArchivePath}\` _(TOC-indexed; survives \`/compact\`)_`
-      );
-    }
     if (gitLive) {
       const driftWarn =
         meta.gitBranch && gitLive.branch !== meta.gitBranch
@@ -6594,11 +6591,10 @@ export function buildCodexWarmupPrompt(detail, langOpt = null, options = {}) {
         lines.push(`- **Latest Commits on Disk**: ${gitLive.recentCommits.map((c) => `\`${c}\``).join(' · ')}`);
       }
     }
-    lines.push(`- **Original Goal**: ${firstGoal}`);
-    if (userRequests.length > 1) {
-      const lastReq = userRequests[userRequests.length - 1];
-      const lastReqText = typeof lastReq === 'string' ? lastReq : lastReq?.text || '';
-      if (lastReqText) lines.push(`- **Latest Request (#${userRequests.length})**: ${lastReqText}`);
+    if (persistentArchivePath) {
+      lines.push(
+        `- **Persistent Handoff Archive (Anti-Compaction)**: \`${persistentArchivePath}\` _(TOC-indexed; survives \`/compact\`)_`
+      );
     }
     if (filesList.length > 0) {
       lines.push('');
@@ -6630,18 +6626,19 @@ export function buildCodexWarmupPrompt(detail, langOpt = null, options = {}) {
         lines.push(latestReply.length > 1000 ? latestReply.slice(0, 1000) + '…' : latestReply);
       }
     }
-    if (meta.rolloutPath || normalCmds.length > 0) {
-      lines.push('');
-      lines.push('## [P2 On-Demand] Raw Transcript & Command Index');
-      if (meta.rolloutPath) {
-        lines.push(
-          `- **Raw Codex Transcript**: \`${meta.rolloutPath}\` _(use \`read_file(StartLine, EndLine)\` with the \`[jsonl Lx-Ly]\` anchors for O(1) lookup without scanning the whole file)_`
-        );
-      }
-      for (const c of normalCmds) {
-        const ln = c.jsonlLine ? ` \`[jsonl L${c.jsonlLine}]\`` : '';
-        lines.push(`- \`${c.cmd}\`${ln}`);
-      }
+    lines.push('');
+    lines.push('## [P2 On-Demand] Raw Transcript, Metadata & Command Index');
+    lines.push(
+      `- **Source Session**: ${meta.title} · **Model**: ${meta.modelDisplayName} · **Tokens**: ${fmtShort(meta.tokensUsed)} · **Turns**: ${detail.turnCount}${compactionCount ? ` · **Compactions**: ${compactionCount}` : ''}`
+    );
+    if (meta.rolloutPath) {
+      lines.push(
+        `- **Raw Codex Transcript**: \`${meta.rolloutPath}\` _(for a command/event anchor \`[jsonl L]\`, use \`read_file(StartLine=L, EndLine=L+3)\` to cover the call + adjacent output; avoid reading dozens of JSONL lines at once since one event line can be huge)_`
+      );
+    }
+    for (const c of normalCmds) {
+      const ln = c.jsonlLine ? ` \`[jsonl L${c.jsonlLine}]\`` : '';
+      lines.push(`- \`${c.cmd}\`${ln}`);
     }
   } else {
     lines.push(
@@ -6665,18 +6662,15 @@ export function buildCodexWarmupPrompt(detail, langOpt = null, options = {}) {
     );
     lines.push('');
     lines.push('## [P0 必看] 会话快照与关键信号');
-    lines.push(`- **原标题**：${meta.title}`);
+    lines.push(`- **初始目标**：${firstGoal}`);
+    if (userRequests.length > 1) {
+      const lastReq = userRequests[userRequests.length - 1];
+      const lastReqText = typeof lastReq === 'string' ? lastReq : lastReq?.text || '';
+      if (lastReqText) lines.push(`- **最新诉求（#${userRequests.length}）**：${lastReqText}`);
+    }
     lines.push(
       `- **工作目录**：\`${meta.workspacePath || '全局'}\`${meta.gitBranch ? `（分支：\`${meta.gitBranch}\`）` : ''}`
     );
-    lines.push(
-      `- **原模型**：${meta.modelDisplayName} · **累计 Token**：${fmtShort(meta.tokensUsed)} · **轮次**：${detail.turnCount}${compactionCount ? ` · **压缩**：${compactionCount} 次` : ''}`
-    );
-    if (persistentArchivePath) {
-      lines.push(
-        `- **持久化交接归档（抗压缩外存）**：\`${persistentArchivePath}\` _（顶部含行号目录，\`/compact\` 后仍可按需回溯）_`
-      );
-    }
     if (gitLive) {
       const driftWarn =
         meta.gitBranch && gitLive.branch !== meta.gitBranch
@@ -6689,11 +6683,10 @@ export function buildCodexWarmupPrompt(detail, langOpt = null, options = {}) {
         lines.push(`- **磁盘最新提交**：${gitLive.recentCommits.map((c) => `\`${c}\``).join(' · ')}`);
       }
     }
-    lines.push(`- **初始目标**：${firstGoal}`);
-    if (userRequests.length > 1) {
-      const lastReq = userRequests[userRequests.length - 1];
-      const lastReqText = typeof lastReq === 'string' ? lastReq : lastReq?.text || '';
-      if (lastReqText) lines.push(`- **最新诉求（#${userRequests.length}）**：${lastReqText}`);
+    if (persistentArchivePath) {
+      lines.push(
+        `- **持久化交接归档（抗压缩外存）**：\`${persistentArchivePath}\` _（顶部含行号目录，\`/compact\` 后仍可按需回溯）_`
+      );
     }
     if (filesList.length > 0) {
       lines.push('');
@@ -6725,18 +6718,19 @@ export function buildCodexWarmupPrompt(detail, langOpt = null, options = {}) {
         lines.push(latestReply.length > 1000 ? latestReply.slice(0, 1000) + '…' : latestReply);
       }
     }
-    if (meta.rolloutPath || normalCmds.length > 0) {
-      lines.push('');
-      lines.push('## [P2 按需查阅] 原始轨迹与命令索引');
-      if (meta.rolloutPath) {
-        lines.push(
-          `- **Codex 原始轨迹文件**：\`${meta.rolloutPath}\` _（按需配合 \`[jsonl Lx-Ly]\` 行号锚点直接 \`read_file(StartLine, EndLine)\` 精准读取，无需扫描整份文件）_`
-        );
-      }
-      for (const c of normalCmds) {
-        const ln = c.jsonlLine ? ` \`[jsonl L${c.jsonlLine}]\`` : '';
-        lines.push(`- \`${c.cmd}\`${ln}`);
-      }
+    lines.push('');
+    lines.push('## [P2 按需查阅] 原始轨迹、元信息与命令索引');
+    lines.push(
+      `- **原会话**：${meta.title} · **原模型**：${meta.modelDisplayName} · **累计 Token**：${fmtShort(meta.tokensUsed)} · **轮次**：${detail.turnCount}${compactionCount ? ` · **压缩**：${compactionCount} 次` : ''}`
+    );
+    if (meta.rolloutPath) {
+      lines.push(
+        `- **Codex 原始轨迹文件**：\`${meta.rolloutPath}\` _（查命令/报错锚点 \`[jsonl L]\` 时用 \`read_file(StartLine=L, EndLine=L+3)\` 覆盖调用与紧邻输出；勿一次扫几十行，JSONL 单行可能极大）_`
+      );
+    }
+    for (const c of normalCmds) {
+      const ln = c.jsonlLine ? ` \`[jsonl L${c.jsonlLine}]\`` : '';
+      lines.push(`- \`${c.cmd}\`${ln}`);
     }
   }
   return lines.join('\n');
