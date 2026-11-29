@@ -4127,8 +4127,8 @@
             } else {
               const syncPrompt =
                 T(
-                  '请阅读以下从 Codex 增量同步过来的最新对话进展，仅了解上下文并用 1–2 句话简明确认已掌握最新进度（请勿修改文件或执行额外任务）：\n\n',
-                  'Please read the incremental update synced from Codex below for context only and reply in 1–2 concise sentences confirming you are up to date (do NOT edit files or start extra work):\n\n'
+                  '请阅读以下从 Codex 增量同步过来的最新对话进展，仅了解上下文（请勿修改文件、运行命令或执行额外任务），按以下 3 行结构化回执简明回复（无内容写「无」，禁止编造）：\n- **新增进展**：一句话概括本轮增量做了什么\n- **新增改动文件**：列出本轮新增/修改的文件及要点（无代码改动写「无」）\n- **当前状态**：最新断点或待办，并确认已同步、等待下一步指示\n\n',
+                  'Please read the incremental update synced from Codex below for context only (do NOT edit files, run commands, or start extra work), and reply with this concise 3-line structured receipt (write "None" if N/A; never fabricate):\n- **New Progress**: 1-sentence summary of what happened in this delta\n- **Files Touched**: Newly created/modified files and key changes (or "None")\n- **Current Status**: Latest stopping point / next item, confirming you are synced and awaiting instructions\n\n'
                 ) + d.deltaPrompt;
               const mcp = window.__TOKEN_TRACKER_MCP__;
               let sent = false;
@@ -4502,8 +4502,8 @@
       } else {
         const syncPrompt =
           T(
-            '请阅读以下从 Codex 增量同步过来的最新对话进展，仅了解上下文并用 1–2 句话简明确认已掌握最新进度（请勿修改文件或执行额外任务）：\n\n',
-            'Please read the incremental update synced from Codex below for context only and reply in 1–2 concise sentences confirming you are up to date (do NOT edit files or start extra work):\n\n'
+            '请阅读以下从 Codex 增量同步过来的最新对话进展，仅了解上下文（请勿修改文件、运行命令或执行额外任务），按以下 3 行结构化回执简明回复（无内容写「无」，禁止编造）：\n- **新增进展**：一句话概括本轮增量做了什么\n- **新增改动文件**：列出本轮新增/修改的文件及要点（无代码改动写「无」）\n- **当前状态**：最新断点或待办，并确认已同步、等待下一步指示\n\n',
+            'Please read the incremental update synced from Codex below for context only (do NOT edit files, run commands, or start extra work), and reply with this concise 3-line structured receipt (write "None" if N/A; never fabricate):\n- **New Progress**: 1-sentence summary of what happened in this delta\n- **Files Touched**: Newly created/modified files and key changes (or "None")\n- **Current Status**: Latest stopping point / next item, confirming you are synced and awaiting instructions\n\n'
           ) + data.deltaPrompt;
         const mcp = window.__TOKEN_TRACKER_MCP__;
         let sent = false;

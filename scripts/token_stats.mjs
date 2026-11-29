@@ -6336,7 +6336,15 @@ export function buildCodexWarmupPrompt(detail, langOpt = null, options = {}) {
     lines.push(
       intent === 'resume'
         ? '> **Mode (Direct Continuation)**: Review the historical context below, verify the current workspace files, summarize the next action briefly, and proceed cleanly from where Codex left off.'
-        : '> **Important constraint (context warm-up only — do NOT start working)**: Simply review this history and reply in **3–5 concise bullets** confirming you understand what was done, which files were modified, and the current stopping point. **Do NOT edit any files, run commands, or execute any concrete work yet** — wait for my next instruction.'
+        : [
+            '> **Mode (Context Warm-Up Only — Do NOT Start Working)**:',
+            '> Read the migrated history below and reply with a **concise structured handoff brief (~150–300 words)** using the exact 5 sections below. **Do NOT edit any files, run commands, call tools, or start concrete work yet** — rely strictly on the provided context (write `None` if a section has no evidence; never fabricate details):',
+            '> 1. **Goal & Requirements**: Original request and any updated scope (1–2 sentences).',
+            '> 2. **Completed Work**: Key progress and technical decisions made in Codex (compact bullets).',
+            '> 3. **Files Modified**: `path` · `action (created/modified/deleted)` · `summary` (group by module if >8 files; write `No code changes` for pure discussion/investigation).',
+            '> 4. **Verification & Workspace State**: Passed/failed tests or commands, unresolved errors, and current Git branch/dirty status.',
+            '> 5. **Current Stopping Point & Next Steps**: Where Codex left off, open questions/risks, and end by confirming you are ready and awaiting the next instruction.',
+          ].join('\n')
     );
     lines.push('');
     lines.push('## Codex Session Snapshot');
@@ -6409,7 +6417,15 @@ export function buildCodexWarmupPrompt(detail, langOpt = null, options = {}) {
     lines.push(
       intent === 'resume'
         ? '> **模式（直接接手继续做）**：请快速核对工作区当前文件状态与以下历史进度，简明说明下一步计划后直接继续推进。'
-        : '> **重要约束（仅熟悉背景，暂不开展具体工作）**：你现在只需要阅读并熟悉这份上下文，用 **3–5 条简明要点** 回复确认你已掌握历史内容、关键变更与当前断点即可；**请不要修改任何文件、不要运行命令、不要开始具体工作**，等待我下一条指示。'
+        : [
+            '> **重要约束（仅熟悉背景，暂不开展具体工作）**：',
+            '> 请仅基于以下迁移上下文，按下面固定的 **5 段结构化交接简报** 回复（总篇幅控制在 **300–500 字** 内）。**请不要修改任何文件、不要运行命令、不要调用工具、不要开始具体工作**；所有事实必须严格来源于下文（无相关内容写「无」，禁止编造）：',
+            '> 1. **需求与目标**：原始需求及中途变更后的最新诉求（1–2 句）。',
+            '> 2. **已完成事项**：Codex 实际推进的核心工作与关键技术决策（精简要点）。',
+            '> 3. **涉及文件**：以 `文件路径` · `动作（新增/修改/删除）` · `改动要点` 列出（超过 8 个文件按模块合并；若为纯排查/讨论写「无代码改动」）。',
+            '> 4. **验证与现状**：已通过/失败的命令与测试、未决报错，以及当前磁盘 Git 分支/未提交改动状态。',
+            '> 5. **当前断点与待办**：停在哪一步、遗留风险或待确认问题，并在结尾明确声明「已就绪，未修改文件、未执行命令，等待下一步指示」。',
+          ].join('\n')
     );
     lines.push('');
     lines.push('## Codex 会话快照');

@@ -442,8 +442,11 @@ try {
       assert.ok(sqPayload, 'Expected CreateConversation call for SQLite Codex thread');
       assert.equal(sqPayload.projectId, 'proj-codex-demo-1', 'Expected matched Antigravity projectId from conversation_summaries.db');
       assert.ok(
-        sqPayload.prompt?.[0]?.text?.includes('Do NOT edit any files'),
-        'Warm-up prompt must explicitly instruct agent NOT to perform concrete work'
+        sqPayload.prompt?.[0]?.text?.includes('Do NOT edit any files') &&
+          sqPayload.prompt?.[0]?.text?.includes('Goal & Requirements') &&
+          sqPayload.prompt?.[0]?.text?.includes('Files Modified') &&
+          sqPayload.prompt?.[0]?.text?.includes('Current Stopping Point & Next Steps'),
+        'Warm-up prompt must explicitly instruct agent NOT to perform concrete work and emit structured 5-section brief'
       );
       // Second run must deduplicate cleanly via ListConversations
       const { stdout: mig2Out } = await execFileAsync(
