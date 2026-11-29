@@ -6667,6 +6667,33 @@ export function removeCodexPairLink({ agyConvId = '', codexId = '' } = {}) {
  * Ultra-fast (~1-2ms) recent Antigravity main conversations lookup from SQLite metadata.
  * Avoids scanning 1,200+ brain directories or parsing multi-MB transcripts just to populate a picker.
  */
+export async function getAntigravityConversationWorkspace(conversationId = '') {
+  const cid = String(conversationId || '').trim();
+  if (!cid) return '';
+  const DatabaseSync = await getNodeSqliteSync();
+  if (!DatabaseSync) return '';
+  for (const dir of findAntigravityAppDirs()) {
+    const dbPath = join(dir, 'conversation_summaries.db');
+    if (!existsSync(dbPath)) continue;
+    let db = null;
+    try {
+      db = new DatabaseSync(dbPath, { readOnly: true });
+      const row = db
+        .prepare('SELECT workspace_uris FROM conversation_summaries WHERE conversation_id = ?')
+        .get(cid);
+      const ws = parsePrimaryWorkspace(row?.workspace_uris);
+      if (ws?.path) return ws.path;
+    } catch {
+      // Ignore read errors and continue
+    } finally {
+      try {
+        db?.close();
+      } catch {}
+    }
+  }
+  return '';
+}
+
 export async function listRecentAntigravityConversations({ limit = 15, ensureConvId = '' } = {}) {
   const appDirs = findAntigravityAppDirs();
   const DatabaseSync = await getNodeSqliteSync();

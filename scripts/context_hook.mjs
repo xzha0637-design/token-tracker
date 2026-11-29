@@ -340,9 +340,20 @@ if (!parsed) {
     try {
       const dataDir = getPluginDataDir();
       mkdirSync(dataDir, { recursive: true });
+      const hookCwd = String(
+        payload.cwd ||
+          payload.workspacePath ||
+          (Array.isArray(payload.workspacePaths) ? payload.workspacePaths[0] : '') ||
+          process.cwd() ||
+          ''
+      ).trim();
       writeFileSync(
         join(dataDir, 'active-conversation.json'),
-        JSON.stringify({ conversationId: String(payload.conversationId).trim(), tsMs: Date.now() }),
+        JSON.stringify({
+          conversationId: String(payload.conversationId).trim(),
+          cwd: hookCwd,
+          tsMs: Date.now(),
+        }),
         'utf8'
       );
     } catch {}

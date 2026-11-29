@@ -1092,23 +1092,32 @@ registerAppTool(
       };
     }
 
-    // Resolve active Antigravity conversation ID (explicit arg or fresh PreInvocation hook state)
+    // Resolve active Antigravity conversation ID & workspace (explicit arg, SQLite workspace_uris, or PreInvocation hook)
     let effectiveConvId = String(args.conversationId || '').trim();
-    if (!effectiveConvId) {
-      try {
-        const activeFile = join(statsMod.getPluginDataDir(), 'active-conversation.json');
-        if (existsSync(activeFile)) {
-          const info = JSON.parse(readFileSync(activeFile, 'utf8'));
-          if (info?.conversationId && Date.now() - Number(info.tsMs || 0) < 30 * 60_000) {
-            effectiveConvId = String(info.conversationId).trim();
+    let hookActiveCwd = '';
+    try {
+      const activeFile = join(statsMod.getPluginDataDir(), 'active-conversation.json');
+      if (existsSync(activeFile)) {
+        const info = JSON.parse(readFileSync(activeFile, 'utf8'));
+        if (info?.conversationId && Date.now() - Number(info.tsMs || 0) < 30 * 60_000) {
+          if (!effectiveConvId) effectiveConvId = String(info.conversationId).trim();
+          if (String(info.conversationId).trim() === effectiveConvId && info.cwd) {
+            hookActiveCwd = String(info.cwd).trim();
           }
         }
-      } catch {}
-    }
+      }
+    } catch {}
 
     let resolvedSessionId = String(args.sessionId || '').trim().replace(/^(?:codex:|#)/i, '');
     let resolvedCwd = String(args.cwd || '').trim();
     const createNewAndBind = Boolean(args.createNewAndBind);
+
+    // Default workspace for newly created Codex sessions = current Antigravity/Gemini conversation's workspace
+    if (!resolvedCwd && effectiveConvId) {
+      const agyWs = await statsMod.getAntigravityConversationWorkspace(effectiveConvId).catch(() => '');
+      if (agyWs) resolvedCwd = agyWs;
+      else if (hookActiveCwd) resolvedCwd = hookActiveCwd;
+    }
 
     // Hard Gate: check whether this Antigravity conversation already has a 1:1 linked Codex session
     const rich = await statsMod.listCodexSessionsRich({ limit: 80 }).catch(() => ({ sessions: [] }));
