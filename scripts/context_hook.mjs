@@ -401,7 +401,90 @@ if (parsed.kind !== 'codex-whoami' && payload.invocationNum && payload.invocatio
   process.exit(0);
 }
 
+function resolveFastHookLang(explicitLang, locale) {
+  let raw = explicitLang;
+  if (!raw) {
+    try {
+      const p = join(getPluginDataDir(), 'ui-prefs.json');
+      if (existsSync(p)) {
+        const prefs = JSON.parse(readFileSync(p, 'utf8'));
+        if (prefs?.lang === 'zh' || prefs?.lang === 'en') raw = prefs.lang;
+      }
+    } catch {}
+  }
+  if (!raw) raw = locale || process.env.TOKEN_TRACKER_LANG || process.env.LC_ALL || process.env.LANG || 'en';
+  return String(raw).toLowerCase().startsWith('zh') ? 'zh' : 'en';
+}
+
+function tryReadContextHookCache(targetConvId, resolvedLang) {
+  if (!targetConvId || targetConvId.length < 16) return null;
+  try {
+    const cachePath = join(getPluginDataDir(), 'context-hook-cache.json');
+    if (!existsSync(cachePath)) return null;
+    const snap = JSON.parse(readFileSync(cachePath, 'utf8'));
+    if (!snap || snap.v !== 1 || snap.convId !== targetConvId || snap.lang !== resolvedLang || !snap.checkPath || !snap.markdown) {
+      return null;
+    }
+    const st = statSync(snap.checkPath);
+    if (Math.floor(st.mtimeMs) !== snap.mtimeMs || st.size !== snap.size) return null;
+    return snap.markdown;
+  } catch {
+    return null;
+  }
+}
+
+function writeContextHookCache(convId, resolvedLang, ctx, markdown) {
+  if (!convId || !ctx?.found || !markdown) return;
+  try {
+    const candidates = [
+      join(homedir(), '.gemini', 'antigravity', 'brain', convId, '.system_generated', 'logs', 'transcript_full.jsonl'),
+      join(homedir(), '.gemini', 'antigravity', 'brain', convId, '.system_generated', 'logs', 'transcript.jsonl'),
+    ];
+    let checkPath = '';
+    let st = null;
+    for (const p of candidates) {
+      try {
+        st = statSync(p);
+        checkPath = p;
+        break;
+      } catch {}
+    }
+    if (!checkPath || !st) return;
+    const dir = getPluginDataDir();
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(
+      join(dir, 'context-hook-cache.json'),
+      JSON.stringify({
+        v: 1,
+        convId,
+        lang: resolvedLang,
+        checkPath,
+        mtimeMs: Math.floor(st.mtimeMs),
+        size: st.size,
+        markdown,
+      }),
+      'utf8'
+    );
+  } catch {}
+}
+
 try {
+  // Zero-import fast path for `/context` (~32ms vs ~82ms when transcript unchanged)
+  if (parsed.kind === 'context') {
+    const targetConvId = parsed.explicitConvId || payload.conversationId || null;
+    const fastLang = resolveFastHookLang(parsed.explicitLang, payload.locale);
+    const cachedMd = tryReadContextHookCache(targetConvId, fastLang);
+    if (cachedMd) {
+      process.stdout.write(
+        JSON.stringify({
+          terminationBehavior: 'terminate',
+          injectSteps: [{ systemMessage: { systemMessage: cachedMd } }],
+        })
+      );
+      process.exit(0);
+    }
+  }
+
   const statsMod = await import('./token_stats.mjs');
   const lang = parsed.explicitLang || statsMod.getSavedLangPreference() || payload.locale || null;
   let markdown = '';
@@ -415,6 +498,8 @@ try {
       workspacePaths: payload.workspacePaths || null,
     });
     markdown = statsMod.renderInstantContextCard(ctx, lang);
+    const resolvedLang = statsMod.resolveLang(lang);
+    writeContextHookCache(ctx?.conversationId || targetConvId, resolvedLang, ctx, markdown);
   } else if (parsed.kind === 'audit') {
     const ws =
       Array.isArray(payload.workspacePaths) && payload.workspacePaths.length > 0
