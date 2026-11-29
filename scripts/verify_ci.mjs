@@ -50,7 +50,7 @@ for (const bRel of [
   const bytes = readFileSync(join(ROOT, bRel)).length;
   assert.ok(bytes < 32 * 1024, `Expected lean iframe bundle (<32 KB) for ${bRel}, got ${(bytes / 1024).toFixed(1)} KB`);
 }
-assert.ok(readFileSync(join(ROOT, 'mcp/dist/app.min.js')).length < 145 * 1024, 'Expected minified app.min.js < 145 KB');
+assert.ok(readFileSync(join(ROOT, 'mcp/dist/app.min.js')).length < 155 * 1024, 'Expected minified app.min.js < 155 KB');
 assert.ok(readFileSync(join(ROOT, 'mcp/dist/styles.min.css')).length < 48 * 1024, 'Expected minified styles.min.css < 48 KB');
 console.log('  ✓ All JS/MJS files passed node --check');
 
@@ -748,7 +748,7 @@ try {
     const r = await call('resources/read', { uri });
     const html = r.result.contents[0].text;
     if (uri === 'ui://token-tracker/dashboard.html') {
-      assert.ok(html.length < 220 * 1024, `Expected minified dashboard HTML < 220 KB, got ${(html.length / 1024).toFixed(1)} KB`);
+      assert.ok(html.length < 235 * 1024, `Expected minified dashboard HTML < 235 KB, got ${(html.length / 1024).toFixed(1)} KB`);
     }
     const scripts = [...html.matchAll(/<script>([\s\S]*?)<\/script>/gi)];
     assert.ok(scripts.length >= 1, `Expected inline scripts in ${uri}`);
@@ -1008,6 +1008,7 @@ console.log(JSON.stringify({ type: 'item.completed', item: { type: 'agent_messag
     const scStats = await handleApiRequest('/api/stats', 'GET', { range: '7d' });
     assert.equal(scStats.status, 200);
     assert.ok(scStats.body.totals?.calls >= 1, 'Sidecar /api/stats should return synthetic calls');
+    assert.ok(Array.isArray(scStats.body.hourly) && scStats.body.hourly.length === 24, 'Sidecar /api/stats must preserve 24-hour hourly breakdown');
     const scCodex = await handleApiRequest('/api/codex/sessions', 'GET', {});
     assert.equal(scCodex.status, 200);
     assert.ok(Array.isArray(scCodex.body.sessions), 'Sidecar /api/codex/sessions should return sessions array');

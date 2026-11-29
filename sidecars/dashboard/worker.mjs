@@ -99,34 +99,34 @@ function parseQueryOptions(data = {}, statsMod = null) {
 }
 
 function compactStatsPayload(stats, { lightweight = false } = {}) {
-  const out = {
-    generatedAt: stats.generatedAt,
-    today: stats.today,
-    timezone: stats.timezone,
-    etag: stats.etag,
-    filter: stats.filter,
-    pricing: stats.pricing,
-    totals: stats.totals,
+  if (!stats) return stats;
+  if (lightweight) {
+    return {
+      generatedAt: stats.generatedAt,
+      today: stats.today,
+      timezone: stats.timezone,
+      tzOffset: stats.tzOffset,
+      filter: stats.filter,
+      scannedFiles: stats.scannedFiles,
+      etag: stats.etag,
+      totals: stats.totals,
+      rolling5h: stats.rolling5h,
+      byModel: (stats.byModel || []).slice(0, 25),
+      byDay: (stats.byDay || []).slice(0, 30),
+      hourly: stats.hourly || [],
+      topConversations: (stats.topConversations || []).slice(0, 5),
+      serverVersion: SERVER_VERSION,
+    };
+  }
+  return {
+    ...stats,
     byModel: (stats.byModel || []).slice(0, 25),
-    bySource: stats.bySource || [],
-    byDay: stats.byDay || [],
-    byHour: stats.byHour || [],
-    activity30d: stats.activity30d || [],
-    burn5h: stats.burn5h || null,
-    subagentSplit: stats.subagentSplit || null,
-    cacheSavingsUsd: stats.cacheSavingsUsd || 0,
-    uiPrefs: stats.uiPrefs || {},
+    byTool: (stats.byTool || []).slice(0, 40),
+    byWorkspace: (stats.byWorkspace || []).slice(0, 30),
+    topConversations: (stats.topConversations || []).slice(0, 30),
+    recentConversations: (stats.recentConversations || []).slice(0, 30),
     serverVersion: SERVER_VERSION,
   };
-  if (!lightweight) {
-    out.byTool = (stats.byTool || []).slice(0, 40);
-    out.byWorkspace = (stats.byWorkspace || []).slice(0, 30);
-    out.topConversations = (stats.topConversations || []).slice(0, 30);
-    out.recentConversations = (stats.recentConversations || []).slice(0, 30);
-  } else {
-    out.topConversations = (stats.topConversations || []).slice(0, 5);
-  }
-  return out;
 }
 
 function compactContextPayload(ctx, maxSteps = 150) {

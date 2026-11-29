@@ -154,6 +154,7 @@
   let lastConvId = getNativeConversationId();
   const convListeners = new Set();
   setInterval(() => {
+    if (document.hidden) return;
     const cur = getNativeConversationId();
     if (cur && cur !== lastConvId) {
       lastConvId = cur;

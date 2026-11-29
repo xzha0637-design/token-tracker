@@ -2264,6 +2264,9 @@ html, body {
 }
 
 @media (max-width: 560px) {
+  .top-grid.non-overview-tab #activity-card {
+    display: none;
+  }
   .main {
     padding: 10px 10px 24px;
   }
