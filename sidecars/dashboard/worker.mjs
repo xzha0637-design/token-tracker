@@ -245,6 +245,7 @@ export async function handleApiRequest(pathname, method, data = {}) {
 
   if (cleanPath === '/api/codex/sessions') {
     const [statsMod, runnerMod] = await Promise.all([getStatsModule(), getCodexRunnerModule()]);
+    await statsMod.flushPendingAntigravityRenames?.().catch(() => {});
     const daysNum = data.days !== undefined && data.days !== '' ? Number(data.days) : null;
     const minTurnsNum = data.minTurns !== undefined && data.minTurns !== '' ? Number(data.minTurns) : 0;
     const res = await statsMod.listCodexSessionsRich({
@@ -400,6 +401,9 @@ export async function handleApiRequest(pathname, method, data = {}) {
         codexId: data.codexId || '',
       });
       result = { ok: true, removed };
+      if (removed && data.agyConvId) {
+        await statsMod.renameAntigravityConversation?.({ conversationId: data.agyConvId, pairId: null });
+      }
       if (removed && targetSession) {
         const afterRich = await statsMod.listCodexSessionsRich({ limit: 80 });
         const afterSess = (afterRich.sessions || []).find(
@@ -422,7 +426,17 @@ export async function handleApiRequest(pathname, method, data = {}) {
         autoSyncMinutes: data.autoSyncMinutes === undefined ? undefined : data.autoSyncMinutes,
       });
       result = { ok: Boolean(linked), link: linked };
-      if (data.action === 'bind' && linked?.pairId && targetSession) {
+      if (data.action === 'bind' && linked?.pairId) {
+        // Restore titles on any displaced Antigravity conversations & Codex threads from strict 1:1 re-binding
+        for (const oldAid of linked.displacedAgyConvIds || []) {
+          await statsMod.renameAntigravityConversation?.({ conversationId: oldAid, pairId: null });
+        }
+        if (data.agyConvId) {
+          await statsMod.renameAntigravityConversation?.({
+            conversationId: data.agyConvId,
+            pairId: linked.pairId,
+          });
+        }
         for (const oldCid of linked.displacedCodexIds || []) {
           const oldSess = (preRich.sessions || []).find(
             (s) => String(s.rawId || '').toLowerCase() === String(oldCid).toLowerCase()
@@ -438,13 +452,15 @@ export async function handleApiRequest(pathname, method, data = {}) {
             }
           }
         }
-        const nextTitle = runnerMod.formatCodexPairTitle(targetSession.title, linked.pairId);
-        if (nextTitle !== targetSession.title) {
-          renamed = await runnerMod.renameCodexThread({
-            threadId: targetSession.rawId,
-            name: nextTitle,
-            cwd: targetSession.workspacePath || '',
-          });
+        if (targetSession) {
+          const nextTitle = runnerMod.formatCodexPairTitle(targetSession.title, linked.pairId);
+          if (nextTitle !== targetSession.title) {
+            renamed = await runnerMod.renameCodexThread({
+              threadId: targetSession.rawId,
+              name: nextTitle,
+              cwd: targetSession.workspacePath || '',
+            });
+          }
         }
       }
     }

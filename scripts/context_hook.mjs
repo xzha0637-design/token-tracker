@@ -362,6 +362,19 @@ if (!parsed) {
     process.stdout.write('{}');
     process.exit(0);
   }
+  // Flush any queued Antigravity conversation renames (`[Codex #N]`) from MCP tool calls
+  if (process.env.ANTIGRAVITY_LS_ADDRESS && process.env.ANTIGRAVITY_CSRF_TOKEN) {
+    try {
+      const wmPath = join(getPluginDataDir(), 'codex-migrations.json');
+      if (existsSync(wmPath)) {
+        const wm = JSON.parse(readFileSync(wmPath, 'utf8'));
+        if (Array.isArray(wm?.pendingAgyRenames) && wm.pendingAgyRenames.length > 0) {
+          const statsMod = await import('./token_stats.mjs');
+          await statsMod.flushPendingAntigravityRenames();
+        }
+      }
+    } catch {}
+  }
   const autoSyncCtx = await tryPeriodicCodexAutoSync(payload);
   if (autoSyncCtx) {
     process.stdout.write(

@@ -6563,6 +6563,7 @@ export function ensureCodexPairLink({
     const now = Date.now();
     let assignedPairId = Number.isFinite(pairId) && pairId > 0 ? Math.floor(pairId) : null;
     const displacedCodexIds = [];
+    const displacedAgyConvIds = [];
     const normMins =
       autoSyncMinutes === null
         ? null
@@ -6581,8 +6582,15 @@ export function ensureCodexPairLink({
           if (sameAgy && v.codexId && String(v.codexId).toLowerCase() !== cid) {
             displacedCodexIds.push(String(v.codexId));
           }
+          if (sameCodex && v.agyConvId && v.agyConvId !== aid && !displacedAgyConvIds.includes(v.agyConvId)) {
+            displacedAgyConvIds.push(String(v.agyConvId));
+          }
           delete data.links[k];
         }
+      }
+      if (data.byCodexId[cid]?.antigravityConvId && data.byCodexId[cid].antigravityConvId !== aid) {
+        const oldAid = String(data.byCodexId[cid].antigravityConvId);
+        if (!displacedAgyConvIds.includes(oldAid)) displacedAgyConvIds.push(oldAid);
       }
       for (const [otherCid, info] of Object.entries(data.byCodexId)) {
         if (otherCid !== cid && info?.antigravityConvId === aid) {
@@ -6633,10 +6641,138 @@ export function ensureCodexPairLink({
       agyConvId: aid,
       codexId: cid,
       displacedCodexIds,
+      displacedAgyConvIds,
       autoSyncMinutes: aid ? (data.links[`${aid}::${cid}`]?.autoSyncMinutes ?? null) : null,
     };
   } catch {
     return null;
+  }
+}
+
+/**
+ * Strip any `[Codex #N]` / `[Codex]` prefix from an Antigravity title and optionally
+ * apply the canonical `[Codex #<pairId>] <title>` prefix.
+ */
+export function formatAntigravityPairTitle(rawTitle = '', pairId = null) {
+  const base = String(rawTitle || '')
+    .replace(/^(?:\[Codex(?:\s*#\d+)?\]\s*)+/i, '')
+    .trim();
+  const clean = base || 'Untitled';
+  const num = Number(pairId);
+  if (Number.isFinite(num) && num > 0) {
+    return `[Codex #${Math.floor(num)}] ${clean}`;
+  }
+  return clean;
+}
+
+async function getAntigravityConversationTitle(conversationId = '') {
+  const cid = String(conversationId || '').trim();
+  if (!cid) return '';
+  const lsAddr = process.env.ANTIGRAVITY_LS_ADDRESS || '';
+  const csrf = process.env.ANTIGRAVITY_CSRF_TOKEN || '';
+  if (lsAddr && csrf) {
+    try {
+      const res = await fetch(`http://${lsAddr}/product.v1.ConversationService/GetConversation`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Connect-Protocol-Version': '1',
+          'x-antigravity-csrf-token': csrf,
+        },
+        body: JSON.stringify({ conversationId: cid }),
+        signal: AbortSignal.timeout(5000),
+      });
+      if (res.ok) {
+        const j = await res.json();
+        const t = String(j?.annotations?.title || j?.state?.summary || '').trim();
+        if (t) return t;
+      }
+    } catch {}
+  }
+  const rows = await listRecentAntigravityConversations({ limit: 5, ensureConvId: cid }).catch(() => []);
+  const hit = rows.find((r) => r.conversationId === cid);
+  return hit?.title || '';
+}
+
+function queuePendingAntigravityRename({ conversationId, pairId, fallbackTitle = '' }) {
+  const cid = String(conversationId || '').trim();
+  if (!cid) return;
+  try {
+    const data = loadCodexMigrationWatermarks();
+    const list = Array.isArray(data.pendingAgyRenames) ? data.pendingAgyRenames : [];
+    const filtered = list.filter((item) => item && item.conversationId !== cid);
+    filtered.push({
+      conversationId: cid,
+      pairId: Number.isFinite(Number(pairId)) && Number(pairId) > 0 ? Math.floor(Number(pairId)) : null,
+      fallbackTitle: String(fallbackTitle || '').slice(0, 80),
+      tsMs: Date.now(),
+    });
+    data.pendingAgyRenames = filtered.slice(-40);
+    atomicWriteJson(getCodexMigrationsFilePath(), data);
+  } catch {}
+}
+
+/**
+ * Rename an Antigravity conversation via official `ConversationService/UpdateConversation`.
+ * If `ANTIGRAVITY_LS_ADDRESS` / `ANTIGRAVITY_CSRF_TOKEN` are unavailable in the caller's process
+ * (e.g., an MCP server), queues the rename to be flushed automatically by Sidecar or Hook.
+ */
+export async function renameAntigravityConversation({ conversationId = '', pairId = null, fallbackTitle = '' } = {}) {
+  const cid = String(conversationId || '').trim();
+  if (!cid) return { ok: false, skipped: true };
+  const lsAddr = process.env.ANTIGRAVITY_LS_ADDRESS || '';
+  const csrf = process.env.ANTIGRAVITY_CSRF_TOKEN || '';
+  if (!lsAddr || !csrf) {
+    queuePendingAntigravityRename({ conversationId: cid, pairId, fallbackTitle });
+    return { ok: false, queued: true };
+  }
+  try {
+    const curTitle = (await getAntigravityConversationTitle(cid)) || fallbackTitle || cid.slice(0, 8);
+    const nextTitle = formatAntigravityPairTitle(curTitle, pairId);
+    if (nextTitle === curTitle) return { ok: true, unchanged: true, title: nextTitle };
+    const res = await fetch(`http://${lsAddr}/product.v1.ConversationService/UpdateConversation`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'Connect-Protocol-Version': '1',
+        'x-antigravity-csrf-token': csrf,
+      },
+      body: JSON.stringify({
+        conversationId: cid,
+        annotations: { title: nextTitle },
+      }),
+      signal: AbortSignal.timeout(8000),
+    });
+    if (!res.ok) {
+      return { ok: false, status: res.status };
+    }
+    return { ok: true, title: nextTitle };
+  } catch (err) {
+    return { ok: false, error: String(err?.message || err) };
+  }
+}
+
+export async function flushPendingAntigravityRenames() {
+  const lsAddr = process.env.ANTIGRAVITY_LS_ADDRESS || '';
+  const csrf = process.env.ANTIGRAVITY_CSRF_TOKEN || '';
+  if (!lsAddr || !csrf) return { flushed: 0 };
+  try {
+    const data = loadCodexMigrationWatermarks();
+    const pending = Array.isArray(data.pendingAgyRenames) ? data.pendingAgyRenames : [];
+    if (pending.length === 0) return { flushed: 0 };
+    const remaining = [];
+    let flushed = 0;
+    for (const item of pending) {
+      if (!item?.conversationId) continue;
+      const r = await renameAntigravityConversation(item);
+      if (r.ok) flushed++;
+      else if (Date.now() - Number(item.tsMs || 0) < 24 * 3600_000) remaining.push(item);
+    }
+    data.pendingAgyRenames = remaining;
+    atomicWriteJson(getCodexMigrationsFilePath(), data);
+    return { flushed, remaining: remaining.length };
+  } catch {
+    return { flushed: 0 };
   }
 }
 

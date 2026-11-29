@@ -1195,7 +1195,14 @@ registerAppTool(
       if (link?.pairId) {
         res.pairId = link.pairId;
         res.autoBound = { agyConvId: effectiveConvId, codexId: res.sessionId, pairId: link.pairId };
-        // Best-effort official rename of newly created/bound Codex thread to `[AGY #N] <title>`
+        // Symmetrical two-way rename: Antigravity -> `[Codex #N]`, Codex -> `[AGY #N]`
+        for (const oldAid of link.displacedAgyConvIds || []) {
+          await statsMod.renameAntigravityConversation?.({ conversationId: oldAid, pairId: null });
+        }
+        await statsMod.renameAntigravityConversation?.({
+          conversationId: effectiveConvId,
+          pairId: link.pairId,
+        });
         try {
           const baseTitle = String(args.prompt || '').replace(/\s+/g, ' ').trim().slice(0, 48) || `Chat ${effectiveConvId.slice(0, 8)}`;
           const nextTitle = runnerMod.formatCodexPairTitle(baseTitle, link.pairId);
@@ -1360,6 +1367,9 @@ registerAppTool(
     if (args.action === 'unbind') {
       const removed = statsMod.removeCodexPairLink({ agyConvId: args.agyConvId || '', codexId: args.codexId || '' });
       result = { ok: true, removed };
+      if (removed && args.agyConvId) {
+        await statsMod.renameAntigravityConversation?.({ conversationId: args.agyConvId, pairId: null });
+      }
       if (removed && targetSession) {
         const afterRich = await statsMod.listCodexSessionsRich({ limit: 80 });
         const afterSess = (afterRich.sessions || []).find(
@@ -1382,7 +1392,16 @@ registerAppTool(
         autoSyncMinutes: args.autoSyncMinutes === undefined ? undefined : args.autoSyncMinutes,
       });
       result = { ok: Boolean(linked), link: linked };
-      if (args.action === 'bind' && linked?.pairId && targetSession) {
+      if (args.action === 'bind' && linked?.pairId) {
+        for (const oldAid of linked.displacedAgyConvIds || []) {
+          await statsMod.renameAntigravityConversation?.({ conversationId: oldAid, pairId: null });
+        }
+        if (args.agyConvId) {
+          await statsMod.renameAntigravityConversation?.({
+            conversationId: args.agyConvId,
+            pairId: linked.pairId,
+          });
+        }
         // Restore original titles on any displaced Codex thread(s) from strict 1:1 re-binding
         for (const oldCid of linked.displacedCodexIds || []) {
           const oldSess = (preRich.sessions || []).find(
@@ -1399,13 +1418,15 @@ registerAppTool(
             }
           }
         }
-        const nextTitle = runnerMod.formatCodexPairTitle(targetSession.title, linked.pairId);
-        if (nextTitle !== targetSession.title) {
-          renamed = await runnerMod.renameCodexThread({
-            threadId: targetSession.rawId,
-            name: nextTitle,
-            cwd: targetSession.workspacePath || '',
-          });
+        if (targetSession) {
+          const nextTitle = runnerMod.formatCodexPairTitle(targetSession.title, linked.pairId);
+          if (nextTitle !== targetSession.title) {
+            renamed = await runnerMod.renameCodexThread({
+              threadId: targetSession.rawId,
+              name: nextTitle,
+              cwd: targetSession.workspacePath || '',
+            });
+          }
         }
       }
     }

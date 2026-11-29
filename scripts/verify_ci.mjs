@@ -984,6 +984,12 @@ console.log(JSON.stringify({ type: 'item.completed', item: { type: 'agent_messag
   assert.equal(unboundGateRes.result?.isError, true, 'Unbound chat without createNewAndBind must be hard-blocked');
   assert.equal(unboundGateRes.result?.structuredContent?.needsBindConfirmation, true);
 
+  // Verify symmetrical Antigravity title formatting (`[Codex #N]` apply & clean restore)
+  const { formatAntigravityPairTitle } = await import(new URL('../scripts/token_stats.mjs', import.meta.url));
+  assert.equal(formatAntigravityPairTitle('Auth refactor', 7), '[Codex #7] Auth refactor');
+  assert.equal(formatAntigravityPairTitle('[Codex #3] Auth refactor', 7), '[Codex #7] Auth refactor');
+  assert.equal(formatAntigravityPairTitle('[Codex #7] Auth refactor', null), 'Auth refactor');
+
   proc.kill();
   console.log(`  ✓ MCP Server (${toolNames.length} tools, 3 UI HTML apps compiled via vm.Script, v2.0.0 hardening) passed`);
 
