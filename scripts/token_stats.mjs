@@ -4546,7 +4546,7 @@ const CAT_LABELS_EN = {
   errors: 'Error Messages',
 };
 
-function maskSecrets(text) {
+export function maskSecrets(text) {
   if (!text || typeof text !== 'string') return '';
   return text
     .replace(/\b(sk-[a-zA-Z0-9_-]{12,}|AIza[0-9A-Za-z_-]{20,}|gh[pousr]_[A-Za-z0-9_]{20,}|xox[baprs]-[0-9A-Za-z-]{10,})\b/g, '[REDACTED_SECRET]')
@@ -6221,9 +6221,15 @@ export function computeCodexMessageHash(msg) {
   return createHash('sha1').update(`${role}\0${text}`).digest('hex').slice(0, 12);
 }
 
+const gitStateCache = new Map();
+const GIT_STATE_TTL_MS = 5000;
+
 export function inspectWorkspaceGitState(cwd = '') {
   const dir = String(cwd || '').trim();
   if (!dir || !existsSync(dir)) return null;
+  const now = Date.now();
+  const cached = gitStateCache.get(dir);
+  if (cached && now - cached.ts < GIT_STATE_TTL_MS) return cached.val;
   const runGit = (args) => {
     try {
       return execFileSync('git', args, {
@@ -6236,15 +6242,24 @@ export function inspectWorkspaceGitState(cwd = '') {
       return '';
     }
   };
-  const branch = runGit(['rev-parse', '--abbrev-ref', 'HEAD']);
+  // Single git call for both branch & dirty files (`--porcelain=v1 -b`) instead of 2 spawns
+  const statusOut = runGit(['status', '--porcelain=v1', '-b']);
+  if (!statusOut) {
+    if (gitStateCache.size >= 32) gitStateCache.delete(gitStateCache.keys().next().value);
+    gitStateCache.set(dir, { ts: now, val: null });
+    return null;
+  }
+  const statusLines = statusOut.split('\n');
+  const headLine = statusLines[0] || '';
+  let branch = '';
+  const bm = /^##\s+(?:No commits yet on\s+)?([^\s.]+)/.exec(headLine);
+  if (bm) branch = bm[1] === 'HEAD' ? 'HEAD' : bm[1];
+  if (!branch) branch = runGit(['rev-parse', '--abbrev-ref', 'HEAD']);
   if (!branch) return null;
-  const statusRaw = runGit(['status', '--short']);
-  const dirtyFiles = statusRaw
-    ? statusRaw
-        .split('\n')
-        .map((l) => l.trim())
-        .filter(Boolean)
-    : [];
+  const dirtyFiles = statusLines
+    .slice(1)
+    .map((l) => l.trim())
+    .filter(Boolean);
   const logRaw = runGit(['log', '-n', '3', '--oneline']);
   const recentCommits = logRaw
     ? logRaw
@@ -6252,12 +6267,15 @@ export function inspectWorkspaceGitState(cwd = '') {
         .map((l) => maskSecrets(l.trim()))
         .filter(Boolean)
     : [];
-  return {
+  const val = {
     branch,
     dirtyCount: dirtyFiles.length,
     dirtySample: dirtyFiles.slice(0, 10),
     recentCommits,
   };
+  if (gitStateCache.size >= 32) gitStateCache.delete(gitStateCache.keys().next().value);
+  gitStateCache.set(dir, { ts: now, val });
+  return val;
 }
 
 export function writeExternalizedCodexTranscript(detail, langOpt = null) {
@@ -6320,7 +6338,13 @@ export function writeExternalizedCodexTranscript(detail, langOpt = null) {
     }
     tocLines.push('');
 
-    atomicWriteText(outPath, [...headerLines, ...tocLines, ...preBodyLines, ...bodyLines].join('\n'));
+    const nextText = [...headerLines, ...tocLines, ...preBodyLines, ...bodyLines].join('\n');
+    try {
+      if (existsSync(outPath) && statSync(outPath).size === Buffer.byteLength(nextText, 'utf8')) {
+        if (readFileSync(outPath, 'utf8') === nextText) return outPath;
+      }
+    } catch {}
+    atomicWriteText(outPath, nextText);
     return outPath;
   } catch {
     return '';
@@ -6744,7 +6768,10 @@ export async function getCodexSessionPreview(target = '1', langOpt = null, optio
   const matched = matchAntigravityProject(detail.meta.workspacePath, projMap.byPath);
   const titleKey = String(detail.meta.title || '').trim().toLowerCase();
   const migratedConvId = projMap.migratedByTitle.get(titleKey) || null;
-  const warmupPrompt = buildCodexWarmupPrompt(detail, langOpt, options);
+  const warmupPrompt = buildCodexWarmupPrompt(detail, langOpt, {
+    ...options,
+    archiveFullTranscript: options.archiveFullTranscript === true,
+  });
   const milestones = (detail.qaMilestones || [])
     .filter((m) => m.assistant && m.assistant.length >= 20)
     .slice(-5)
@@ -6915,7 +6942,10 @@ export async function migrateCodexSessionsToAntigravity({
       errors.push({ rawId: s.rawId, title: s.title, error: 'Failed to read Codex detail' });
       continue;
     }
-    const warmupPrompt = buildCodexWarmupPrompt(detail, resolvedLang, { intent });
+    const warmupPrompt = buildCodexWarmupPrompt(detail, resolvedLang, {
+      intent,
+      archiveFullTranscript: !dryRun,
+    });
     const pairId = dryRun ? peekNextPairId() : allocateNextPairId();
     const body = {
       title: `[Codex #${pairId}] ${s.title}`.slice(0, 120),

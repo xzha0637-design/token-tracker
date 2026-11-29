@@ -158,6 +158,9 @@ const contextLruCache = new Map();
 const CODEX_LRU_MAX = 4;
 const CODEX_LRU_TTL_MS = 1500;
 const codexLruCache = new Map();
+const codexDetailLruCache = new Map();
+const CODEX_DETAIL_LRU_TTL_MS = 4000;
+const CODEX_DETAIL_LRU_MAX = 16;
 
 function invalidateStatsLru() {
   statsLruCache.clear();
@@ -165,6 +168,7 @@ function invalidateStatsLru() {
 
 function invalidateCodexLru() {
   codexLruCache.clear();
+  codexDetailLruCache.clear();
 }
 
 function lruGet(map, key, ttlMs) {
@@ -331,10 +335,19 @@ export async function handleApiRequest(pathname, method, data = {}) {
   }
 
   if (cleanPath === '/api/codex/detail') {
+    const idKey = String(data.id || '1');
+    const langKey = String(data.lang || '');
+    const intentKey = data.intent === 'resume' ? 'resume' : 'warmup';
+    const detailKey = `${idKey}|${langKey}|${intentKey}`;
+    if (!data.force) {
+      const hit = lruGet(codexDetailLruCache, detailKey, CODEX_DETAIL_LRU_TTL_MS);
+      if (hit) return { status: 200, body: hit };
+    }
     const statsMod = await getStatsModule();
-    const res = await statsMod.getCodexSessionPreview(data.id || '1', data.lang || null, {
-      intent: data.intent === 'resume' ? 'resume' : 'warmup',
+    const res = await statsMod.getCodexSessionPreview(idKey, data.lang || null, {
+      intent: intentKey,
     });
+    if (res?.found) lruSet(codexDetailLruCache, detailKey, res, CODEX_DETAIL_LRU_MAX);
     return { status: 200, body: res };
   }
 
