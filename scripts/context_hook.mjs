@@ -18,7 +18,9 @@
  * (including `terminationBehavior: "terminate"`) when `systemMessage.metadata`
  * is populated due to an upstream protobuf reflection type mismatch.
  */
-import { closeSync, openSync, readFileSync, readSync, statSync } from 'node:fs';
+import { closeSync, mkdirSync, openSync, readFileSync, readSync, statSync, writeFileSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
 
 function extractCommandText(rawInput) {
   let s = String(rawInput || '');
@@ -56,8 +58,8 @@ function parseInstantCommand(input) {
 
     for (const rawArg of tokens) {
       const arg = rawArg.toLowerCase();
-      if ((arg === 'audit' || arg === 'handoff') && subMode === 'context') {
-        subMode = arg;
+      if ((arg === 'audit' || arg === 'handoff' || arg === 'help') && subMode === 'context') {
+        subMode = arg === 'help' ? 'context-help' : arg;
         continue;
       }
       if (arg === 'zh' || arg === 'en') {
@@ -129,6 +131,11 @@ function parseInstantCommand(input) {
         explicitLang = arg;
         continue;
       }
+      if (arg === 'help') {
+        if (subMode) return null;
+        subMode = 'codex-help';
+        continue;
+      }
       if (arg === 'list') {
         if (subMode) return null;
         subMode = 'codex-list';
@@ -160,6 +167,55 @@ function parseInstantCommand(input) {
     return {
       kind: subMode || 'codex-list',
       codexTarget: target || '1',
+      explicitLang,
+    };
+  }
+
+  // 4. `/claude` [list|1..60|<idPrefix>|handoff <target>|help] [zh|en] → 0-LLM Claude Code list / handoff
+  const claudeMatch =
+    /^\/(?:token-tracker[:/])?claude(?:-handoff)?(?:\s+([a-z0-9:-]+))?(?:\s+([a-z0-9:-]+))?(?:\s+([a-z0-9:-]+))?$/i.exec(
+      input
+    );
+  if (claudeMatch) {
+    const tokens = [claudeMatch[1], claudeMatch[2], claudeMatch[3]].filter(Boolean);
+    let subMode = null;
+    let target = null;
+    let explicitLang = null;
+    for (const rawArg of tokens) {
+      const arg = rawArg.toLowerCase();
+      if (arg === 'zh' || arg === 'en') {
+        if (explicitLang) return null;
+        explicitLang = arg;
+        continue;
+      }
+      if (arg === 'list') {
+        if (subMode) return null;
+        subMode = 'claude-list';
+        continue;
+      }
+      if (arg === 'handoff') {
+        if (subMode) return null;
+        subMode = 'claude-handoff';
+        continue;
+      }
+      if (/^\d{1,2}$/.test(arg) && parseInt(arg, 10) >= 1 && parseInt(arg, 10) <= 60) {
+        if (target) return null;
+        target = arg;
+        if (!subMode) subMode = 'claude-handoff';
+        continue;
+      }
+      const cleanId = arg.replace(/^claude:/, '');
+      if (isUuidPrefix(cleanId)) {
+        if (target) return null;
+        target = cleanId;
+        if (!subMode) subMode = 'claude-handoff';
+        continue;
+      }
+      return null;
+    }
+    return {
+      kind: subMode || 'claude-list',
+      claudeTarget: target || '1',
       explicitLang,
     };
   }
@@ -312,6 +368,27 @@ try {
   } else if (parsed.kind === 'codex-list') {
     const sessions = await statsMod.listCodexSessions({ limit: 10 });
     markdown = statsMod.renderCodexSessionListMarkdown(sessions, lang);
+  } else if (parsed.kind === 'context-help') {
+    const zh = statsMod.resolveLang(lang) !== 'en';
+    markdown = zh
+      ? `### ⚡ \`/context\` 0-LLM 速查表\n- \`/context\` / \`/ctx\` — 当前对话上下文窗口 10 维占用与压缩预警\n- \`/context audit\` — Turn-0 静态上下文（Skills / MCP / Rules）体检\n- \`/context handoff\` — 生成脱敏交接包（0 Token）\n- \`/context card\` — 渲染交互式 Context Monitor 卡片（走模型）\n- \`/token-usage [today|7d|30d|all]\` — 瞬出 Token 账单\n- \`/codex help\` — Codex / Claude Code 双向协同命令速查`
+      : `### ⚡ \`/context\` 0-LLM Cheat Sheet\n- \`/context\` / \`/ctx\` — 10-category Context Window breakdown & compaction gauge\n- \`/context audit\` — Turn-0 static bloat audit (Skills / MCP / Rules)\n- \`/context handoff\` — Generate redacted Handoff brief (0 tokens)\n- \`/context card\` — Render interactive Context Monitor card (via LLM)\n- \`/token-usage [today|7d|30d|all]\` — Instant Token Usage report\n- \`/codex help\` — Codex / Claude Code collaboration command guide`;
+  } else if (parsed.kind === 'codex-help') {
+    const zh = statsMod.resolveLang(lang) !== 'en';
+    markdown = zh
+      ? `### ⚡ \`/codex\` & \`/claude\` 协同速查表\n**0-LLM 瞬出命令（不消耗 Token）：**\n- \`/codex\` / \`/codex list\` — 列出本地 OpenAI Codex 会话\n- \`/codex 1\` 或 \`/codex <id前缀>\` — 导出该 Codex 会话的脱敏交接包\n- \`/claude\` / \`/claude 1\` — 列出本地 Claude Code 会话或导出交接包\n\n**走模型协同命令：**\n- \`/codex resume 1\` — 让 Antigravity 免复制直接接手该 Codex 任务继续干活\n- \`/codex send <任务说明>\` — 让 Antigravity 指挥本地 Codex CLI 执行并验收\n- \`/codex ui\` / \`/codex migrate\` — 打开跨端迁移与派活工作台`
+      : `### ⚡ \`/codex\` & \`/claude\` Collaboration Cheat Sheet\n**0-LLM Instant Commands (zero tokens):**\n- \`/codex\` / \`/codex list\` — List local OpenAI Codex sessions\n- \`/codex 1\` or \`/codex <idPrefix>\` — Generate redacted handoff brief\n- \`/claude\` / \`/claude 1\` — List local Claude Code sessions or export handoff brief\n\n**LLM-Orchestrated Commands:**\n- \`/codex resume 1\` — Have Antigravity continue that Codex thread directly\n- \`/codex send <task>\` — Delegate task to local Codex CLI and review its diff\n- \`/codex ui\` / \`/codex migrate\` — Open Cross-Agent Workbench`;
+  } else if (parsed.kind === 'claude-list') {
+    const sessions = statsMod.listClaudeCodeSessions({ limit: 10 });
+    markdown = statsMod.renderCodexSessionListMarkdown(sessions, lang);
+  } else if (parsed.kind === 'claude-handoff') {
+    const brief = await statsMod.generateCodexHandoffBrief(`claude:${parsed.claudeTarget || '1'}`, lang);
+    const resolvedLang = statsMod.resolveLang(lang);
+    const header =
+      resolvedLang === 'en'
+        ? '> **0-LLM Claude Code → Antigravity Handoff Brief** — Copy below into a fresh Antigravity chat:\n\n'
+        : '> **0-LLM Claude Code → Antigravity 交接包** — 复制以下内容粘贴到新对话即可无缝接力：\n\n';
+    markdown = brief.found ? header + brief.markdown : brief.markdown;
   } else if (parsed.kind === 'codex-handoff') {
     const brief = await statsMod.generateCodexHandoffBrief(parsed.codexTarget || '1', lang);
     const resolvedLang = statsMod.resolveLang(lang);
@@ -345,9 +422,19 @@ try {
       terminationBehavior: 'terminate',
     })
   );
-} catch {
+} catch (err) {
   // Never break a turn if local transcript parsing hits an unexpected error;
-  // fall back cleanly to the LLM + interactive MCP card.
+  // persist a lightweight diagnostic breadcrumb and fall back cleanly to the LLM.
+  try {
+    const dataDir =
+      process.env.TOKEN_TRACKER_DATA_DIR || join(homedir(), '.gemini', 'antigravity', 'plugin_data', 'token-tracker');
+    mkdirSync(dataDir, { recursive: true });
+    writeFileSync(
+      join(dataDir, 'hook-last-error.log'),
+      `[${new Date().toISOString()}] ${String(err?.stack || err?.message || err).slice(0, 1500)}\n`,
+      'utf8'
+    );
+  } catch {}
   process.stdout.write('{}');
   process.exit(0);
 }

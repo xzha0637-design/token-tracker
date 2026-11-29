@@ -2,6 +2,21 @@
 
 All notable changes to **Token Tracker for Antigravity** are documented in this file.
 
+## [2.0.0] - 2026-11-29
+
+### Security & Reliability Hardening
+- **Eliminated Windows `.cmd` Shell Injection**: `scripts/codex_runner.mjs` resolves Windows npm `.cmd` shims directly to Node + JS entry (`shell: false`) and passes prompts via stdin (`-`) when falling back to unresolvable shims.
+- **Anti-Double-Execution on `app-server` Crash**: Post-init / post-turn crashes in `codex app-server --stdio` now fail cleanly with structured errors instead of falling through to `codex exec` (preventing duplicate edits in `workspace-write` mode), plus 10–15s RPC handshake timeouts.
+- **Accurate Queue Timeout & Non-Blocking MCP Event Loop**: `runCodexViaQueue` now reports `ok: false, timedOut: true` on deadline expiry; converted `execFileSync` to async `execFile` in MCP handlers; fixed numeric/SemVer sorting for `thread_history_10.sqlite` and `nvm`/`fnm` Node versions.
+- **Fixed `#1..#60` Index Parsing & Atomic Writes**: `send_to_codex` now strips leading `#` prefixes and uses `resolveLang()` by default; extracted `scripts/lib/atomic-fs.mjs` with unique nonce temp files and Windows `EPERM`/`EBUSY` backoff retries.
+
+### New Features & UX Upgrades
+- **Codex Live Run Console**: Added `get_codex_run_status`, `cancel_codex_run`, and `unbind_codex_workspace` MCP tools, live 1.5s progress polling + `■ Stop` button + post-run `git diff --stat` + 1-click **Send to Antigravity for Review** in Workbench Composer, upgraded to multiline `<textarea>` (`Enter` sends, `Shift+Enter` newline) with 620s bridge timeout and `🔗 Bound` thread badge.
+- **Claude Code First-Class Support**: Unified Workbench & `/claude` 0-LLM hook for listing and exporting Claude Code sessions alongside Codex, plus accurate `1.25×` Anthropic `cache_creation_input_tokens` billing.
+- **Data Accuracy & Performance**: Supplemented Token Ledger with modern Codex Desktop `state_*.sqlite` sessions; added `mtimeMs + size` cache for Codex JSONL headers; paginated `ListConversations` (`nextPageToken`) with 15s `AbortSignal.timeout`; fixed `inline-bridge.mjs` English i18n; added Git branch attribution on Workspaces.
+- **Budget & Burn-Rate Guard + Ghost Assets Audit**: Added `scripts/lib/budget.mjs` (`save_budget_config`, daily/5h USD thresholds, consecutive `cache_drop` warnings) and Turn-0 Ghost MCP Server audit (`ghostAssets`) estimating weekly Token/USD savings.
+- **Context Monitor & Hook Polish**: Clickable `Top Spikes` chips in Context Monitor; `/context help`, `/codex help`, `/claude` 0-LLM commands; diagnostic `hook-last-error.log`; global keyboard shortcuts (`/`, `r`, `1-7`).
+
 ## [1.9.1] - 2026-11-29
 
 ### Fixed & Improved

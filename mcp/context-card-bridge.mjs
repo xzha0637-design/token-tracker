@@ -377,10 +377,27 @@ function renderAnomalyChipsAndSteps(data) {
         `<span class="cm-spikes-lbl">${T('单步暴涨', 'Top Spikes')}</span>` +
         spikes
           .map(
-            (sp) =>
-              `<span class="cm-spike-chip" title="Step #${sp.stepIndex} · ${escapeHtml(sp.label)} → ${fmtShortTok(sp.contextTokens)}">#${sp.stepIndex} ${escapeHtml(sp.label.slice(0, 26))} <strong>+${fmtShortTok(sp.deltaTokens)}</strong></span>`
+            (sp, i) =>
+              `<button type="button" class="cm-spike-chip" data-spike-idx="${i}" style="cursor:pointer;border:1px solid var(--border);background:var(--surface-2,transparent);font:inherit" title="Step #${sp.stepIndex} · ${escapeHtml(sp.label)} → ${fmtShortTok(sp.contextTokens)}">#${sp.stepIndex} ${escapeHtml(sp.label.slice(0, 24))} <strong>+${fmtShortTok(sp.deltaTokens)}</strong></button>`
           )
-          .join('');
+          .join('') +
+        `<div id="cm-spike-detail" class="cm-sec-hint hidden" style="width:100%;margin-top:4px;font-size:11px"></div>`;
+      spikesEl.querySelectorAll('button[data-spike-idx]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const sp = spikes[Number(btn.dataset.spikeIdx)];
+          const det = $('cm-spike-detail');
+          if (!det || !sp) return;
+          const key = String(sp.stepIndex);
+          if (det.dataset.open === key && !det.classList.contains('hidden')) {
+            det.classList.add('hidden');
+            det.dataset.open = '';
+            return;
+          }
+          det.dataset.open = key;
+          det.classList.remove('hidden');
+          det.textContent = `Step #${sp.stepIndex} · ${sp.label} · +${fmtShortTok(sp.deltaTokens)} → ${fmtShortTok(sp.contextTokens)}`;
+        });
+      });
     }
   }
 

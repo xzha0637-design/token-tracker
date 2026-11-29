@@ -24,6 +24,8 @@ function step(msg) {
 // 1. Syntax checks across all JS/MJS files
 step('1. Syntax check all source & bundle scripts');
 for (const rel of [
+  'scripts/lib/atomic-fs.mjs',
+  'scripts/lib/budget.mjs',
   'scripts/token_stats.mjs',
   'scripts/codex_runner.mjs',
   'scripts/context_hook.mjs',
@@ -873,10 +875,102 @@ console.log(JSON.stringify({ type: 'turn.completed', usage: { input_tokens: 1200
   assert.equal(missingJson.codexAvailable, false);
   assert.ok(missingJson.installHint && missingJson.installHint.includes('@openai/codex'));
 
-  proc.kill();
-  console.log(`  ✓ MCP Server (${toolNames.length} tools, 3 UI HTML apps compiled via vm.Script) passed`);
+  // Test v2.0.0: atomic-fs SemVer/numeric sorting + budget guard + app-server transport & anti-double-exec
+  const atomicMod = await import('./lib/atomic-fs.mjs');
+  assert.deepEqual(['v8.9.4', 'v22.14.0', 'v20.11.0'].sort(atomicMod.compareSemverDesc), ['v22.14.0', 'v20.11.0', 'v8.9.4']);
+  assert.deepEqual(
+    ['thread_history_10.sqlite', 'thread_history_2.sqlite', 'thread_history_9.sqlite'].sort(atomicMod.compareNumericSuffixAsc),
+    ['thread_history_2.sqlite', 'thread_history_9.sqlite', 'thread_history_10.sqlite']
+  );
 
-  // 6. Basic privacy check on repo files
+  const budgetMod = await import('./lib/budget.mjs');
+  const savedBudget = budgetMod.saveBudgetConfig(
+    { enabled: true, dailyUsdLimit: 10, window5hUsdLimit: 4, warnAtPct: 80, cacheDropStreakWarn: 2 },
+    { env }
+  );
+  assert.equal(savedBudget.enabled, true);
+  const evalWarn = budgetMod.evaluateBudgetAlerts({ todayCostUsd: 8.5, window5hCostUsd: 4.5, consecutiveCacheDrops: 2, env });
+  assert.equal(evalWarn.status, 'critical');
+  assert.ok(evalWarn.alerts.some((a) => a.kind === 'daily_budget_warning'));
+  assert.ok(evalWarn.alerts.some((a) => a.kind === 'window5h_budget_exceeded'));
+  assert.ok(evalWarn.alerts.some((a) => a.kind === 'cache_drop_streak'));
+
+  // Test app-server --stdio native transport & post-init crash anti-double-exec
+  const mockAppSrv = join(fakeHome, 'mock-codex-appsrv');
+  writeFileSync(
+    mockAppSrv,
+    `#!/usr/bin/env node
+const args = process.argv.slice(2);
+if (args[0] === '--version') { console.log('codex-cli 0.172.0-mock'); process.exit(0); }
+if (args[0] === 'app-server') {
+  let buf = '';
+  process.stdin.on('data', (c) => {
+    buf += c.toString('utf8');
+    let i;
+    while ((i = buf.indexOf('\\n')) !== -1) {
+      const line = buf.slice(0, i).trim();
+      buf = buf.slice(i + 1);
+      if (!line) continue;
+      const msg = JSON.parse(line);
+      if (msg.method === 'initialize') {
+        console.log(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: { ok: true } }));
+      } else if (msg.method === 'thread/start') {
+        console.log(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: { thread: { id: 'appsrv-thread-42' } } }));
+      } else if (msg.method === 'turn/start') {
+        if (process.env.MOCK_CRASH_AFTER_TURN === '1') { process.stderr.write('simulated crash'); process.exit(137); }
+        console.log(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: { turnId: 't1' } }));
+        console.log(JSON.stringify({ jsonrpc: '2.0', method: 'item/completed', params: { item: { type: 'agentMessage', text: 'App-server ok' } } }));
+        console.log(JSON.stringify({ jsonrpc: '2.0', method: 'turn/completed', params: { turn: { id: 't1' } } }));
+      }
+    }
+  });
+  return;
+}
+console.log(JSON.stringify({ type: 'item.completed', item: { type: 'agent_message', text: 'SHOULD_NOT_FALLBACK' } }));
+`,
+    'utf8'
+  );
+  chmodSync(mockAppSrv, 0o755);
+  const runnerMod = await import('./codex_runner.mjs');
+  const appSrvRes = await runnerMod.runCodexTask({
+    prompt: 'Ping app-server',
+    cwd: fakeHome,
+    newSession: true,
+    env: { ...env, CODEX_BIN: mockAppSrv },
+  });
+  assert.equal(appSrvRes.ok, true);
+  assert.equal(appSrvRes.transport, 'app-server');
+  assert.equal(appSrvRes.sessionId, 'appsrv-thread-42');
+  assert.ok(appSrvRes.runId && runnerMod.getCodexRunStatus(appSrvRes.runId)?.status === 'completed');
+
+  const crashRes = await runnerMod.runCodexTask({
+    prompt: 'Crash mid-turn',
+    cwd: fakeHome,
+    newSession: true,
+    sandbox: 'workspace-write',
+    env: { ...env, CODEX_BIN: mockAppSrv, MOCK_CRASH_AFTER_TURN: '1' },
+  });
+  assert.equal(crashRes.ok, false, 'Post-init app-server crash must fail rather than double-execute via codex exec');
+  assert.equal(crashRes.transport, 'app-server');
+  assert.ok(!String(crashRes.reply || '').includes('SHOULD_NOT_FALLBACK'));
+
+  // Test /context help, /codex help & /claude 0-LLM hooks
+  for (const helpCmd of ['/context help en', '/codex help zh', '/claude']) {
+    const hOut = JSON.parse(
+      execFileSync('node', [join(ROOT, 'scripts/context_hook.mjs')], {
+        input: JSON.stringify({ lastUserInput: helpCmd, conversationId: 'conv-main-0001' }),
+        env,
+        encoding: 'utf8',
+      })
+    );
+    assert.equal(hOut.terminationBehavior, 'terminate', `Expected 0-LLM termination for ${helpCmd}`);
+    assert.ok(hOut.injectSteps?.[0]?.systemMessage?.systemMessage?.length > 20);
+  }
+
+  proc.kill();
+  console.log(`  ✓ MCP Server (${toolNames.length} tools, 3 UI HTML apps compiled via vm.Script, v2.0.0 hardening) passed`);
+
+  // 6. Repo-wide privacy leak check
   step('6. Privacy leak check');
   const sensitivePattern = /\/Users\/[a-zA-Z0-9._-]+\/|C:\\Users\\[a-zA-Z0-9._-]+\\/;
   for (const rel of [
@@ -886,13 +980,22 @@ console.log(JSON.stringify({ type: 'turn.completed', usage: { input_tokens: 1200
     'hooks.json',
     'mcp_config.json',
     'scripts/token_stats.mjs',
+    'scripts/codex_runner.mjs',
     'scripts/context_hook.mjs',
     'scripts/statusline.mjs',
+    'scripts/lib/atomic-fs.mjs',
+    'scripts/lib/budget.mjs',
+    'mcp/server.mjs',
+    'mcp/bridge.mjs',
+    'mcp/inline-bridge.mjs',
+    'mcp/context-card-bridge.mjs',
+    'ui/app.js',
+    'skills/codex-handoff/SKILL.md',
   ]) {
     const content = readFileSync(join(ROOT, rel), 'utf8');
     assert.ok(!sensitivePattern.test(content), `Found hardcoded user path in ${rel}`);
   }
-  console.log('  ✓ No hardcoded local user paths found');
+  console.log('  ✓ No hardcoded local user paths found across all source files');
   console.log('\n✅ ALL CI VERIFICATIONS PASSED');
 } finally {
   rmSync(fakeHome, { recursive: true, force: true });

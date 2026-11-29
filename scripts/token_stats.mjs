@@ -25,6 +25,10 @@ import {
 import { homedir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { atomicWriteJson, atomicWriteText } from './lib/atomic-fs.mjs';
+import { evaluateBudgetAlerts, loadBudgetConfig, saveBudgetConfig } from './lib/budget.mjs';
+
+export { evaluateBudgetAlerts, loadBudgetConfig, saveBudgetConfig };
 
 const SETTINGS_MODEL_RE = /Model Selection` from .*? to ([^.\n]+)\./;
 
@@ -147,6 +151,15 @@ export function getModelContextLimits(modelId) {
   const id = String(modelId || '').toLowerCase();
   if (id.includes('claude-opus-4') || id.includes('claude-sonnet-4') || id.includes('claude-3')) {
     return { apiWindow: 200_000, compactAt: 180_000, label: '200K 窗口 / 180K 压缩线' };
+  }
+  if (id.includes('gpt-5') || id.includes('codex') || id.includes('gpt-6')) {
+    return { apiWindow: 272_000, compactAt: 230_000, label: '272K 窗口 / ~230K 压缩线' };
+  }
+  if (id.includes('o3') || id.includes('o4')) {
+    return { apiWindow: 200_000, compactAt: 180_000, label: '200K 窗口 / 180K 压缩线' };
+  }
+  if (id.includes('gpt-4.1')) {
+    return { apiWindow: 1_000_000, compactAt: 512_000, label: '1M 窗口 / ~512K 自动压缩线' };
   }
   if (id.includes('opus-5-5') || id.includes('sonnet-5-5')) {
     return { apiWindow: 1_000_000, compactAt: 512_000, label: '1M 窗口 / ~512K 自动压缩线' };
@@ -325,9 +338,7 @@ export function savePricingOverrides(modelsMap = {}) {
     note: 'Custom model pricing in USD per 1M tokens: input (uncached), cacheRead, output. Keys match exact model IDs or case-insensitive substrings.',
     models: cleanModels,
   };
-  const tmpPath = `${pricingPath}.${process.pid}.tmp`;
-  writeFileSync(tmpPath, JSON.stringify(payload, null, 2) + '\n', 'utf-8');
-  renameSync(tmpPath, pricingPath);
+  atomicWriteText(pricingPath, JSON.stringify(payload, null, 2) + '\n');
   pricingState.mtimeMs = -1;
   reloadPricingOverridesIfNeeded();
   return getPricingOverrides();
@@ -341,8 +352,14 @@ export function getDefaultPricingPerMillion(modelId) {
   if (id.includes('opus')) return { input: 4.0, cacheRead: 0.2, output: 20.0 };
   if (id.includes('sonnet')) return { input: 2.0, cacheRead: 0.1, output: 10.0 };
   if (id.includes('haiku')) return { input: 0.8, cacheRead: 0.08, output: 4.0 };
+  if (id.includes('gpt-6')) {
+    return { input: 3.0, cacheRead: 0.3, output: 18.0 };
+  }
   if (id.includes('gpt-5') || id.includes('codex')) {
     return { input: 2.5, cacheRead: 0.25, output: 15.0 };
+  }
+  if (id.includes('gpt-4.1')) {
+    return { input: 2.0, cacheRead: 0.5, output: 8.0 };
   }
   if (id.includes('o3') || id.includes('o4-mini')) {
     return { input: 1.5, cacheRead: 0.375, output: 6.0 };
@@ -440,9 +457,11 @@ export function getModelPricingPerMillion(modelId) {
   return cached;
 }
 
-export function estimateCostUsd(modelId, inputTokens, cacheReadTokens, outputTokens) {
+export function estimateCostUsd(modelId, inputTokens, cacheReadTokens, outputTokens, cacheWriteTokens = 0) {
   const p = getModelPricingPerMillion(modelId);
-  const freshCostUsd = ((inputTokens || 0) * p.input + (outputTokens || 0) * p.output) / 1_000_000;
+  const cwRate = p.input * 1.25; // Anthropic standard 5m cache write = 1.25x input rate
+  const freshCostUsd =
+    ((inputTokens || 0) * p.input + (cacheWriteTokens || 0) * cwRate + (outputTokens || 0) * p.output) / 1_000_000;
   const cacheCostUsd = ((cacheReadTokens || 0) * p.cacheRead) / 1_000_000;
   const estCostUsd = freshCostUsd + cacheCostUsd;
   const savedByCacheUsd = ((cacheReadTokens || 0) * Math.max(0, p.input - p.cacheRead)) / 1_000_000;
@@ -1156,13 +1175,7 @@ function flushDiskCacheIfDirty(tzKey, { force = false } = {}) {
       if (entry.workspacePath) item.w = entry.workspacePath;
       filesObj[filePath] = item;
     }
-    const tmpPath = `${cachePath}.${process.pid}.tmp`;
-    writeFileSync(
-      tmpPath,
-      JSON.stringify({ v: 5, tz: tzKey, models: modelsTbl, tools: toolsTbl, dates: datesTbl, files: filesObj }),
-      'utf-8'
-    );
-    renameSync(tmpPath, cachePath);
+    atomicWriteJson(cachePath, { v: 5, tz: tzKey, models: modelsTbl, tools: toolsTbl, dates: datesTbl, files: filesObj }, 0);
     if (!obsoleteCachesCleaned) {
       obsoleteCachesCleaned = true;
       for (const oldFile of [
@@ -1536,11 +1549,11 @@ function parseClaudeCodeFile(filePath, preStat) {
     const msg = obj.message;
     const usage = msg?.usage || obj.usage;
     if (!usage || typeof usage !== 'object') continue;
-    const inp =
-      (Number(usage.input_tokens) || 0) + (Number(usage.cache_creation_input_tokens) || 0);
+    const inp = Number(usage.input_tokens) || 0;
+    const cacheWrite = Number(usage.cache_creation_input_tokens) || 0;
     const cacheRead = Number(usage.cache_read_input_tokens) || 0;
     const out = Number(usage.output_tokens) || 0;
-    if (inp === 0 && cacheRead === 0 && out === 0) continue;
+    if (inp === 0 && cacheWrite === 0 && cacheRead === 0 && out === 0) continue;
     const tsIso = obj.timestamp || new Date(preStat.mtimeMs).toISOString();
     const dateKey = toLocalDateKey(tsIso);
     if (!dateKey) continue;
@@ -1578,6 +1591,7 @@ function parseClaudeCodeFile(filePath, preStat) {
       hour: toLocalHour(tsIso),
       model: modelId,
       inputTokens: inp,
+      cacheWriteTokens: cacheWrite,
       cacheReadTokens: cacheRead,
       outputTokens: out,
       thinkingTokens,
@@ -1669,7 +1683,11 @@ function parseCodexSessionFile(filePath, preStat) {
       const info = obj.payload.info;
       if (!info) continue;
       let usage = info.last_token_usage;
-      if (!usage && info.total_token_usage) {
+      if (usage && info.total_token_usage) {
+        // Keep prevTotal in sync even when last_token_usage is present so a later
+        // fallback to total_token_usage never double-counts historical tokens.
+        prevTotal = info.total_token_usage;
+      } else if (!usage && info.total_token_usage) {
         const tot = info.total_token_usage;
         if (prevTotal) {
           usage = {
@@ -1779,6 +1797,7 @@ function collectCrossAgentFiles() {
 function emptyBucket() {
   return {
     inputTokens: 0,
+    cacheWriteTokens: 0,
     cacheReadTokens: 0,
     outputTokens: 0,
     thinkingTokens: 0,
@@ -1795,17 +1814,19 @@ function emptyBucket() {
 }
 
 function addRecordToBucket(bucket, rec, preCost = null) {
+  const cw = rec.cacheWriteTokens || 0;
   bucket.inputTokens += rec.inputTokens;
+  bucket.cacheWriteTokens += cw;
   bucket.cacheReadTokens += rec.cacheReadTokens;
   bucket.outputTokens += rec.outputTokens;
   bucket.thinkingTokens += rec.thinkingTokens || 0;
   bucket.toolCallTokens += rec.toolCallTokens || 0;
   bucket.replyTokens += rec.replyTokens || 0;
-  bucket.freshTokens += rec.inputTokens + rec.outputTokens;
-  bucket.totalTokens += rec.inputTokens + rec.cacheReadTokens + rec.outputTokens;
+  bucket.freshTokens += rec.inputTokens + cw + rec.outputTokens;
+  bucket.totalTokens += rec.inputTokens + cw + rec.cacheReadTokens + rec.outputTokens;
   const cost =
     preCost ||
-    estimateCostUsd(rec.model, rec.inputTokens, rec.cacheReadTokens, rec.outputTokens);
+    estimateCostUsd(rec.model, rec.inputTokens, rec.cacheReadTokens, rec.outputTokens, cw);
   bucket.estCostUsd += cost.estCostUsd;
   bucket.freshCostUsd += cost.freshCostUsd;
   bucket.savedByCacheUsd += cost.savedByCacheUsd;
@@ -1815,6 +1836,7 @@ function addRecordToBucket(bucket, rec, preCost = null) {
 
 function mergeBucketInto(target, src) {
   target.inputTokens += src.inputTokens;
+  target.cacheWriteTokens += src.cacheWriteTokens || 0;
   target.cacheReadTokens += src.cacheReadTokens;
   target.outputTokens += src.outputTokens;
   target.thinkingTokens += src.thinkingTokens || 0;
@@ -1830,10 +1852,12 @@ function mergeBucketInto(target, src) {
 }
 
 function finalizeBucket(bucket) {
-  const promptTotal = bucket.inputTokens + bucket.cacheReadTokens;
+  const cw = bucket.cacheWriteTokens || 0;
+  const promptTotal = bucket.inputTokens + cw + bucket.cacheReadTokens;
   const outTotal = bucket.outputTokens;
   return {
-    inputTokens: bucket.inputTokens,
+    inputTokens: bucket.inputTokens + cw,
+    cacheWriteTokens: cw,
     cacheReadTokens: bucket.cacheReadTokens,
     outputTokens: outTotal,
     thinkingTokens: bucket.thinkingTokens,
@@ -2023,6 +2047,7 @@ export async function collectTokenStats(options = {}) {
     }
 
     // Optional Cross-Agent Read-Only Scan (Claude Code & OpenAI Codex CLI; 0ms if absent)
+    const seenCodexConvIds = new Set();
     for (const item of collectCrossAgentFiles()) {
       const cachedEntry = fileCache.get(item.path);
       if (
@@ -2035,6 +2060,7 @@ export async function collectTokenStats(options = {}) {
         totalBytes += cachedEntry.size || 0;
         if (cachedEntry.mtimeMs > latestMtime) latestMtime = cachedEntry.mtimeMs;
         seenFiles.add(item.path);
+        if (item.type === 'codex-cli' && cachedEntry.convId) seenCodexConvIds.add(cachedEntry.convId);
         if (cachedEntry.records.length > 0) {
           scannedEntries.push({
             convId: cachedEntry.convId,
@@ -2060,6 +2086,9 @@ export async function collectTokenStats(options = {}) {
           ? parseClaudeCodeFile(item.path, st)
           : parseCodexSessionFile(item.path, st);
       const updatedEntry = fileCache.get(item.path);
+      if (item.type === 'codex-cli' && (recs[0]?.conversationId || updatedEntry?.convId)) {
+        seenCodexConvIds.add(recs[0]?.conversationId || updatedEntry?.convId);
+      }
       if (recs.length > 0) {
         scannedEntries.push({
           convId: recs[0].conversationId,
@@ -2069,6 +2098,68 @@ export async function collectTokenStats(options = {}) {
         });
       }
     }
+
+    // Supplement with modern Codex Desktop `state_*.sqlite` sessions absent from JSONL rollouts
+    try {
+      const stateDbPath = findLatestCodexSqlite('state');
+      const DatabaseSync = stateDbPath ? await getNodeSqliteSync() : null;
+      if (DatabaseSync && stateDbPath) {
+        let sdb = null;
+        try {
+          sdb = new DatabaseSync(stateDbPath, { readOnly: true });
+          const rows = sdb
+            .prepare(
+              `SELECT id, created_at, updated_at, updated_at_ms, cwd, title, tokens_used, model, git_branch
+               FROM threads WHERE COALESCE(tokens_used, 0) > 0 ORDER BY COALESCE(updated_at_ms, updated_at * 1000, created_at * 1000) DESC LIMIT 400`
+            )
+            .all();
+          for (const r of rows) {
+            const rawId = String(r.id || '').trim();
+            if (!rawId) continue;
+            const convId = `codex:${rawId}`;
+            if (seenCodexConvIds.has(convId)) continue;
+            const tok = Number(r.tokens_used) || 0;
+            if (tok <= 0) continue;
+            const tsMs = Number(r.updated_at_ms) || (Number(r.updated_at) || Number(r.created_at) || 0) * 1000;
+            const tsIso = tsMs > 0 ? new Date(tsMs).toISOString() : new Date().toISOString();
+            const dateKey = toLocalDateKey(tsIso);
+            if (!dateKey) continue;
+            // Approximate input/cache/output split from aggregate SQLite tokens_used when JSONL is unavailable
+            const estOut = Math.round(tok * 0.12);
+            const estCache = Math.round(tok * 0.68);
+            const estInp = Math.max(0, tok - estOut - estCache);
+            scannedEntries.push({
+              convId,
+              product: 'codex-cli',
+              recs: [
+                {
+                  conversationId: convId,
+                  product: 'codex-cli',
+                  workspacePath: String(r.cwd || '').trim(),
+                  gitBranch: String(r.git_branch || '').trim(),
+                  createdAt: tsIso,
+                  tsMs: tsMs || nowMs,
+                  date: dateKey,
+                  hour: toLocalHour(tsIso),
+                  model: normalizeModelId(r.model || 'gpt-5-codex'),
+                  inputTokens: estInp,
+                  cacheReadTokens: estCache,
+                  outputTokens: estOut,
+                  thinkingTokens: 0,
+                  toolCallTokens: 0,
+                  replyTokens: estOut,
+                  tools: [],
+                  firstUserSnippet: String(r.title || '').slice(0, 80),
+                },
+              ],
+              toolRollups: null,
+            });
+          }
+        } catch {} finally {
+          try { sdb?.close(); } catch {}
+        }
+      }
+    } catch {}
 
     if (needFullStatSweep) {
       lastFullStatSweepMs = nowMs;
@@ -2159,7 +2250,7 @@ export async function collectTokenStats(options = {}) {
       const inCal = !lightweight && r.date >= calendarStartDate && r.date <= today;
       const inRange = (!startDate || r.date >= startDate) && (!endDate || r.date <= endDate);
       if (inRolling || inCal || inRange) {
-        const recCost = estimateCostUsd(r.model, r.inputTokens, r.cacheReadTokens, r.outputTokens);
+        const recCost = estimateCostUsd(r.model, r.inputTokens, r.cacheReadTokens, r.outputTokens, r.cacheWriteTokens || 0);
         if (inRolling) {
           addRecordToBucket(rolling5hBucket, r, recCost);
         }
@@ -2434,11 +2525,25 @@ export async function collectTokenStats(options = {}) {
     .sort()
     .map((srcKey) => ({ source: srcKey, label: formatSourceLabel(srcKey, 'en') }));
 
+  const readWorkspaceGitBranch = (wsPath) => {
+    if (!wsPath || wsPath === '__unassigned__') return '';
+    try {
+      const headPath = join(wsPath, '.git', 'HEAD');
+      if (!existsSync(headPath)) return '';
+      const raw = readFileSync(headPath, 'utf8').trim();
+      const m = /^ref:\s*refs\/heads\/(.+)$/.exec(raw);
+      return m ? m[1].trim() : raw.slice(0, 10);
+    } catch {
+      return '';
+    }
+  };
+
   const byWorkspace = [...byWorkspaceMap.values()]
     .map((w) => ({
       key: w.key,
       name: w.name,
       path: w.path,
+      gitBranch: readWorkspaceGitBranch(w.path),
       ...finalizeBucket(w.total),
       models: [...w.models.entries()]
         .map(([modelId, b]) => ({
@@ -2850,6 +2955,56 @@ export async function collectTokenStats(options = {}) {
     }
   }
 
+  // Ghost Assets Audit: cross-reference Turn-0 loaded MCP servers against actual tool calls
+  let ghostAssets = null;
+  if (!lightweight) {
+    try {
+      const audit = auditStaticContext('');
+      const usedServers = new Set();
+      for (const t of byTool) {
+        if (t.category === 'mcp' && t.tool.startsWith('mcp:')) {
+          const srv = t.tool.slice(4).split('/')[0].toLowerCase();
+          if (srv) usedServers.add(srv);
+        }
+      }
+      const mcpList = Array.isArray(audit?.mcpServers) ? audit.mcpServers : [];
+      const unusedMcp = mcpList
+        .filter((s) => s.name && !usedServers.has(String(s.name).toLowerCase()))
+        .map((s) => {
+          const tok = Number(s.tokens) || 0;
+          const estWeeklyTokens = tok * 35; // ~5 fresh sessions/day × 7d
+          const estWeeklyUsd = Number(((estWeeklyTokens * 2.5) / 1_000_000).toFixed(3));
+          return {
+            name: s.name,
+            toolsCount: s.toolsCount || 0,
+            turn0Tokens: tok,
+            estWeeklyTokens,
+            estWeeklyUsd,
+          };
+        })
+        .sort((a, b) => b.turn0Tokens - a.turn0Tokens);
+      ghostAssets = {
+        totalMcpServers: mcpList.length,
+        unusedMcpCount: unusedMcp.length,
+        totalReclaimableTurn0Tokens: unusedMcp.reduce((acc, x) => acc + x.turn0Tokens, 0),
+        estWeeklyUsdSavings: Number(unusedMcp.reduce((acc, x) => acc + x.estWeeklyUsd, 0).toFixed(2)),
+        unusedMcp: unusedMcp.slice(0, 12),
+      };
+    } catch {}
+  }
+
+  // Budget & Burn-Rate Guard evaluation
+  const todayCalEntry = calendarByDayMap.get(today);
+  const todaySpendUsd = todayCalEntry
+    ? Number(todayCalEntry.total.estCostUsd.toFixed(4))
+    : date === today || days === 1
+      ? totals.estCostUsd
+      : 0;
+  const budget = evaluateBudgetAlerts({
+    todayCostUsd: todaySpendUsd,
+    window5hCostUsd: rolling5h.estCostUsd,
+  });
+
   const etag = `v6:${totalTranscriptFiles}:${Math.floor(latestMtime)}:${Math.floor(pricingState.mtimeMs)}:${totals.totalTokens}:${rolling5h.totalTokens}:${calendarTotalTokens}:${totals.calls}:${totalToolCalls}:${startDate || ''}:${endDate || ''}:${modelFilter || ''}:${workspaceFilter || ''}:${sourceFilter || ''}:${searchFilter || ''}`;
 
   const result = {
@@ -2860,6 +3015,8 @@ export async function collectTokenStats(options = {}) {
     filter: { days, date, startDate, endDate, model, workspace, source, search },
     scannedFiles: totalTranscriptFiles,
     etag,
+    budget,
+    ghostAssets,
     pricing: {
       path: getPricingFilePath(),
       overrideCount: Object.keys(pricingState.models).length,
@@ -4597,16 +4754,32 @@ export function auditCodexSkillsSync() {
   const unsyncedSkills = codexSkills.filter((n) => !installedNames.has(n)).sort();
   let agentsMdChanged = false;
   const srcAgents = join(codexDir, 'AGENTS.md');
-  const dstRule = join(pluginsDir, 'codex-migrated', 'rules', 'codex.md');
   if (existsSync(srcAgents)) {
     const srcBody = readFileSafe(srcAgents).trim();
     if (srcBody) {
-      if (!existsSync(dstRule)) {
-        agentsMdChanged = true;
-      } else {
-        const dstBody = readFileSafe(dstRule).replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n*/, '').trim();
-        if (dstBody !== srcBody) agentsMdChanged = true;
+      const candidateRules = [join(home, '.gemini', 'GEMINI.md')];
+      if (existsSync(pluginsDir)) {
+        try {
+          for (const p of readdirSync(pluginsDir, { withFileTypes: true })) {
+            if (!p.isDirectory()) continue;
+            const rDir = join(pluginsDir, p.name, 'rules');
+            if (!existsSync(rDir)) continue;
+            for (const rf of readdirSync(rDir, { withFileTypes: true })) {
+              if (rf.isFile() && rf.name.endsWith('.md')) candidateRules.push(join(rDir, rf.name));
+            }
+          }
+        } catch {}
       }
+      let matched = false;
+      for (const dstRule of candidateRules) {
+        if (!existsSync(dstRule)) continue;
+        const dstBody = readFileSafe(dstRule).replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n*/, '').trim();
+        if (dstBody === srcBody || dstBody.includes(srcBody.slice(0, 120))) {
+          matched = true;
+          break;
+        }
+      }
+      if (!matched) agentsMdChanged = true;
     }
   }
 
@@ -4621,9 +4794,16 @@ export function auditCodexSkillsSync() {
   return out;
 }
 
+const codexJsonlHeaderCache = new Map(); // filePath -> { mtimeMs, size, summary }
+const claudeHeaderCache = new Map(); // filePath -> { mtimeMs, size, summary }
+
 function summarizeCodexJsonlHeader(filePath) {
   try {
     const st = statSync(filePath);
+    const cached = codexJsonlHeaderCache.get(filePath);
+    if (cached && cached.mtimeMs === st.mtimeMs && cached.size === st.size) {
+      return cached.summary;
+    }
     const raw = readFileSync(filePath, 'utf-8');
     let id = basename(filePath, '.jsonl');
     let cwd = '';
@@ -4668,9 +4848,12 @@ function summarizeCodexJsonlHeader(filePath) {
         }
       }
     }
-    if (!firstMsg && tokensUsed === 0) return null;
+    if (!firstMsg && tokensUsed === 0) {
+      codexJsonlHeaderCache.set(filePath, { mtimeMs: st.mtimeMs, size: st.size, summary: null });
+      return null;
+    }
     const normModel = normalizeModelId(model);
-    return {
+    const summary = {
       conversationId: `codex:${id}`,
       rawId: id,
       source: 'codex',
@@ -4689,9 +4872,84 @@ function summarizeCodexJsonlHeader(filePath) {
       rolloutPath: filePath,
       storage: 'jsonl',
     };
+    codexJsonlHeaderCache.set(filePath, { mtimeMs: st.mtimeMs, size: st.size, summary });
+    return summary;
   } catch {
     return null;
   }
+}
+
+export function listClaudeCodeSessions({ limit = 60 } = {}) {
+  const files = collectCrossAgentFiles().filter((f) => f.type === 'claude-code');
+  const out = [];
+  for (const f of files) {
+    try {
+      const st = statSync(f.path);
+      const cached = claudeHeaderCache.get(f.path);
+      if (cached && cached.mtimeMs === st.mtimeMs && cached.size === st.size) {
+        if (cached.summary) out.push(cached.summary);
+        continue;
+      }
+      const raw = readFileSync(f.path, 'utf8');
+      let id = basename(f.path, '.jsonl');
+      let cwd = '';
+      let model = 'claude-sonnet';
+      let firstMsg = '';
+      let tokensUsed = 0;
+      let turnCount = 0;
+      for (const line of raw.split('\n')) {
+        if (!line || line.length < 2) continue;
+        let obj;
+        try { obj = JSON.parse(line); } catch { continue; }
+        if (obj.sessionId && typeof obj.sessionId === 'string') id = obj.sessionId;
+        if (!cwd && typeof obj.cwd === 'string' && obj.cwd.trim()) cwd = obj.cwd.trim();
+        if (obj.type === 'user') {
+          turnCount += 1;
+          if (!firstMsg) {
+            const c = obj.message?.content;
+            const txt = typeof c === 'string' ? c : Array.isArray(c) ? c.find((x) => x?.type === 'text')?.text || '' : '';
+            if (txt.trim()) firstMsg = txt.replace(/\s+/g, ' ').trim();
+          }
+        }
+        const usage = obj.message?.usage || obj.usage;
+        if (usage && typeof usage === 'object') {
+          if (obj.message?.model || obj.model) model = String(obj.message?.model || obj.model);
+          tokensUsed +=
+            (Number(usage.input_tokens) || 0) +
+            (Number(usage.cache_creation_input_tokens) || 0) +
+            (Number(usage.cache_read_input_tokens) || 0) +
+            (Number(usage.output_tokens) || 0);
+        }
+      }
+      if (!firstMsg && tokensUsed === 0) {
+        claudeHeaderCache.set(f.path, { mtimeMs: st.mtimeMs, size: st.size, summary: null });
+        continue;
+      }
+      const normModel = normalizeModelId(model);
+      const summary = {
+        conversationId: `claude:${id}`,
+        rawId: id,
+        source: 'claude',
+        title: (cleanCodexDisplayTitle(firstMsg) || `Claude (${id.slice(0, 8)})`).slice(0, 120),
+        workspacePath: cwd,
+        workspaceName: cwd ? basename(cwd.replace(/[/\\]+$/, '')) : '',
+        model: normModel,
+        modelDisplayName: formatModelDisplayName(normModel),
+        gitBranch: '',
+        tokensUsed,
+        turnCount: Math.max(1, turnCount),
+        contextWindow: getModelContextLimits(normModel).apiWindow,
+        updatedAtMs: Math.floor(st.mtimeMs),
+        updatedAt: new Date(st.mtimeMs).toISOString(),
+        archived: false,
+        rolloutPath: f.path,
+        storage: 'claude-jsonl',
+      };
+      claudeHeaderCache.set(f.path, { mtimeMs: st.mtimeMs, size: st.size, summary });
+      out.push(summary);
+    } catch {}
+  }
+  return out.sort((a, b) => (b.updatedAtMs || 0) - (a.updatedAtMs || 0)).slice(0, limit);
 }
 
 function extractTextFromContentArray(content) {
@@ -4812,24 +5070,95 @@ export async function listCodexSessions({ limit = 25, includeArchived = true } =
 }
 
 async function readCodexSessionDetail(target = '1') {
-  const sessions = await listCodexSessions({ limit: 200, includeArchived: true });
-  if (sessions.length === 0) return null;
+  const isExplicitClaude = /^claude:/i.test(String(target || '').trim());
+  const codexSessions = isExplicitClaude ? [] : await listCodexSessions({ limit: 200, includeArchived: true });
+  const claudeSessions = listClaudeCodeSessions({ limit: 200 });
+  const sessions = isExplicitClaude ? claudeSessions : codexSessions;
+  if (sessions.length === 0 && claudeSessions.length === 0) return null;
 
-  const rawTarget = String(target || '1').trim().replace(/^codex:/i, '');
-  let meta = null;
-  if (!rawTarget || rawTarget === 'latest' || rawTarget === 'current') {
-    meta = sessions[0];
-  } else if (/^\d+$/.test(rawTarget)) {
-    const idx = parseInt(rawTarget, 10) - 1;
-    if (idx >= 0 && idx < sessions.length) meta = sessions[idx];
-  } else {
+  const rawTarget = String(target || '1').trim().replace(/^(?:codex:|claude:|#)/i, '');
+  const findIn = (arr) => {
+    if (!arr.length) return null;
+    if (!rawTarget || rawTarget === 'latest' || rawTarget === 'current') return arr[0];
+    if (/^\d+$/.test(rawTarget)) {
+      const idx = parseInt(rawTarget, 10) - 1;
+      return idx >= 0 && idx < arr.length ? arr[idx] : null;
+    }
     const q = rawTarget.toLowerCase();
-    meta =
-      sessions.find((s) => s.rawId.toLowerCase() === q) ||
-      sessions.find((s) => s.rawId.toLowerCase().startsWith(q)) ||
-      sessions.find((s) => s.rawId.toLowerCase().includes(q));
-  }
+    return (
+      arr.find((s) => s.rawId.toLowerCase() === q) ||
+      arr.find((s) => s.rawId.toLowerCase().startsWith(q)) ||
+      arr.find((s) => s.rawId.toLowerCase().includes(q)) ||
+      null
+    );
+  };
+  let meta = findIn(sessions) || (!isExplicitClaude && !/^\d+$/.test(rawTarget) ? findIn(claudeSessions) : null);
   if (!meta) return null;
+
+  // Path 0: Claude Code JSONL detail extraction (first-class Workbench & /claude handoff)
+  if (meta.source === 'claude' && meta.rolloutPath && existsSync(meta.rolloutPath)) {
+    const userRequests = [];
+    const qaMilestones = [];
+    const modifiedFiles = new Map();
+    const recentCommands = [];
+    let latestReply = '';
+    let turnCount = 0;
+    let curMilestone = null;
+    try {
+      const raw = readFileSync(meta.rolloutPath, 'utf8');
+      for (const line of raw.split('\n')) {
+        if (!line || line.length < 2) continue;
+        let obj;
+        try { obj = JSON.parse(line); } catch { continue; }
+        if (obj.type === 'user') {
+          const c = obj.message?.content;
+          const txt = typeof c === 'string' ? c : Array.isArray(c) ? c.find((x) => x?.type === 'text')?.text || '' : '';
+          const clean = maskSecrets(String(txt || '').replace(/\s+/g, ' ').trim());
+          if (clean) {
+            turnCount += 1;
+            userRequests.push(clean.slice(0, 420));
+            curMilestone = { user: clean.slice(0, 260), assistant: '' };
+            qaMilestones.push(curMilestone);
+          }
+        } else if (obj.type === 'assistant' && Array.isArray(obj.message?.content)) {
+          const texts = [];
+          for (const blk of obj.message.content) {
+            if (!blk || typeof blk !== 'object') continue;
+            if (blk.type === 'text' && blk.text) texts.push(String(blk.text).trim());
+            else if (blk.type === 'tool_use') {
+              const tn = String(blk.name || '');
+              const inp = blk.input || {};
+              if ((tn === 'Edit' || tn === 'Write' || tn === 'MultiEdit') && inp.file_path) {
+                modifiedFiles.set(String(inp.file_path), tn === 'Write' ? 'A' : 'M');
+              } else if (tn === 'Bash' && inp.command) {
+                const cmd = maskSecrets(String(inp.command).replace(/\s+/g, ' ').trim()).slice(0, 140);
+                if (cmd) recentCommands.push({ cmd, exitCode: 0 });
+              }
+            }
+          }
+          const joined = maskSecrets(texts.join('\n').trim());
+          if (joined) {
+            latestReply = joined.slice(0, 2400);
+            if (curMilestone && !curMilestone.assistant) curMilestone.assistant = joined.slice(0, 320);
+          }
+        }
+      }
+    } catch {}
+    return {
+      meta: { ...meta, turnCount: Math.max(meta.turnCount || 1, turnCount) },
+      turnCount: Math.max(meta.turnCount || 1, turnCount),
+      userRequests: userRequests.slice(-12),
+      qaMilestones: qaMilestones.slice(-8),
+      modifiedFiles: [...modifiedFiles.entries()].map(([path, kind]) => ({ path, kind })).slice(0, 30),
+      recentCommands: recentCommands.slice(-10),
+      recentErrors: [],
+      mcpTools: [],
+      topTools: [],
+      compactionCount: 0,
+      latestReply,
+      breakdown: null,
+    };
+  }
 
   const histPath = findLatestCodexSqlite('thread_history');
   const detailKey = `${meta.rawId}|${meta.updatedAtMs || 0}|${sqliteFileSig(histPath)}|${meta.rolloutPath ? sqliteFileSig(meta.rolloutPath) : '0'}`;
@@ -5516,12 +5845,15 @@ export async function listCodexSessionsRich({
   workspace = '',
   minTurns = 0,
   includeTmp = false,
+  source = 'all',
   limit = 120,
 } = {}) {
-  const [rawList, projMap] = await Promise.all([
-    listCodexSessions({ limit: Math.max(limit, 200), includeArchived: true }),
+  const [codexRaw, projMap] = await Promise.all([
+    source === 'claude' ? Promise.resolve([]) : listCodexSessions({ limit: Math.max(limit, 200), includeArchived: true }),
     loadAntigravityProjectMap(),
   ]);
+  const claudeRaw = source === 'codex' ? [] : listClaudeCodeSessions({ limit: 80 });
+  const rawList = [...codexRaw, ...claudeRaw].sort((a, b) => (b.updatedAtMs || 0) - (a.updatedAtMs || 0));
   const skillsSync = auditCodexSkillsSync();
   const now = Date.now();
   const q = String(search || '').trim().toLowerCase();
@@ -5881,16 +6213,21 @@ export async function migrateCodexSessionsToAntigravity({
     'x-antigravity-csrf-token': csrf,
   };
 
-  // Query already-migrated conversations tagged `codex-migrated` for idempotent deduplication
+  // Query already-migrated conversations tagged `codex-migrated` with full pagination (up to 10 pages / 1000 convs)
   const existingByCodexId = new Map();
   if (!dryRun && !force) {
     try {
-      const res = await fetch(`${apiBase}/ListConversations`, {
-        method: 'POST',
-        headers,
-        body: JSON.stringify({ tags: ['codex-migrated'], pageSize: 100, includeArchived: true }),
-      });
-      if (res.ok) {
+      let pageToken = '';
+      for (let page = 0; page < 10; page++) {
+        const reqBody = { tags: ['codex-migrated'], pageSize: 100, includeArchived: true };
+        if (pageToken) reqBody.pageToken = pageToken;
+        const res = await fetch(`${apiBase}/ListConversations`, {
+          method: 'POST',
+          headers,
+          body: JSON.stringify(reqBody),
+          signal: AbortSignal.timeout(15_000),
+        });
+        if (!res.ok) break;
         const data = await res.json();
         for (const c of data?.conversations || []) {
           const tags = [...(c.metadata?.tags || []), ...(c.annotations?.tags || [])];
@@ -5900,6 +6237,8 @@ export async function migrateCodexSessionsToAntigravity({
             }
           }
         }
+        pageToken = data?.nextPageToken || '';
+        if (!pageToken) break;
       }
     } catch {
       // Non-fatal: proceed even if ListConversations fails
@@ -5958,6 +6297,7 @@ export async function migrateCodexSessionsToAntigravity({
         method: 'POST',
         headers,
         body: JSON.stringify(body),
+        signal: AbortSignal.timeout(15_000),
       });
       const text = await res.text();
       if (!res.ok) {

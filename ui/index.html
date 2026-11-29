@@ -349,9 +349,10 @@
               <div class="empty-state">点击左侧任意 Codex 对话查看修改文件、命令、报错与最新进展</div>
             </div>
             <div id="codex-composer" class="codex-composer">
+              <div id="codex-binding-bar" class="codex-cli-hint hidden"></div>
               <div id="codex-send-result" class="codex-send-result hidden"></div>
               <div class="codex-composer-row">
-                <input type="text" id="codex-send-input" class="session-search-input" placeholder="给 Codex 发指令（回车发送，由本机 codex CLI 执行）…" autocomplete="off" />
+                <textarea id="codex-send-input" class="session-search-input" rows="2" placeholder="给 Codex 发指令（Enter 发送 · Shift+Enter 换行，支持粘贴报错与验收标准）…" autocomplete="off" style="resize:vertical;min-height:40px;max-height:140px;line-height:1.4"></textarea>
                 <select id="codex-send-target" class="codex-model-sel codex-comp-sel" aria-label="发送目标">
                   <option value="resume">续聊此会话</option>
                   <option value="new">同目录新任务</option>
@@ -360,6 +361,7 @@
                   <option value="read-only">只读</option>
                   <option value="workspace-write">可改文件</option>
                 </select>
+                <button type="button" id="btn-codex-stop" class="icon-btn text-btn hidden" title="停止当前 Codex 任务">■ 停止</button>
                 <button type="button" id="btn-codex-send" class="primary-btn codex-mini-cta">➤ 发给 Codex</button>
               </div>
               <div id="codex-cli-hint" class="codex-cli-hint hidden"></div>

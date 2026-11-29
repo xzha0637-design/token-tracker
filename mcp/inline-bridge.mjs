@@ -139,11 +139,11 @@ function renderMiniChart(stats) {
 
   if (isHourly) {
     const targetDay = state.date || stats.today;
-    if (chartTitle) chartTitle.textContent = `${targetDay} · 24 小时趋势`;
+    if (chartTitle) chartTitle.textContent = `${targetDay} · ${T('24 小时趋势', '24h Trend')}`;
     const hours = stats.hourly || [];
     const maxV = Math.max(...hours.map(metricVal), 0);
     if (maxV <= 0) {
-      chartEl.innerHTML = '<div class="ic-empty">当日暂无模型调用记录</div>';
+      chartEl.innerHTML = `<div class="ic-empty">${T('当日暂无模型调用记录', 'No model calls recorded for this day')}</div>`;
       return;
     }
     const step = PLOT_W / 24;
@@ -177,8 +177,8 @@ function renderMiniChart(stats) {
         showTip(
           ev,
           `<div class="ic-tip-t">${escapeHtml(targetDay)} · ${hrStr}</div>
-           <div><strong>${fmtMetricVal(metricVal(hObj))}</strong> · ${fmtNum(hObj.calls)} 次</div>
-           <div class="ic-tip-s">总 ${fmtShortTok(hObj.totalTokens)} · 新增 ${fmtShortTok(hObj.freshTokens)} · ${fmtUsd(hObj.estCostUsd)}</div>`
+           <div><strong>${fmtMetricVal(metricVal(hObj))}</strong> · ${fmtNum(hObj.calls)} ${T('次', 'calls')}</div>
+           <div class="ic-tip-s">${T('总', 'Total')} ${fmtShortTok(hObj.totalTokens)} · ${T('新增', 'Fresh')} ${fmtShortTok(hObj.freshTokens)} · ${fmtUsd(hObj.estCostUsd)}</div>`
         );
       });
       g.addEventListener('mousemove', (ev) => {
@@ -191,10 +191,15 @@ function renderMiniChart(stats) {
   }
 
   const daysChrono = [...(stats.byDay || [])].reverse().slice(-30);
-  if (chartTitle) chartTitle.textContent = `按日堆叠趋势（${daysChrono.length} 天）`;
+  if (chartTitle) {
+    chartTitle.textContent = T(
+      `按日堆叠趋势（${daysChrono.length} 天）`,
+      `Daily Stacked Trend (${daysChrono.length}d)`
+    );
+  }
   const maxV = Math.max(...daysChrono.map(metricVal), 0);
   if (daysChrono.length === 0 || maxV <= 0) {
-    chartEl.innerHTML = '<div class="ic-empty">该时间范围内暂无调用记录</div>';
+    chartEl.innerHTML = `<div class="ic-empty">${T('该时间范围内暂无调用记录', 'No calls recorded in this range')}</div>`;
     return;
   }
 
@@ -249,8 +254,8 @@ function renderMiniChart(stats) {
       showTip(
         ev,
         `<div class="ic-tip-t">${escapeHtml(dObj.date)}</div>
-         <div><strong>${fmtMetricVal(metricVal(dObj))}</strong> · ${fmtNum(dObj.calls)} 次</div>
-         <div class="ic-tip-s">总 ${fmtShortTok(dObj.totalTokens)} · 命中率 ${fmtPct(dObj.cacheHitRate)} · ${fmtUsd(dObj.estCostUsd)}</div>`
+         <div><strong>${fmtMetricVal(metricVal(dObj))}</strong> · ${fmtNum(dObj.calls)} ${T('次', 'calls')}</div>
+         <div class="ic-tip-s">${T('总', 'Total')} ${fmtShortTok(dObj.totalTokens)} · ${T('命中率', 'Cache')} ${fmtPct(dObj.cacheHitRate)} · ${fmtUsd(dObj.estCostUsd)}</div>`
       );
     });
     g.addEventListener('mousemove', (ev) => {
@@ -416,7 +421,7 @@ async function reloadRange(range) {
   state.date = null;
   syncActivePills();
   const badge = $('ic-scope-badge');
-  if (badge) badge.textContent = '同步中…';
+  if (badge) badge.textContent = T('同步中…', 'Syncing…');
   try {
     const ok = await connectPromise;
     if (!ok) return;

@@ -1,0 +1,22 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "NodeNext",
+    "moduleResolution": "NodeNext",
+    "allowJs": true,
+    "checkJs": false,
+    "noEmit": true,
+    "skipLibCheck": true,
+    "strict": false
+  },
+  "include": [
+    "scripts/lib/**/*.mjs",
+    "scripts/codex_runner.mjs",
+    "mcp/server.mjs"
+  ],
+  "exclude": [
+    "node_modules",
+    "mcp/node_modules",
+    "mcp/dist"
+  ]
+}

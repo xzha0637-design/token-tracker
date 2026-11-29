@@ -3503,7 +3503,7 @@
             ? `<div>${T('未同步 Skills：', 'Unsynced Skills: ')}${ss.unsyncedSkills.map((n) => `<code>${escapeHtml(n)}</code>`).join(' · ')}</div>`
             : `<div>${T(`✓ 全部 ${ss.codexSkillsCount} 个 ~/.codex/skills 已在 Antigravity 可用。`, `✓ All ${ss.codexSkillsCount} ~/.codex/skills are available in Antigravity.`)}</div>`;
           const agentsHtml = ss.agentsMdChanged
-            ? `<div style="color:#b45309">${T('• ~/.codex/AGENTS.md 有更新，尚未同步到 codex-migrated/rules/codex.md', '• ~/.codex/AGENTS.md changed since last sync')}</div>`
+            ? `<div style="color:#b45309">${T('• ~/.codex/AGENTS.md 有更新，尚未同步到 Antigravity 规则文件', '• ~/.codex/AGENTS.md changed since last sync')}</div>`
             : '';
           syncDrawer.innerHTML = `${unsyncedHtml}${agentsHtml}<div style="font-size:11px;color:var(--tt-fg-muted)">${T('纯只读检测，绝不自动改动本地文件；如需增量同步，在对话中说「同步新增的 Codex Skills」即可。', '100% read-only audit. Ask Antigravity in chat to sync new Codex skills anytime.')}</div>`;
         } else {
@@ -3547,9 +3547,36 @@
     const sendInp = $('codex-send-input');
     if (sendInp) {
       sendInp.placeholder = T(
-        '给 Codex 发指令（回车发送，由本机 codex CLI 执行）…',
-        'Send instruction to Codex CLI (Enter to run)…'
+        '给 Codex 发指令（Enter 发送 · Shift+Enter 换行，支持粘贴报错与验收标准）…',
+        'Send instruction to Codex CLI (Enter to run · Shift+Enter for newline)…'
       );
+    }
+    const stopBtn = $('btn-codex-stop');
+    if (stopBtn) stopBtn.textContent = T('■ 停止', '■ Stop');
+    const bindBar = $('codex-binding-bar');
+    if (bindBar) {
+      const bindings = Array.isArray(data?.bindings) ? data.bindings : [];
+      const curMeta = state.codexDetail?.meta || (data?.sessions || []).find((s) => s.rawId === state.codexSelectedId);
+      const curWs = String(curMeta?.workspacePath || '').replace(/\\/g, '/').replace(/\/+$/, '');
+      const matchedBind = curWs ? bindings.find((b) => b.workspace === curWs) : bindings[0];
+      if (matchedBind) {
+        bindBar.classList.remove('hidden');
+        bindBar.innerHTML = `<span>🔗 ${T('当前绑定线程', 'Bound thread')}: <code>#${escapeHtml(matchedBind.sessionId.slice(0, 8))}</code> (${escapeHtml(matchedBind.workspace.split('/').pop() || matchedBind.workspace)})</span> <button type="button" id="btn-codex-unbind" class="icon-btn text-btn" style="padding:1px 6px;font-size:11px;margin-left:6px">${T('解绑', 'Unbind')}</button>`;
+        $('btn-codex-unbind')?.addEventListener('click', async () => {
+          try {
+            const fetcher = window.sidecar?.fetch || fetch;
+            await fetcher('/api/codex/unbind', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ cwd: matchedBind.workspace }),
+            });
+            fetchCodexSessions({ force: true });
+          } catch {}
+        });
+      } else {
+        bindBar.classList.add('hidden');
+        bindBar.innerHTML = '';
+      }
     }
     const sendBtn = $('btn-codex-send');
     if (sendBtn && !sendBtn.dataset.busy) {
@@ -3962,6 +3989,7 @@
   async function submitSendToCodex() {
     const inp = $('codex-send-input');
     const btn = $('btn-codex-send');
+    const stopBtn = $('btn-codex-stop');
     const resBox = $('codex-send-result');
     if (!inp || !btn || btn.dataset.busy === '1') return;
     const prompt = inp.value.trim();
@@ -3989,12 +4017,28 @@
     btn.dataset.busy = '1';
     btn.disabled = true;
     btn.textContent = T('执行中…', 'Running…');
+    if (stopBtn) stopBtn.classList.remove('hidden');
     if (resBox) {
       resBox.classList.remove('hidden', 'ok', 'err');
       resBox.textContent = T('⏳ 正在调用本机 OpenAI Codex CLI 执行任务…', '⏳ Running task in local OpenAI Codex CLI…');
     }
+
+    const fetcher = window.sidecar?.fetch || fetch;
+    // Live Run Console polling: surface active commands & file changes every 1.5s
+    const livePoll = setInterval(async () => {
+      try {
+        const sr = await fetcher('/api/codex/run-status');
+        const sd = await sr.json();
+        const run = sd?.run;
+        if (run && run.status === 'running' && resBox) {
+          const sec = Math.round((run.durationMs || 0) / 1000);
+          const evs = (run.events || []).slice(-3).map((e) => `• [${e.kind}] ${e.text}`).join('\n');
+          resBox.textContent = `⏳ ${T('Codex 执行中', 'Codex running')} (${sec}s${run.transport ? ` · ${run.transport}` : ''})${evs ? `\n${evs}` : ''}`;
+        }
+      } catch {}
+    }, 1500);
+
     try {
-      const fetcher = window.sidecar?.fetch || fetch;
       const res = await fetcher('/api/codex/send', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -4009,7 +4053,23 @@
           const fNote = out.modifiedFiles?.length
             ? ` · ${T(`改动 ${out.modifiedFiles.length} 文件`, `${out.modifiedFiles.length} file(s)`)}`
             : '';
-          resBox.textContent = `✓ Codex ${T('完成', 'done')} (${sec}s${fNote})${out.sessionId ? ` · #${out.sessionId.slice(0, 8)}` : ''}\n${(out.reply || T('任务已执行完毕。', 'Task completed.')).slice(0, 800)}`;
+          const diffPart = out.gitDiffStat ? `\n\n--- git diff --stat ---\n${out.gitDiffStat.slice(0, 600)}` : '';
+          resBox.textContent = `✓ Codex ${T('完成', 'done')} (${sec}s${fNote}${out.transport ? ` · ${out.transport}` : ''})${out.sessionId ? ` · #${out.sessionId.slice(0, 8)}` : ''}\n${(out.reply || T('任务已执行完毕。', 'Task completed.')).slice(0, 800)}${diffPart}`;
+          if (window.__TOKEN_TRACKER_MCP__?.sendMessage) {
+            const revBtn = document.createElement('button');
+            revBtn.type = 'button';
+            revBtn.className = 'icon-btn text-btn';
+            revBtn.style.cssText = 'display:block;margin-top:6px;font-size:11px';
+            revBtn.textContent = T('⚡ 发给 Antigravity Review', '⚡ Send to Antigravity for Review');
+            revBtn.addEventListener('click', () => {
+              const reviewPrompt = T(
+                `请帮我审查刚由 Codex 完成的改动（会话 #${(out.sessionId || '').slice(0, 8)}，目录 \`${out.cwd || ''}\`）：\n\n${(out.reply || '').slice(0, 1200)}${out.gitDiffStat ? `\n\nGit Diff:\n\`\`\`\n${out.gitDiffStat.slice(0, 800)}\n\`\`\`` : ''}`,
+                `Please review the recent Codex changes (session #${(out.sessionId || '').slice(0, 8)}, cwd \`${out.cwd || ''}\`):\n\n${(out.reply || '').slice(0, 1200)}${out.gitDiffStat ? `\n\nGit Diff:\n\`\`\`\n${out.gitDiffStat.slice(0, 800)}\n\`\`\`` : ''}`
+              );
+              window.__TOKEN_TRACKER_MCP__.sendMessage(reviewPrompt);
+            });
+            resBox.appendChild(revBtn);
+          }
         } else {
           resBox.textContent = `✕ ${out.error || T('Codex 执行失败', 'Codex execution failed')}`;
         }
@@ -4031,17 +4091,48 @@
         resBox.textContent = `✕ ${String(err?.message || err)}`;
       }
     } finally {
+      clearInterval(livePoll);
+      if (stopBtn) stopBtn.classList.add('hidden');
       delete btn.dataset.busy;
       btn.disabled = false;
       btn.textContent = T('➤ 发给 Codex', '➤ Send to Codex');
     }
   }
 
+  $('btn-codex-stop')?.addEventListener('click', async () => {
+    try {
+      const fetcher = window.sidecar?.fetch || fetch;
+      await fetcher('/api/codex/cancel', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+    } catch {}
+  });
+
   $('btn-codex-send')?.addEventListener('click', submitSendToCodex);
   $('codex-send-input')?.addEventListener('keydown', (ev) => {
     if (ev.key === 'Enter' && !ev.shiftKey) {
       ev.preventDefault();
       submitSendToCodex();
+    }
+  });
+
+  // Global keyboard shortcuts: `/` focuses search, `r` refreshes, `1-7` switches tabs
+  document.addEventListener('keydown', (ev) => {
+    if (ev.metaKey || ev.ctrlKey || ev.altKey) return;
+    const tag = (ev.target?.tagName || '').toLowerCase();
+    if (tag === 'input' || tag === 'textarea' || tag === 'select' || ev.target?.isContentEditable) return;
+    if (ev.key === '/') {
+      const sInp = state.tab === 'codex' ? $('codex-search') : $('session-search');
+      if (sInp) {
+        ev.preventDefault();
+        sInp.focus();
+      }
+    } else if (ev.key === 'r' || ev.key === 'R') {
+      ev.preventDefault();
+      if (state.tab === 'codex') fetchCodexSessions({ force: true });
+      else fetchStats({ force: true });
+    } else if (/^[1-7]$/.test(ev.key)) {
+      const tabBtns = [...document.querySelectorAll('[data-tab]')];
+      const targetBtn = tabBtns[parseInt(ev.key, 10) - 1];
+      if (targetBtn) targetBtn.click();
     }
   });
 

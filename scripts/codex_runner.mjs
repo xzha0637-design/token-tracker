@@ -3,19 +3,24 @@
  * Zero-dependency OpenAI Codex CLI Runner for Antigravity ↔ Codex Collaboration.
  *
  * Allows Antigravity (e.g. Gemini 4 Neon acting as orchestrator/reviewer) or the
- * Token Tracker Codex Workbench UI to dispatch tasks to OpenAI Codex CLI via the
- * official non-interactive `codex exec` and `codex exec resume` subcommands.
+ * Token Tracker Codex Workbench UI to dispatch tasks to OpenAI Codex CLI via:
+ *   1. Official `codex app-server --stdio` (native Codex Desktop visible threads)
+ *   2. Official `codex queue` (live streaming into an open Codex Desktop window)
+ *   3. Official `codex exec` / `codex exec resume` (universal CLI fallback)
  *
  * Security & Safety:
- * - Never invokes a shell (`shell: false` for binary executables) to prevent injection.
+ * - Resolves Windows `.cmd` npm shims directly to Node + JS entry (`shell: false`)
+ *   to eliminate command injection and argument truncation.
  * - Strictly restricts sandbox mode to `read-only` (default) or `workspace-write`.
- * - Enforces a hard execution timeout with clean SIGTERM → SIGKILL teardown.
+ * - Prevents double-execution if `app-server` crashes after turn start.
+ * - Enforces hard execution timeouts + cooperative cancellation with SIGTERM → SIGKILL.
  * - Redacts API keys / Bearer tokens from returned output.
  */
-import { execFileSync, spawn } from 'node:child_process';
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
+import { execFile, execFileSync, spawn } from 'node:child_process';
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { delimiter, dirname, join } from 'node:path';
+import { delimiter, dirname, join, resolve } from 'node:path';
+import { atomicWriteJson, compareNumericSuffixAsc, compareSemverDesc } from './lib/atomic-fs.mjs';
 
 const ALLOWED_SANDBOXES = new Set(['read-only', 'workspace-write']);
 const INSTALL_HINT =
@@ -23,6 +28,7 @@ const INSTALL_HINT =
 
 let cachedDetect = null; // { at, pathKey, result }
 const sessionLocks = new Map(); // lockKey -> Promise chain
+const activeRuns = new Map(); // runId -> live run state
 
 function getDataDir(env = process.env) {
   if (env.TOKEN_TRACKER_DATA_DIR) return env.TOKEN_TRACKER_DATA_DIR;
@@ -49,6 +55,18 @@ function loadBindingsFile(env = process.env) {
   return { version: 1, byWorkspace: {} };
 }
 
+export function listWorkspaceCodexBindings({ env = process.env } = {}) {
+  const data = loadBindingsFile(env);
+  return Object.entries(data.byWorkspace)
+    .map(([workspace, info]) => ({
+      workspace,
+      sessionId: info?.sessionId || '',
+      updatedAt: info?.updatedAt || '',
+    }))
+    .filter((b) => b.sessionId)
+    .sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)));
+}
+
 export function getWorkspaceCodexBinding(cwd, { env = process.env } = {}) {
   const key = normalizeBindKey(cwd);
   if (!key) return null;
@@ -59,27 +77,37 @@ export function getWorkspaceCodexBinding(cwd, { env = process.env } = {}) {
 
 export function saveWorkspaceCodexBinding(cwd, sessionId, { env = process.env } = {}) {
   const key = normalizeBindKey(cwd);
-  const sid = String(sessionId || '').trim().replace(/^codex:/i, '');
+  const sid = String(sessionId || '').trim().replace(/^(?:codex:|#)/i, '');
   if (!key || !sid) return;
   try {
     const dir = getDataDir(env);
-    mkdirSync(dir, { recursive: true });
     const data = loadBindingsFile(env);
     data.byWorkspace[key] = {
       sessionId: sid,
       updatedAt: new Date().toISOString(),
     };
-    // Cap stored bindings to 64 most-recently-updated workspaces
     const entries = Object.entries(data.byWorkspace);
     if (entries.length > 64) {
       entries.sort((a, b) => String(b[1]?.updatedAt || '').localeCompare(String(a[1]?.updatedAt || '')));
       data.byWorkspace = Object.fromEntries(entries.slice(0, 64));
     }
-    const dst = join(dir, 'codex-bindings.json');
-    const tmp = `${dst}.${process.pid}.tmp`;
-    writeFileSync(tmp, JSON.stringify(data, null, 2), 'utf8');
-    renameSync(tmp, dst);
+    atomicWriteJson(join(dir, 'codex-bindings.json'), data);
   } catch {}
+}
+
+export function clearWorkspaceCodexBinding(cwd, { env = process.env } = {}) {
+  const key = normalizeBindKey(cwd);
+  if (!key) return false;
+  try {
+    const dir = getDataDir(env);
+    const data = loadBindingsFile(env);
+    if (!data.byWorkspace[key]) return false;
+    delete data.byWorkspace[key];
+    atomicWriteJson(join(dir, 'codex-bindings.json'), data);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 function withSessionLock(lockKey, fn) {
@@ -99,8 +127,7 @@ function scanVersionedBins(baseDir, subPathParts) {
     const entries = readdirSync(baseDir, { withFileTypes: true })
       .filter((e) => e.isDirectory())
       .map((e) => e.name)
-      .sort()
-      .reverse(); // prefer newest version first
+      .sort(compareSemverDesc); // SemVer numeric descending (v22 before v8)
     for (const v of entries.slice(0, 8)) {
       out.push(join(baseDir, v, ...subPathParts));
     }
@@ -129,17 +156,52 @@ function maskSecrets(text) {
 }
 
 /**
- * Locate the local OpenAI Codex CLI executable across env override, PATH, and
- * standard macOS/Linux/Windows install paths.
+ * Resolve a CLI binary path into a shell-free spawn descriptor.
+ * On Windows, parses npm `.cmd` shims to invoke `node <entry.js>` directly with `shell: false`,
+ * preventing cmd.exe metacharacter injection (`&`, `|`, `^`, `%VAR%`) and newline truncation.
  */
-export function detectCodexCli({ env = process.env, force = false } = {}) {
-  const override = String(env.CODEX_BIN || '').trim();
-  const pathKey = `${override}|${env.PATH || ''}`;
-  const now = Date.now();
-  if (!force && !override && cachedDetect && cachedDetect.pathKey === pathKey && now - cachedDetect.at < 30_000) {
-    return cachedDetect.result;
+export function resolveSpawnTarget(binPath) {
+  if (process.platform !== 'win32' || !/\.(?:cmd|bat)$/i.test(binPath)) {
+    return { command: binPath, prefixArgs: [], shell: false, resolvedFromShim: false };
   }
+  try {
+    const text = readFileSync(binPath, 'utf8');
+    const dir = dirname(binPath);
+    // Standard npm shim: "%dp0%\node_modules\@openai\codex\bin\codex.js" %*
+    const jsMatch = text.match(/["']?(?:%~dp0|%dp0%)[\\/]([^"'\r\n]+?\.(?:m?c?js))["']?/i);
+    if (jsMatch) {
+      const candidate = resolve(dir, jsMatch[1].replace(/\\/g, '/'));
+      if (existsSync(candidate)) {
+        return { command: process.execPath, prefixArgs: [candidate], shell: false, resolvedFromShim: true };
+      }
+    }
+    const exeMatch = text.match(/["']?(?:%~dp0|%dp0%)[\\/]([^"'\r\n]+?\.exe)["']?/i);
+    if (exeMatch) {
+      const candidate = resolve(dir, exeMatch[1].replace(/\\/g, '/'));
+      if (existsSync(candidate)) {
+        return { command: candidate, prefixArgs: [], shell: false, resolvedFromShim: true };
+      }
+    }
+  } catch {}
+  return { command: binPath, prefixArgs: [], shell: true, resolvedFromShim: false };
+}
 
+function execFileAsync(command, args, opts = {}) {
+  return new Promise((resolvePromise, rejectPromise) => {
+    execFile(command, args, opts, (err, stdout, stderr) => {
+      if (err) {
+        err.stdout = stdout;
+        err.stderr = stderr;
+        rejectPromise(err);
+      } else {
+        resolvePromise({ stdout: String(stdout || ''), stderr: String(stderr || '') });
+      }
+    });
+  });
+}
+
+function findCodexCandidates(env = process.env) {
+  const override = String(env.CODEX_BIN || '').trim();
   const candidates = [];
   if (override) {
     candidates.push(override);
@@ -153,9 +215,9 @@ export function detectCodexCli({ env = process.env, force = false } = {}) {
     }
     const home = homedir();
     if (process.platform === 'win32') {
-      if (env.APPDATA) candidates.push(join(env.APPDATA, 'npm', 'codex.cmd'));
       if (env.LOCALAPPDATA) candidates.push(join(env.LOCALAPPDATA, 'Programs', 'codex', 'codex.exe'));
       candidates.push(join(home, '.local', 'bin', 'codex.exe'));
+      if (env.APPDATA) candidates.push(join(env.APPDATA, 'npm', 'codex.cmd'));
     } else {
       candidates.push(
         '/opt/homebrew/bin/codex',
@@ -176,6 +238,38 @@ export function detectCodexCli({ env = process.env, force = false } = {}) {
       );
     }
   }
+  return { override, candidates };
+}
+
+function buildDetectResult({ binPath, version, authenticated }) {
+  if (!binPath) {
+    return {
+      available: false,
+      authenticated,
+      binPath: null,
+      version: null,
+      installHint: INSTALL_HINT,
+    };
+  }
+  return {
+    available: true,
+    authenticated,
+    binPath,
+    version,
+    installHint: authenticated ? null : 'Codex CLI found, but `~/.codex/auth.json` is missing. Run `codex login` once.',
+  };
+}
+
+/**
+ * Synchronous Codex CLI discovery (kept for CLI & backward compatibility).
+ */
+export function detectCodexCli({ env = process.env, force = false } = {}) {
+  const { override, candidates } = findCodexCandidates(env);
+  const pathKey = `${override}|${env.PATH || ''}`;
+  const now = Date.now();
+  if (!force && !override && cachedDetect && cachedDetect.pathKey === pathKey && now - cachedDetect.at < 30_000) {
+    return cachedDetect.result;
+  }
 
   let binPath = null;
   for (const c of candidates) {
@@ -186,42 +280,195 @@ export function detectCodexCli({ env = process.env, force = false } = {}) {
   }
 
   const authenticated = existsSync(join(homedir(), '.codex', 'auth.json')) || Boolean(env.OPENAI_API_KEY);
-
   if (!binPath) {
-    const res = {
-      available: false,
-      authenticated,
-      binPath: null,
-      version: null,
-      installHint: INSTALL_HINT,
-    };
+    const res = buildDetectResult({ binPath: null, version: null, authenticated });
     if (!override) cachedDetect = { at: now, pathKey, result: res };
     return res;
   }
 
   let version = null;
   try {
-    const out = execFileSync(binPath, ['--version'], {
+    const target = resolveSpawnTarget(binPath);
+    const out = execFileSync(target.command, [...target.prefixArgs, '--version'], {
       env,
       encoding: 'utf8',
       timeout: 5_000,
       stdio: ['ignore', 'pipe', 'pipe'],
-      shell: process.platform === 'win32' && /\.(?:cmd|bat)$/i.test(binPath),
+      shell: target.shell,
     });
     version = String(out || '').trim().split(/\r?\n/)[0]?.slice(0, 80) || null;
   } catch {
     version = null;
   }
 
-  const res = {
-    available: true,
-    authenticated,
-    binPath,
-    version,
-    installHint: authenticated ? null : 'Codex CLI found, but `~/.codex/auth.json` is missing. Run `codex login` once.',
-  };
+  const res = buildDetectResult({ binPath, version, authenticated });
   if (!override) cachedDetect = { at: now, pathKey, result: res };
   return res;
+}
+
+/**
+ * Non-blocking async Codex CLI discovery for MCP server handlers.
+ */
+export async function detectCodexCliAsync({ env = process.env, force = false } = {}) {
+  const { override, candidates } = findCodexCandidates(env);
+  const pathKey = `${override}|${env.PATH || ''}`;
+  const now = Date.now();
+  if (!force && !override && cachedDetect && cachedDetect.pathKey === pathKey && now - cachedDetect.at < 30_000) {
+    return cachedDetect.result;
+  }
+
+  let binPath = null;
+  for (const c of candidates) {
+    if (isExecutableFile(c)) {
+      binPath = c;
+      break;
+    }
+  }
+
+  const authenticated = existsSync(join(homedir(), '.codex', 'auth.json')) || Boolean(env.OPENAI_API_KEY);
+  if (!binPath) {
+    const res = buildDetectResult({ binPath: null, version: null, authenticated });
+    if (!override) cachedDetect = { at: now, pathKey, result: res };
+    return res;
+  }
+
+  let version = null;
+  try {
+    const target = resolveSpawnTarget(binPath);
+    const { stdout } = await execFileAsync(target.command, [...target.prefixArgs, '--version'], {
+      env,
+      encoding: 'utf8',
+      timeout: 5_000,
+      shell: target.shell,
+    });
+    version = String(stdout || '').trim().split(/\r?\n/)[0]?.slice(0, 80) || null;
+  } catch {
+    version = null;
+  }
+
+  const res = buildDetectResult({ binPath, version, authenticated });
+  if (!override) cachedDetect = { at: now, pathKey, result: res };
+  return res;
+}
+
+/* ── Live Run Console Registry ── */
+
+function createRunRecord({ prompt, cwd, sessionId, sandbox, model }) {
+  const runId = `run_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+  const rec = {
+    runId,
+    status: 'running',
+    startedAt: Date.now(),
+    updatedAt: Date.now(),
+    finishedAt: null,
+    promptPreview: maskSecrets(String(prompt || '')).slice(0, 140),
+    cwd: cwd || process.cwd(),
+    sessionId: sessionId || null,
+    sandbox,
+    model: model || null,
+    transport: null,
+    events: [{ ts: Date.now(), kind: 'start', text: 'Task queued' }],
+    modifiedFiles: [],
+    commands: [],
+    gitDiffStat: null,
+    error: null,
+    cancelFn: null,
+    cancelled: false,
+  };
+  activeRuns.set(runId, rec);
+  // Prune old finished runs beyond 20
+  if (activeRuns.size > 24) {
+    const finished = [...activeRuns.values()]
+      .filter((r) => r.status !== 'running')
+      .sort((a, b) => a.startedAt - b.startedAt);
+    while (finished.length > 16) {
+      const old = finished.shift();
+      if (old) activeRuns.delete(old.runId);
+    }
+  }
+  return rec;
+}
+
+function pushRunEvent(rec, kind, text) {
+  if (!rec) return;
+  rec.updatedAt = Date.now();
+  const clean = maskSecrets(String(text || '').trim()).slice(0, 200);
+  if (!clean) return;
+  rec.events.push({ ts: rec.updatedAt, kind, text: clean });
+  if (rec.events.length > 24) rec.events.shift();
+}
+
+function serializeRun(rec) {
+  if (!rec) return null;
+  return {
+    runId: rec.runId,
+    status: rec.status,
+    startedAt: rec.startedAt,
+    updatedAt: rec.updatedAt,
+    finishedAt: rec.finishedAt,
+    durationMs: (rec.finishedAt || Date.now()) - rec.startedAt,
+    promptPreview: rec.promptPreview,
+    cwd: rec.cwd,
+    sessionId: rec.sessionId,
+    sandbox: rec.sandbox,
+    model: rec.model,
+    transport: rec.transport,
+    events: rec.events.slice(-15),
+    modifiedFiles: rec.modifiedFiles,
+    commands: rec.commands,
+    gitDiffStat: rec.gitDiffStat,
+    error: rec.error,
+  };
+}
+
+export function getCodexRunStatus(runId = '') {
+  if (runId && activeRuns.has(runId)) {
+    return serializeRun(activeRuns.get(runId));
+  }
+  const all = [...activeRuns.values()].sort((a, b) => b.startedAt - a.startedAt);
+  const running = all.find((r) => r.status === 'running');
+  return serializeRun(running || all[0] || null);
+}
+
+export function listCodexRuns(limit = 10) {
+  return [...activeRuns.values()]
+    .sort((a, b) => b.startedAt - a.startedAt)
+    .slice(0, Math.max(1, limit))
+    .map(serializeRun);
+}
+
+export function cancelCodexRun(runId = '') {
+  let rec = runId ? activeRuns.get(runId) : null;
+  if (!rec) {
+    rec = [...activeRuns.values()].reverse().find((r) => r.status === 'running') || null;
+  }
+  if (!rec || rec.status !== 'running') {
+    return { ok: false, error: 'No active Codex run to cancel.' };
+  }
+  rec.cancelled = true;
+  rec.status = 'cancelled';
+  rec.finishedAt = Date.now();
+  pushRunEvent(rec, 'cancel', 'Cancelled by user');
+  try {
+    rec.cancelFn?.();
+  } catch {}
+  return { ok: true, runId: rec.runId, status: 'cancelled' };
+}
+
+async function captureGitDiffStat(cwd, env) {
+  if (!cwd || !existsSync(cwd)) return null;
+  try {
+    const { stdout } = await execFileAsync('git', ['diff', '--stat', '--no-color'], {
+      cwd,
+      env,
+      encoding: 'utf8',
+      timeout: 3_000,
+    });
+    const trimmed = String(stdout || '').trim();
+    return trimmed ? trimmed.slice(0, 2000) : null;
+  } catch {
+    return null;
+  }
 }
 
 function parseCodexJsonlOutput(stdoutText) {
@@ -249,66 +496,50 @@ function parseCodexJsonlOutput(stdoutText) {
 
     if (ev.type === 'thread.started' && ev.thread_id) {
       sessionId = String(ev.thread_id);
-    } else if (ev.type === 'session.started' && ev.session_id) {
-      sessionId = String(ev.session_id);
-    } else if (ev.type === 'error' && (ev.message || ev.error)) {
-      errors.push(maskSecrets(String(ev.message || ev.error?.message || ev.error)).slice(0, 300));
-    } else if (ev.type === 'turn.failed' && ev.error) {
-      errors.push(maskSecrets(String(ev.error?.message || ev.error)).slice(0, 300));
-    } else if (ev.type === 'turn.completed' && ev.usage && typeof ev.usage === 'object') {
-      const u = ev.usage;
-      usage = {
-        inputTokens: Number(u.input_tokens) || 0,
-        cachedInputTokens: Number(u.cached_input_tokens) || 0,
-        outputTokens: Number(u.output_tokens) || 0,
-      };
-    } else if ((ev.type === 'item.completed' || ev.type === 'item.updated') && ev.item) {
+    } else if (ev.type === 'item.completed' && ev.item && typeof ev.item === 'object') {
       const item = ev.item;
-      const itype = String(item.type || '');
-      if (itype === 'agent_message' || itype === 'agentMessage') {
-        const txt = String(item.text || '').trim();
-        if (txt) {
-          lastReply = maskSecrets(txt);
-          if (ev.type === 'item.completed') replies.push(lastReply);
-        }
-      } else if ((itype === 'file_change' || itype === 'fileChange') && Array.isArray(item.changes)) {
+      if (item.type === 'agent_message' && typeof item.text === 'string' && item.text.trim()) {
+        lastReply = maskSecrets(item.text.trim());
+        replies.push(lastReply);
+      } else if (item.type === 'file_change' && Array.isArray(item.changes)) {
         for (const ch of item.changes) {
           const p = String(ch?.path || '').trim();
           if (!p) continue;
-          const k = String(ch?.kind || 'update').toLowerCase();
-          const tag = k === 'add' || k === 'create' ? 'A' : k === 'delete' || k === 'remove' ? 'D' : 'M';
+          const kind = String(ch?.kind || 'update').toLowerCase();
+          const tag = kind === 'add' || kind === 'create' ? 'A' : kind === 'delete' || kind === 'remove' ? 'D' : 'M';
           filesMap.set(p, tag);
         }
-      } else if (itype === 'command_execution' || itype === 'commandExecution') {
-        if (ev.type === 'item.completed') {
-          const cmd = maskSecrets(String(item.command || '').replace(/\s+/g, ' ').trim()).slice(0, 160);
-          const exitCode = typeof item.exit_code === 'number' ? item.exit_code : typeof item.exitCode === 'number' ? item.exitCode : null;
-          if (cmd) commands.push({ cmd, exitCode });
-        }
+      } else if (item.type === 'command_execution' && item.command) {
+        const cmd = maskSecrets(String(item.command).replace(/\s+/g, ' ').trim()).slice(0, 160);
+        const exitCode = typeof item.exit_code === 'number' ? item.exit_code : null;
+        if (cmd) commands.push({ cmd, exitCode });
       }
+    } else if (ev.type === 'turn.completed' && ev.usage && typeof ev.usage === 'object') {
+      usage = {
+        inputTokens: Number(ev.usage.input_tokens) || 0,
+        cachedInputTokens: Number(ev.usage.cached_input_tokens) || 0,
+        outputTokens: Number(ev.usage.output_tokens) || 0,
+      };
+    } else if (ev.type === 'turn.failed' && ev.error) {
+      const msg = typeof ev.error === 'string' ? ev.error : ev.error.message || JSON.stringify(ev.error);
+      errors.push(maskSecrets(String(msg)).slice(0, 300));
+    } else if (ev.type === 'error' && ev.message) {
+      errors.push(maskSecrets(String(ev.message)).slice(0, 300));
     }
   }
 
-  const finalReply = replies.length > 0 ? replies[replies.length - 1] : lastReply;
-  return {
-    sawJsonEvent,
-    sessionId,
-    reply: finalReply || (!sawJsonEvent ? maskSecrets(String(stdoutText || '').trim()) : ''),
-    modifiedFiles: [...filesMap.entries()].map(([path, kind]) => ({ path, kind })),
-    commands: commands.slice(-15),
-    errors: errors.slice(-5),
-    usage,
-  };
+  const finalReply = replies.length > 0 ? replies[replies.length - 1] : sawJsonEvent ? lastReply : maskSecrets(stdoutText.trim());
+  const modifiedFiles = [...filesMap.entries()].map(([path, kind]) => ({ path, kind }));
+  return { sessionId, reply: finalReply, modifiedFiles, commands: commands.slice(-15), usage, errors };
 }
 
 /**
- * Execute via official `codex app-server --stdio` JSON-RPC protocol so newly created
- * threads are classified identically to Codex Desktop / IDE (`source = 'vscode'`) and
- * appear natively in the Codex Desktop sidebar. Falls back to `codex exec` if unsupported.
+ * Primary transport: official `codex app-server --stdio` JSON-RPC 2.0 protocol.
+ * Threads created via `thread/start` natively receive `source = 'vscode'` in
+ * `~/.codex/state_*.sqlite`, so they appear immediately in Codex Desktop.
  */
-async function runCodexViaAppServer({
-  binPath,
-  useShell,
+function runCodexViaAppServer({
+  target,
   mode,
   cleanPrompt,
   cleanCwd,
@@ -317,9 +548,10 @@ async function runCodexViaAppServer({
   cleanModel,
   clampedTimeout,
   env,
+  runRec,
 }) {
   const t0 = Date.now();
-  return new Promise((resolve) => {
+  return new Promise((resolvePromise) => {
     let settled = false;
     let buf = '';
     let stderr = '';
@@ -332,14 +564,20 @@ async function runCodexViaAppServer({
     const errors = [];
     let usage = null;
     let initialized = false;
+    let turnStarted = false;
     let timedOut = false;
     const pending = new Map();
 
-    const child = spawn(binPath, ['app-server', '--stdio'], {
+    if (runRec) {
+      runRec.transport = 'app-server';
+      pushRunEvent(runRec, 'transport', 'Connecting via codex app-server --stdio');
+    }
+
+    const child = spawn(target.command, [...target.prefixArgs, 'app-server', '--stdio'], {
       cwd: cleanCwd || process.cwd(),
       env,
       stdio: ['pipe', 'pipe', 'pipe'],
-      shell: useShell,
+      shell: target.shell,
     });
 
     const killChild = () => {
@@ -347,46 +585,63 @@ async function runCodexViaAppServer({
       setTimeout(() => { try { child.kill('SIGKILL'); } catch {} }, 1500).unref();
     };
 
-    const done = (result) => {
+    const makeFailResult = (errorMsg, exitCode = 1) => ({
+      ok: false,
+      mode,
+      sessionId: threadId,
+      cwd: cleanCwd || process.cwd(),
+      sandbox: safeSandbox,
+      model: cleanModel || null,
+      exitCode,
+      durationMs: Date.now() - t0,
+      reply: lastReply,
+      modifiedFiles: [...filesMap.entries()].map(([path, kind]) => ({ path, kind })),
+      commands: commands.slice(-15),
+      usage,
+      error: errorMsg,
+      codexAvailable: true,
+      transport: 'app-server',
+    });
+
+    const done = (payload) => {
       if (settled) return;
       settled = true;
       clearTimeout(killTimer);
-      for (const [, p] of pending) p.reject(new Error('closed'));
+      for (const [, p] of pending) {
+        clearTimeout(p.timer);
+        p.reject(new Error('closed'));
+      }
       pending.clear();
       killChild();
-      resolve(result);
+      resolvePromise(payload);
     };
+
+    if (runRec) {
+      runRec.cancelFn = () => {
+        done({ fallback: false, result: makeFailResult('Cancelled by user', null) });
+      };
+    }
 
     const killTimer = setTimeout(() => {
       timedOut = true;
       done({
         fallback: false,
-        result: {
-          ok: false,
-          mode,
-          sessionId: threadId,
-          cwd: cleanCwd || process.cwd(),
-          sandbox: safeSandbox,
-          model: cleanModel || null,
-          exitCode: null,
-          durationMs: Date.now() - t0,
-          reply: lastReply,
-          modifiedFiles: [...filesMap.entries()].map(([path, kind]) => ({ path, kind })),
-          commands: commands.slice(-15),
-          usage,
-          error: `Timed out after ${Math.round(clampedTimeout / 1000)}s`,
-          codexAvailable: true,
-        },
+        result: makeFailResult(`Timed out after ${Math.round(clampedTimeout / 1000)}s`, null),
       });
     }, clampedTimeout);
 
-    const callRpc = (method, params) =>
+    const callRpc = (method, params, rpcTimeoutMs = 15_000) =>
       new Promise((res, rej) => {
         const id = nid++;
-        pending.set(id, { resolve: res, reject: rej });
+        const timer = setTimeout(() => {
+          pending.delete(id);
+          rej(new Error(`RPC ${method} timed out after ${Math.round(rpcTimeoutMs / 1000)}s`));
+        }, rpcTimeoutMs);
+        pending.set(id, { resolve: res, reject: rej, timer });
         try {
           child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id, method, params }) + '\n');
         } catch (err) {
+          clearTimeout(timer);
           pending.delete(id);
           rej(err);
         }
@@ -411,6 +666,7 @@ async function runCodexViaAppServer({
         }
         if (msg.id !== undefined && !msg.method && pending.has(msg.id)) {
           const entry = pending.get(msg.id);
+          clearTimeout(entry.timer);
           pending.delete(msg.id);
           entry.resolve(msg);
           continue;
@@ -423,6 +679,7 @@ async function runCodexViaAppServer({
             if (txt) {
               lastReply = maskSecrets(txt);
               replies.push(lastReply);
+              pushRunEvent(runRec, 'reply', lastReply.slice(0, 140));
             }
           } else if ((itype === 'fileChange' || itype === 'file_change') && Array.isArray(item.changes)) {
             for (const ch of item.changes) {
@@ -431,11 +688,17 @@ async function runCodexViaAppServer({
               const k = String(ch?.kind || 'update').toLowerCase();
               const tag = k === 'add' || k === 'create' ? 'A' : k === 'delete' || k === 'remove' ? 'D' : 'M';
               filesMap.set(p, tag);
+              pushRunEvent(runRec, 'file', `[${tag}] ${p}`);
             }
+            if (runRec) runRec.modifiedFiles = [...filesMap.entries()].map(([path, kind]) => ({ path, kind }));
           } else if (itype === 'commandExecution' || itype === 'command_execution') {
             const cmd = maskSecrets(String(item.command || '').replace(/\s+/g, ' ').trim()).slice(0, 160);
             const ec = typeof item.exitCode === 'number' ? item.exitCode : typeof item.exit_code === 'number' ? item.exit_code : null;
-            if (cmd) commands.push({ cmd, exitCode: ec });
+            if (cmd) {
+              commands.push({ cmd, exitCode: ec });
+              pushRunEvent(runRec, 'cmd', `${cmd}${ec !== null ? ` (exit ${ec})` : ''}`);
+              if (runRec) runRec.commands = commands.slice(-15);
+            }
           }
         } else if (msg.method === 'thread/tokenUsage/updated' && msg.params?.tokenUsage) {
           const u = msg.params.tokenUsage.last || msg.params.tokenUsage.total || msg.params.tokenUsage;
@@ -448,12 +711,16 @@ async function runCodexViaAppServer({
           }
         } else if (msg.method === 'error' && msg.params) {
           const em = msg.params.message || msg.params.error?.message;
-          if (em) errors.push(maskSecrets(String(em)).slice(0, 300));
+          if (em) {
+            const cleanErr = maskSecrets(String(em)).slice(0, 300);
+            errors.push(cleanErr);
+            pushRunEvent(runRec, 'error', cleanErr);
+          }
         } else if (msg.method === 'turn/completed') {
           const turnErr = msg.params?.turn?.error?.message || msg.params?.error?.message;
           if (turnErr) errors.push(maskSecrets(String(turnErr)).slice(0, 300));
           const finalReply = replies.length > 0 ? replies[replies.length - 1] : lastReply;
-          const ok = !timedOut && errors.length === 0;
+          const ok = !timedOut && !runRec?.cancelled && errors.length === 0;
           done({
             fallback: false,
             result: {
@@ -478,19 +745,46 @@ async function runCodexViaAppServer({
       }
     });
 
-    child.on('error', () => done({ fallback: !initialized }));
-    child.on('close', () => {
-      if (!settled) {
-        done({ fallback: !initialized, activeWriterConflict: /active writer|thread-store conflict/i.test(stderr) });
+    child.on('error', (err) => {
+      if (turnStarted || initialized) {
+        done({
+          fallback: false,
+          result: makeFailResult(`Codex app-server error after start: ${maskSecrets(String(err?.message || err))}`, null),
+        });
+      } else {
+        done({ fallback: true });
+      }
+    });
+
+    child.on('close', (code) => {
+      if (settled) return;
+      const conflict = /active writer|thread-store conflict/i.test(stderr);
+      if (conflict && !turnStarted) {
+        done({ fallback: true, activeWriterConflict: true });
+        return;
+      }
+      // Prevent silent double-execution if turn already started!
+      if (turnStarted || initialized) {
+        const reason = maskSecrets(stderr.trim()).slice(0, 260) || `exit code ${code ?? 'unknown'}`;
+        done({
+          fallback: false,
+          result: makeFailResult(`Codex app-server exited before turn completed (${reason})`, typeof code === 'number' ? code : 1),
+        });
+      } else {
+        done({ fallback: true, activeWriterConflict: conflict });
       }
     });
 
     (async () => {
       try {
-        const initRes = await callRpc('initialize', {
-          clientInfo: { name: 'token-tracker', version: '1.9.1' },
-          capabilities: null,
-        });
+        const initRes = await callRpc(
+          'initialize',
+          {
+            clientInfo: { name: 'token-tracker', version: '2.0.0' },
+            capabilities: null,
+          },
+          10_000
+        );
         if (!initRes || initRes.error) {
           done({ fallback: true });
           return;
@@ -505,7 +799,7 @@ async function runCodexViaAppServer({
         if (cleanModel) baseThreadParams.model = cleanModel;
 
         if (mode === 'resume') {
-          const resRes = await callRpc('thread/resume', { threadId: cleanSession, ...baseThreadParams });
+          const resRes = await callRpc('thread/resume', { threadId: cleanSession, ...baseThreadParams }, 15_000);
           if (resRes?.error) {
             const errTxt = String(resRes.error.message || JSON.stringify(resRes.error));
             done({ fallback: true, activeWriterConflict: /active writer|thread-store conflict/i.test(errTxt) });
@@ -513,42 +807,42 @@ async function runCodexViaAppServer({
           }
           threadId = resRes?.result?.thread?.id || cleanSession;
         } else {
-          const stRes = await callRpc('thread/start', { ...baseThreadParams, ephemeral: false });
+          const stRes = await callRpc('thread/start', { ...baseThreadParams, ephemeral: false }, 15_000);
           if (stRes?.error || !stRes?.result?.thread?.id) {
             done({ fallback: true });
             return;
           }
           threadId = stRes.result.thread.id;
         }
+        if (runRec) {
+          runRec.sessionId = threadId;
+          pushRunEvent(runRec, 'session', `Thread ${threadId.slice(0, 8)} ready`);
+        }
 
-        const turnRes = await callRpc('turn/start', {
-          threadId,
-          input: [{ type: 'text', text: cleanPrompt }],
-        });
+        turnStarted = true;
+        const turnRes = await callRpc(
+          'turn/start',
+          {
+            threadId,
+            input: [{ type: 'text', text: cleanPrompt }],
+          },
+          15_000
+        );
         if (turnRes?.error) {
           done({
             fallback: false,
-            result: {
-              ok: false,
-              mode,
-              sessionId: threadId,
-              cwd: cleanCwd || process.cwd(),
-              sandbox: safeSandbox,
-              model: cleanModel || null,
-              exitCode: 1,
-              durationMs: Date.now() - t0,
-              reply: '',
-              modifiedFiles: [],
-              commands: [],
-              usage: null,
-              error: maskSecrets(String(turnRes.error.message || JSON.stringify(turnRes.error))),
-              codexAvailable: true,
-              transport: 'app-server',
-            },
+            result: makeFailResult(maskSecrets(String(turnRes.error.message || JSON.stringify(turnRes.error))), 1),
           });
         }
-      } catch {
-        done({ fallback: true });
+      } catch (err) {
+        if (turnStarted) {
+          done({
+            fallback: false,
+            result: makeFailResult(`Codex app-server RPC failed: ${maskSecrets(String(err?.message || err))}`, 1),
+          });
+        } else {
+          done({ fallback: true });
+        }
       }
     })();
   });
@@ -560,8 +854,7 @@ async function runCodexViaAppServer({
  * then poll read-only `thread_history_*.sqlite` until the new turn completes.
  */
 async function runCodexViaQueue({
-  binPath,
-  useShell,
+  target,
   cleanSession,
   cleanPrompt,
   cleanCwd,
@@ -569,8 +862,14 @@ async function runCodexViaQueue({
   cleanModel,
   clampedTimeout,
   env,
+  runRec,
 }) {
   const t0 = Date.now();
+  if (runRec) {
+    runRec.transport = 'queue';
+    pushRunEvent(runRec, 'transport', 'Handing off live to active Codex Desktop window via codex queue');
+  }
+
   let DatabaseSync = null;
   try {
     const mod = await import('node:sqlite');
@@ -581,7 +880,9 @@ async function runCodexViaQueue({
     const dir = join(homedir(), '.codex');
     if (!existsSync(dir)) return null;
     try {
-      const files = readdirSync(dir).filter((f) => /^thread_history_\d+\.sqlite$/.test(f)).sort();
+      const files = readdirSync(dir)
+        .filter((f) => /^thread_history_\d+\.sqlite$/.test(f))
+        .sort(compareNumericSuffixAsc); // numeric ascending so _10 > _9
       return files.length ? join(dir, files[files.length - 1]) : null;
     } catch {
       return null;
@@ -606,13 +907,12 @@ async function runCodexViaQueue({
   const prevTurnCount = readTurnCount(histPath);
 
   try {
-    execFileSync(binPath, ['queue', '--thread', cleanSession, '--message', cleanPrompt], {
+    await execFileAsync(target.command, [...target.prefixArgs, 'queue', '--thread', cleanSession, '--message', cleanPrompt], {
       cwd: cleanCwd || process.cwd(),
       env,
       encoding: 'utf8',
       timeout: 15_000,
-      stdio: ['ignore', 'pipe', 'pipe'],
-      shell: useShell,
+      shell: target.shell,
     });
   } catch (err) {
     return {
@@ -628,7 +928,7 @@ async function runCodexViaQueue({
       modifiedFiles: [],
       commands: [],
       usage: null,
-      error: `Failed to queue message into active Codex Desktop thread: ${String(err?.message || err)}`,
+      error: `Failed to queue message into active Codex Desktop thread: ${maskSecrets(String(err?.message || err))}`,
       codexAvailable: true,
       transport: 'queue',
     };
@@ -637,8 +937,9 @@ async function runCodexViaQueue({
   // Poll read-only thread_history_*.sqlite until Codex Desktop finishes executing the queued turn
   const deadline = t0 + Math.min(clampedTimeout, 180_000);
   let completedTurnId = null;
+  let timedOut = false;
   if (DatabaseSync && histPath) {
-    while (Date.now() < deadline) {
+    while (Date.now() < deadline && !runRec?.cancelled) {
       await new Promise((r) => setTimeout(r, 800));
       let db = null;
       try {
@@ -659,13 +960,56 @@ async function runCodexViaQueue({
         try { db?.close(); } catch {}
       }
     }
+    if (!completedTurnId && !runRec?.cancelled) timedOut = true;
+  }
+
+  if (runRec?.cancelled) {
+    return {
+      ok: false,
+      queued: true,
+      mode: 'resume',
+      sessionId: cleanSession,
+      cwd: cleanCwd || process.cwd(),
+      sandbox: safeSandbox,
+      model: cleanModel || null,
+      exitCode: null,
+      durationMs: Date.now() - t0,
+      reply: '',
+      modifiedFiles: [],
+      commands: [],
+      usage: null,
+      error: 'Stopped waiting for queued Codex Desktop turn (cancelled by user).',
+      codexAvailable: true,
+      transport: 'queue',
+    };
+  }
+
+  if (timedOut) {
+    return {
+      ok: false,
+      queued: true,
+      timedOut: true,
+      mode: 'resume',
+      sessionId: cleanSession,
+      cwd: cleanCwd || process.cwd(),
+      sandbox: safeSandbox,
+      model: cleanModel || null,
+      exitCode: null,
+      durationMs: Date.now() - t0,
+      reply: '',
+      modifiedFiles: [],
+      commands: [],
+      usage: null,
+      error: `Turn queued into Codex Desktop but timed out after ${Math.round((Date.now() - t0) / 1000)}s waiting for completion.`,
+      codexAvailable: true,
+      transport: 'queue',
+    };
   }
 
   let reply = '';
   const filesMap = new Map();
   const commands = [];
   if (DatabaseSync && histPath && completedTurnId) {
-    // Wait up to 3s for Codex Desktop to flush final agentMessage item into SQLite WAL
     const flushDeadline = Date.now() + 3_000;
     while (Date.now() < flushDeadline) {
       let db = null;
@@ -703,8 +1047,11 @@ async function runCodexViaQueue({
     }
   }
 
+  const replyCaptured = Boolean(reply);
   return {
     ok: true,
+    queued: true,
+    replyCaptured,
     mode: 'resume',
     sessionId: cleanSession,
     cwd: cleanCwd || process.cwd(),
@@ -712,20 +1059,26 @@ async function runCodexViaQueue({
     model: cleanModel || null,
     exitCode: 0,
     durationMs: Date.now() - t0,
-    reply: reply || 'Queued and delivered live to active Codex Desktop thread.',
+    reply:
+      reply ||
+      (DatabaseSync && histPath
+        ? 'Queued and completed in active Codex Desktop thread.'
+        : 'Queued live to active Codex Desktop thread (live reply capture requires Node 22.5+ SQLite).'),
     modifiedFiles: [...filesMap.entries()].map(([path, kind]) => ({ path, kind })),
     commands: commands.slice(-15),
     usage: null,
     error: null,
     codexAvailable: true,
     transport: 'queue',
+    note: 'Executed in open Codex Desktop window (inherits active Desktop thread sandbox/model).',
   };
 }
 
 /**
  * Execute a new Codex task or send a follow-up instruction to an existing Codex session.
  * Prefers official `codex app-server --stdio` (native Desktop-visible `vscode` threads),
- * with automatic fallback to `codex exec` / `codex exec resume` for older CLIs.
+ * hands off via `codex queue` if Codex Desktop holds the active writer lock,
+ * and falls back to `codex exec` / `codex exec resume` for older CLIs.
  */
 export async function runCodexTask({
   prompt,
@@ -741,7 +1094,7 @@ export async function runCodexTask({
   const cleanPrompt = String(prompt || '').trim();
   const safeSandbox = ALLOWED_SANDBOXES.has(sandbox) ? sandbox : 'read-only';
   const cleanCwd = String(cwd || '').trim();
-  let cleanSession = String(sessionId || '').trim().replace(/^codex:/i, '');
+  let cleanSession = String(sessionId || '').trim().replace(/^(?:codex:|#)/i, '');
   let reusedBinding = false;
   if (!cleanSession && !newSession && cleanCwd) {
     const bound = getWorkspaceCodexBinding(cleanCwd, { env });
@@ -773,7 +1126,7 @@ export async function runCodexTask({
     };
   }
 
-  const cli = detectCodexCli({ env });
+  const cli = await detectCodexCliAsync({ env });
   if (!cli.available || !cli.binPath) {
     return {
       ok: false,
@@ -813,19 +1166,43 @@ export async function runCodexTask({
     };
   }
 
+  const runRec = createRunRecord({
+    prompt: cleanPrompt,
+    cwd: cleanCwd,
+    sessionId: cleanSession,
+    sandbox: safeSandbox,
+    model: cleanModel,
+  });
+
   const lockKey = cleanSession ? `sid:${cleanSession}` : `ws:${normalizeBindKey(cleanCwd || process.cwd())}`;
   return withSessionLock(lockKey, async () => {
-    const useShell = process.platform === 'win32' && /\.(?:cmd|bat)$/i.test(cli.binPath);
-    const finalize = (res) => {
+    const target = resolveSpawnTarget(cli.binPath);
+    const finalize = async (res) => {
+      let gitDiffStat = null;
+      if (res && res.ok && safeSandbox === 'workspace-write') {
+        gitDiffStat = await captureGitDiffStat(cleanCwd || res.cwd, env);
+      }
       if (res && res.ok && res.sessionId && (cleanCwd || res.cwd)) {
         saveWorkspaceCodexBinding(cleanCwd || res.cwd, res.sessionId, { env });
       }
-      return reusedBinding ? { ...res, reusedBinding: true } : res;
+      runRec.sessionId = res?.sessionId || runRec.sessionId;
+      runRec.modifiedFiles = res?.modifiedFiles || runRec.modifiedFiles;
+      runRec.commands = res?.commands || runRec.commands;
+      runRec.gitDiffStat = gitDiffStat;
+      runRec.finishedAt = Date.now();
+      runRec.status = runRec.cancelled ? 'cancelled' : res?.ok ? 'completed' : 'failed';
+      runRec.error = res?.error || null;
+      pushRunEvent(runRec, runRec.status, res?.ok ? 'Completed' : res?.error || 'Failed');
+      return {
+        ...res,
+        runId: runRec.runId,
+        ...(gitDiffStat ? { gitDiffStat } : {}),
+        ...(reusedBinding ? { reusedBinding: true } : {}),
+      };
     };
 
     const appSrv = await runCodexViaAppServer({
-      binPath: cli.binPath,
-      useShell,
+      target,
       mode,
       cleanPrompt,
       cleanCwd,
@@ -834,6 +1211,7 @@ export async function runCodexTask({
       cleanModel,
       clampedTimeout,
       env,
+      runRec,
     });
     if (!appSrv.fallback && appSrv.result) {
       return finalize(appSrv.result);
@@ -841,8 +1219,7 @@ export async function runCodexTask({
     if (appSrv.activeWriterConflict && mode === 'resume') {
       return finalize(
         await runCodexViaQueue({
-          binPath: cli.binPath,
-          useShell,
+          target,
           cleanSession,
           cleanPrompt,
           cleanCwd,
@@ -850,38 +1227,61 @@ export async function runCodexTask({
           cleanModel,
           clampedTimeout,
           env,
+          runRec,
         })
       );
     }
 
-    const args = [];
+    runRec.transport = 'exec';
+    pushRunEvent(runRec, 'transport', 'Falling back to codex exec');
+
+    // When Windows falls back to an unresolvable `.cmd` shim (`target.shell === true`),
+    // pass the prompt via stdin (`-`) so cmd.exe never parses prompt metacharacters.
+    const passViaStdin = target.shell === true;
+    const args = [...target.prefixArgs];
     if (mode === 'resume') {
       args.push('exec', 'resume', '--json');
       args.push('-c', `sandbox_mode="${safeSandbox}"`);
       if (cleanModel) args.push('-m', cleanModel);
       if (skipGitRepoCheck) args.push('--skip-git-repo-check');
-      args.push(cleanSession, cleanPrompt);
+      args.push(cleanSession, passViaStdin ? '-' : cleanPrompt);
     } else {
       args.push('exec', '--json', '--sandbox', safeSandbox);
       if (cleanCwd) args.push('-C', cleanCwd);
       if (cleanModel) args.push('-m', cleanModel);
       if (skipGitRepoCheck) args.push('--skip-git-repo-check');
-      args.push(cleanPrompt);
+      args.push(passViaStdin ? '-' : cleanPrompt);
     }
 
     const t0 = Date.now();
-    const execRes = await new Promise((resolve) => {
+    const execRes = await new Promise((resolvePromise) => {
       let stdout = '';
       let stderr = '';
       let timedOut = false;
       let settled = false;
 
-      const child = spawn(cli.binPath, args, {
+      const child = spawn(target.command, args, {
         cwd: cleanCwd || process.cwd(),
         env,
-        stdio: ['ignore', 'pipe', 'pipe'],
-        shell: useShell,
+        stdio: [passViaStdin ? 'pipe' : 'ignore', 'pipe', 'pipe'],
+        shell: target.shell,
       });
+
+      if (passViaStdin) {
+        try {
+          child.stdin?.write(cleanPrompt);
+          child.stdin?.end();
+        } catch {}
+      }
+
+      const killChild = () => {
+        try { child.kill('SIGTERM'); } catch {}
+        setTimeout(() => { try { child.kill('SIGKILL'); } catch {} }, 3_000).unref();
+      };
+
+      runRec.cancelFn = () => {
+        killChild();
+      };
 
       const MAX_BUF = 2 * 1024 * 1024; // 2 MiB output cap
       child.stdout?.on('data', (chunk) => {
@@ -893,14 +1293,7 @@ export async function runCodexTask({
 
       const killTimer = setTimeout(() => {
         timedOut = true;
-        try {
-          child.kill('SIGTERM');
-        } catch {}
-        setTimeout(() => {
-          try {
-            child.kill('SIGKILL');
-          } catch {}
-        }, 3_000).unref();
+        killChild();
       }, clampedTimeout);
 
       const finish = (exitCode, spawnErr = null) => {
@@ -911,14 +1304,15 @@ export async function runCodexTask({
         const parsed = parseCodexJsonlOutput(stdout);
         const resolvedSessionId = parsed.sessionId || cleanSession || null;
         const errParts = [];
+        if (runRec.cancelled) errParts.push('Cancelled by user');
         if (spawnErr) errParts.push(String(spawnErr.message || spawnErr));
         if (timedOut) errParts.push(`Timed out after ${Math.round(clampedTimeout / 1000)}s`);
         if (parsed.errors.length > 0) errParts.push(...parsed.errors);
         if (exitCode !== 0 && !parsed.reply && stderr.trim()) {
           errParts.push(maskSecrets(stderr.trim()).slice(0, 400));
         }
-        const ok = !spawnErr && !timedOut && exitCode === 0 && parsed.errors.length === 0;
-        resolve({
+        const ok = !runRec.cancelled && !spawnErr && !timedOut && exitCode === 0 && parsed.errors.length === 0;
+        resolvePromise({
           ok,
           mode,
           sessionId: resolvedSessionId,
@@ -955,7 +1349,7 @@ export function renderCodexRunMarkdown(res, lang = 'zh') {
   const sec = (res.durationMs / 1000).toFixed(1);
   if (zh) {
     lines.push(
-      `### ✓ Codex ${res.mode === 'resume' ? '续聊执行' : '新任务'}完成（${sec}s · \`${res.sandbox}\`）`
+      `### ✓ Codex ${res.mode === 'resume' ? '续聊执行' : '新任务'}完成（${sec}s · \`${res.sandbox}\`${res.transport ? ` · ${res.transport}` : ''}）`
     );
     if (res.sessionId) lines.push(`- **Codex 会话 ID**：\`${res.sessionId}\``);
     if (res.cwd) lines.push(`- **工作目录**：\`${res.cwd}\``);
@@ -964,15 +1358,18 @@ export function renderCodexRunMarkdown(res, lang = 'zh') {
         `- **本次 Codex 消耗**：输入 \`${res.usage.inputTokens}\`（缓存命中 \`${res.usage.cachedInputTokens}\`）· 输出 \`${res.usage.outputTokens}\``
       );
     }
-    if (res.modifiedFiles.length > 0) {
+    if (res.modifiedFiles?.length > 0) {
       lines.push(
         `- **改动文件 (${res.modifiedFiles.length})**：${res.modifiedFiles.map((f) => `\`[${f.kind}] ${f.path}\``).join(' · ')}`
       );
     }
-    if (res.commands.length > 0) {
+    if (res.commands?.length > 0) {
       lines.push(
         `- **执行命令 (${res.commands.length})**：${res.commands.slice(-4).map((c) => `\`${c.cmd}\`${c.exitCode ? ` (exit ${c.exitCode})` : ''}`).join(' · ')}`
       );
+    }
+    if (res.gitDiffStat) {
+      lines.push('', '#### Git Diff 摘要', '```text', res.gitDiffStat, '```');
     }
     if (res.reply) {
       lines.push('');
@@ -981,7 +1378,7 @@ export function renderCodexRunMarkdown(res, lang = 'zh') {
     }
   } else {
     lines.push(
-      `### ✓ Codex ${res.mode === 'resume' ? 'Resume' : 'Task'} Completed (${sec}s · \`${res.sandbox}\`)`
+      `### ✓ Codex ${res.mode === 'resume' ? 'Resume' : 'Task'} Completed (${sec}s · \`${res.sandbox}\`${res.transport ? ` · ${res.transport}` : ''})`
     );
     if (res.sessionId) lines.push(`- **Codex Session ID**: \`${res.sessionId}\``);
     if (res.cwd) lines.push(`- **Workspace**: \`${res.cwd}\``);
@@ -990,15 +1387,18 @@ export function renderCodexRunMarkdown(res, lang = 'zh') {
         `- **Codex Usage**: input \`${res.usage.inputTokens}\` (cached \`${res.usage.cachedInputTokens}\`) · output \`${res.usage.outputTokens}\``
       );
     }
-    if (res.modifiedFiles.length > 0) {
+    if (res.modifiedFiles?.length > 0) {
       lines.push(
         `- **Modified Files (${res.modifiedFiles.length})**: ${res.modifiedFiles.map((f) => `\`[${f.kind}] ${f.path}\``).join(' · ')}`
       );
     }
-    if (res.commands.length > 0) {
+    if (res.commands?.length > 0) {
       lines.push(
         `- **Commands (${res.commands.length})**: ${res.commands.slice(-4).map((c) => `\`${c.cmd}\`${c.exitCode ? ` (exit ${c.exitCode})` : ''}`).join(' · ')}`
       );
+    }
+    if (res.gitDiffStat) {
+      lines.push('', '#### Git Diff Summary', '```text', res.gitDiffStat, '```');
     }
     if (res.reply) {
       lines.push('');

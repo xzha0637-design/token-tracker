@@ -421,7 +421,7 @@ function compactStatsPayload(stats, { lightweight = false } = {}) {
 
 const server = new McpServer({
   name: 'token-tracker-dashboard',
-  version: '1.9.1',
+  version: '2.0.0',
 });
 
 // 1A. Full Dashboard UI Resource (`global` + `aux_pane`)
@@ -890,6 +890,7 @@ registerAppTool(
       workspace: z.string().optional(),
       minTurns: z.number().int().min(0).max(500).optional(),
       includeTmp: z.boolean().optional(),
+      source: z.enum(['all', 'codex', 'claude']).optional(),
     },
     _meta: { ui: { visibility: ['app'] } },
   },
@@ -901,8 +902,10 @@ registerAppTool(
       workspace: args.workspace || '',
       minTurns: args.minTurns || 0,
       includeTmp: Boolean(args.includeTmp),
+      source: args.source || 'all',
     });
-    res.codexCli = runnerMod.detectCodexCli();
+    res.codexCli = await runnerMod.detectCodexCliAsync();
+    res.bindings = runnerMod.listWorkspaceCodexBindings();
     return {
       content: [{ type: 'text', text: `ok (${res.totalMatched} codex sessions)` }],
       structuredContent: res,
@@ -922,14 +925,103 @@ registerAppTool(
   },
   async () => {
     const runnerMod = await getCodexRunnerModule();
-    const st = runnerMod.detectCodexCli({ force: true });
+    const st = await runnerMod.detectCodexCliAsync({ force: true });
     const authTag = st.authenticated ? 'auth ok' : 'not logged in — run `codex login`';
     const text = st.available
       ? `OpenAI Codex CLI ready: ${st.binPath}${st.version ? ` (${st.version})` : ''} [${authTag}]`
       : `OpenAI Codex CLI not found. ${st.installHint}`;
     return {
       content: [{ type: 'text', text }],
-      structuredContent: st,
+      structuredContent: { ...st, bindings: runnerMod.listWorkspaceCodexBindings() },
+    };
+  }
+);
+
+registerAppTool(
+  server,
+  'get_codex_run_status',
+  {
+    title: 'Get Live OpenAI Codex Run Status',
+    description:
+      'Inspect live progress, recent commands, modified files, and status of an active or most-recent Codex delegated run.',
+    inputSchema: {
+      runId: z.string().optional().describe('Optional runId returned by send_to_codex; defaults to the active or most recent run.'),
+    },
+    _meta: { ui: { visibility: ['model', 'app'] } },
+  },
+  async (args = {}) => {
+    const runnerMod = await getCodexRunnerModule();
+    const run = runnerMod.getCodexRunStatus(args.runId || '');
+    return {
+      content: [{ type: 'text', text: run ? `${run.runId}: ${run.status} (${Math.round(run.durationMs / 1000)}s)` : 'no_runs' }],
+      structuredContent: { run, recentRuns: runnerMod.listCodexRuns(5) },
+    };
+  }
+);
+
+registerAppTool(
+  server,
+  'cancel_codex_run',
+  {
+    title: 'Cancel Active OpenAI Codex Run',
+    description: 'Cooperatively stop an active Codex delegated task.',
+    inputSchema: {
+      runId: z.string().optional().describe('Optional runId to cancel; defaults to the currently running task.'),
+    },
+    _meta: { ui: { visibility: ['model', 'app'] } },
+  },
+  async (args = {}) => {
+    const runnerMod = await getCodexRunnerModule();
+    const res = runnerMod.cancelCodexRun(args.runId || '');
+    return {
+      content: [{ type: 'text', text: res.ok ? `Cancelled ${res.runId}` : res.error || 'Nothing to cancel' }],
+      structuredContent: res,
+    };
+  }
+);
+
+registerAppTool(
+  server,
+  'unbind_codex_workspace',
+  {
+    title: 'Unbind Workspace Codex Session',
+    description: 'Internal app-only tool to clear the persisted workspace -> Codex session binding.',
+    inputSchema: {
+      cwd: z.string().min(1),
+    },
+    _meta: { ui: { visibility: ['app'] } },
+  },
+  async (args = {}) => {
+    const runnerMod = await getCodexRunnerModule();
+    const removed = runnerMod.clearWorkspaceCodexBinding(args.cwd);
+    return {
+      content: [{ type: 'text', text: removed ? 'unbound' : 'not_found' }],
+      structuredContent: { ok: true, removed, bindings: runnerMod.listWorkspaceCodexBindings() },
+    };
+  }
+);
+
+registerAppTool(
+  server,
+  'save_budget_config',
+  {
+    title: 'Save Budget & Burn-Rate Guard Configuration',
+    description: 'Internal app-only tool to update daily USD budget, 5-hour burn-rate limit, and cache-drop alert threshold.',
+    inputSchema: {
+      enabled: z.boolean().optional(),
+      dailyUsdLimit: z.number().min(0).optional(),
+      window5hUsdLimit: z.number().min(0).optional(),
+      warnAtPct: z.number().min(10).max(100).optional(),
+      cacheDropStreakWarn: z.number().int().min(1).max(10).optional(),
+    },
+    _meta: { ui: { visibility: ['app'] } },
+  },
+  async (args = {}) => {
+    const statsMod = await getStatsModule();
+    const saved = statsMod.saveBudgetConfig(args || {});
+    return {
+      content: [{ type: 'text', text: `Budget guard ${saved.enabled ? 'enabled' : 'disabled'} ($${saved.dailyUsdLimit}/day)` }],
+      structuredContent: { ok: true, budget: saved },
     };
   }
 );
@@ -940,7 +1032,7 @@ registerAppTool(
   {
     title: 'Delegate Task or Send Message to OpenAI Codex',
     description:
-      'Send an instruction from Antigravity to local OpenAI Codex CLI (`codex exec` for a new task, or `codex exec resume` to continue an existing Codex session). Use when the user asks Antigravity to orchestrate/delegate coding, debugging, or test execution to Codex and review its output.',
+      'Send an instruction from Antigravity to local OpenAI Codex CLI (`codex app-server --stdio` for native Desktop-visible threads, `codex queue` for open Desktop threads, or `codex exec` fallback). Use when the user asks Antigravity to orchestrate/delegate coding, debugging, or test execution to Codex and review its output.',
     inputSchema: {
       prompt: z
         .string()
@@ -979,7 +1071,7 @@ registerAppTool(
   },
   async (args = {}) => {
     const [statsMod, runnerMod] = await Promise.all([getStatsModule(), getCodexRunnerModule()]);
-    let resolvedSessionId = String(args.sessionId || '').trim().replace(/^codex:/i, '');
+    let resolvedSessionId = String(args.sessionId || '').trim().replace(/^(?:codex:|#)/i, '');
     let resolvedCwd = String(args.cwd || '').trim();
 
     if (resolvedSessionId) {
@@ -1009,7 +1101,8 @@ registerAppTool(
       model: args.model || '',
       timeoutMs: (args.timeoutSec || 180) * 1000,
     });
-    const md = runnerMod.renderCodexRunMarkdown(res, args.lang || 'zh');
+    const resolvedLang = args.lang || (typeof statsMod.resolveLang === 'function' ? statsMod.resolveLang() : 'en');
+    const md = runnerMod.renderCodexRunMarkdown(res, resolvedLang);
     return {
       content: [{ type: 'text', text: md }],
       structuredContent: res,

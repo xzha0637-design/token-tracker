@@ -202,12 +202,57 @@ async function mcpFetch(urlStr, init = {}) {
         name: 'send_to_codex',
         arguments: body,
       },
-      360_000
+      620_000
     );
     if (result?.isError) {
       return { ok: false, status: 500, json: async () => ({ ok: false, error: result.content?.[0]?.text || 'Failed' }) };
     }
     return { ok: true, status: 200, json: async () => result?.structuredContent || {} };
+  }
+
+  if (u.pathname === '/api/codex/run-status') {
+    const runId = u.searchParams.get('runId') || undefined;
+    const result = await app.callServerTool({
+      name: 'get_codex_run_status',
+      arguments: runId ? { runId } : {},
+    });
+    return { ok: !result?.isError, status: result?.isError ? 500 : 200, json: async () => result?.structuredContent || {} };
+  }
+
+  if (u.pathname === '/api/codex/cancel') {
+    let body = {};
+    try {
+      body = typeof init?.body === 'string' ? JSON.parse(init.body) : init?.body || {};
+    } catch {}
+    const result = await app.callServerTool({
+      name: 'cancel_codex_run',
+      arguments: body,
+    });
+    return { ok: !result?.isError, status: result?.isError ? 500 : 200, json: async () => result?.structuredContent || {} };
+  }
+
+  if (u.pathname === '/api/codex/unbind') {
+    let body = {};
+    try {
+      body = typeof init?.body === 'string' ? JSON.parse(init.body) : init?.body || {};
+    } catch {}
+    const result = await app.callServerTool({
+      name: 'unbind_codex_workspace',
+      arguments: body,
+    });
+    return { ok: !result?.isError, status: result?.isError ? 500 : 200, json: async () => result?.structuredContent || {} };
+  }
+
+  if (u.pathname === '/api/budget') {
+    let body = {};
+    try {
+      body = typeof init?.body === 'string' ? JSON.parse(init.body) : init?.body || {};
+    } catch {}
+    const result = await app.callServerTool({
+      name: 'save_budget_config',
+      arguments: body,
+    });
+    return { ok: !result?.isError, status: result?.isError ? 500 : 200, json: async () => result?.structuredContent || {} };
   }
 
   return {
