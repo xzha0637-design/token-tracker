@@ -63,7 +63,7 @@ git clone https://github.com/xzha0637-design/token-tracker.git ~/.gemini/config/
 
 ## 🤝 Antigravity ↔ Codex 双向协同工作流
 
-在任意 Antigravity 对话中直接用自然语言说 **「跟 Codex 协同工作：你负责拆解和验收，让 Codex 帮我改代码并跑测试」**，内置常驻路由规则（`rules/codex-collab.md`）会自动接管全流程：
+在任意 Antigravity 对话中直接用自然语言说 **「跟 Codex 协同工作：你负责拆解和验收，让 Codex 帮我改代码并跑测试」**，`codex-handoff` 技能与 MCP 工具链会自动接管全流程：
 
 1. **拆解与派发**：Antigravity 写清目标与验收命令，通过 `send_to_codex` MCP 工具下发（无需手动敲 CLI）。
 2. **三层自愈传输 + 桌面端实时可见**：
@@ -168,7 +168,6 @@ node ~/.gemini/config/plugins/token-tracker/scripts/statusline.mjs --style pill
 ```text
 token-tracker/
 ├── plugin.json / hooks.json / mcp_config.json
-├── rules/codex-collab.md           # 自然语言 Antigravity ↔ Codex 协同路由规则
 ├── mcp/
 │   ├── server.mjs                  # MCP App 服务端（18 工具 + 3 个 ui:// 应用）
 │   ├── bridge.mjs / inline-bridge.mjs / context-card-bridge.mjs

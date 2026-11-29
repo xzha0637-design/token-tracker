@@ -63,7 +63,7 @@ git clone https://github.com/xzha0637-design/token-tracker.git ~/.gemini/config/
 
 ## 🤝 Antigravity ↔ Codex Bidirectional Workflow
 
-Just talk naturally in any Antigravity chat — e.g. *"Collaborate with Codex to add unit tests and fix edge cases"* — and the built-in routing rule (`rules/codex-collab.md`) automatically runs the full orchestration loop:
+Just talk naturally in any Antigravity chat — e.g. *"Collaborate with Codex to add unit tests and fix edge cases"* — and the `codex-handoff` skill + MCP tools automatically run the full orchestration loop:
 
 1. **Plan & Delegate**: Antigravity breaks down tasks with explicit acceptance criteria and dispatches via `send_to_codex`.
 2. **Native Codex Desktop Visibility**: Uses a 3-tier self-healing transport chain:
@@ -168,7 +168,6 @@ Enable persistent status bar in `~/.gemini/antigravity-cli/settings.json`:
 ```text
 token-tracker/
 ├── plugin.json / hooks.json / mcp_config.json
-├── rules/codex-collab.md           # Natural-language Antigravity ↔ Codex routing rule
 ├── mcp/
 │   ├── server.mjs                  # MCP App Server (18 tools + 3 ui:// apps)
 │   ├── bridge.mjs / inline-bridge.mjs / context-card-bridge.mjs

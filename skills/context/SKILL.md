@@ -1,6 +1,6 @@
 ---
 name: context
-description: Inspect the active or specified Antigravity conversation's Context Window usage, remaining capacity before auto-compaction, 10-category breakdown (System Prompt, Built-in Tools, Skills, MCP catalog, User Rules, Tool Results, Checkpoint, Assistant, User Input), and step-by-step cache-drop / compaction forensics. Use whenever the user types /context or asks how much context window is used/remaining, what is filling the context, or why cache hit rate dropped.
+description: Inspect Antigravity Context Window usage, remaining compaction capacity, 10-category breakdown & cache-drop forensics (`/context`, or when asked about context remaining / bloat / cache drops).
 ---
 
 # Conversation Context Window & Forensics Inspector (`/context`)

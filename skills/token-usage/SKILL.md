@@ -1,6 +1,6 @@
 ---
 name: token-usage
-description: Query and analyze daily Antigravity token usage broken down by exact model (uncached input, cache read, cache hit rate, output tokens, equivalent API cost, calls, and top-consuming conversations). Use whenever the user asks how many tokens they spent today, over the past N days, on a specific date, or by model.
+description: Query daily Antigravity token usage, cache hit rate & model cost breakdown (`/token-usage`, or when asked how many tokens were spent today / past N days / by model).
 ---
 
 # Antigravity Token Usage Tracker

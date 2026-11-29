@@ -1,6 +1,6 @@
 ---
 name: codex-handoff
-description: Bidirectional OpenAI Codex ↔ Antigravity collaboration (跟 Codex 协同工作、指挥 Codex、让 Codex 干活/写代码/修 Bug/跑测试、给 Codex 发消息、迁移/接手 Codex 对话): read local Codex sessions (~/.codex SQLite/JSONL), open the Codex Migration Workbench, batch-migrate Codex chats into Antigravity workspaces, OR orchestrate & delegate coding/debugging/testing tasks from Antigravity to local OpenAI Codex CLI (`codex_status` → `send_to_codex` → `get_codex_run_status` / `cancel_codex_run`) with native Codex Desktop visibility and review Codex's diff/output. Trigger immediately whenever the user says "跟 Codex 协同工作", "让 Codex ...", "指挥 Codex", "collaborate with Codex", "delegate to Codex", or types /codex resume, /codex migrate, /codex ui, /codex run, /codex send.
+description: Antigravity ↔ OpenAI Codex 双向协同与迁移（跟/和 Codex 协同、让 Codex 干活/改代码/跑测、/codex resume|migrate|ui|send）。凡涉及让 Codex 执行任务，必须调用 MCP `send_to_codex`（禁止裸敲 codex CLI），默认同工作区同一会话持续进行；迁移自 Codex 的对话首次派活前先问续旧还是开新。
 ---
 
 # Codex ↔ Antigravity Bidirectional Workflow (`/codex`)

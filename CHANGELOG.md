@@ -2,6 +2,12 @@
 
 All notable changes to **Token Tracker for Antigravity** are documented in this file.
 
+## [2.1.2] - 2026-11-29
+
+### Improved (Zero Permanent Rule Overhead)
+- **Removed Always-On `rules/codex-collab.md`**: Eliminated permanent `<user_rules>` context overhead on ordinary chats that do not use Codex.
+- **Compressed Skill `description`s (-66% Turn-0 Tokens)**: Kept all 3 `/` slash autocomplete entries (`token-usage`, `context`, `codex-handoff`) while tightening their Turn-0 metadata from ~421 tokens down to ~145 tokens and folding the Codex MCP routing & session-continuity directives into `skills/codex-handoff/SKILL.md`.
+
 ## [2.1.1] - 2026-11-29
 
 ### Improved (Codex Transport Speed & Review Efficiency)
