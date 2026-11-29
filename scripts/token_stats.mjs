@@ -6784,7 +6784,7 @@ export function buildCodexWarmupPrompt(detail, langOpt = null, options = {}) {
     lines.push(
       [
         '> **Mode (Context Warm-Up Only — Do NOT Start Working)**:',
-        '> Read the migrated history below and reply with a **concise structured handoff brief (~150–300 words)** using the exact 6 sections below. **Do NOT edit any files, run commands, call tools, or start concrete work yet** — rely strictly on the provided context (write `None` if a section has no evidence; never fabricate details):',
+        '> Read the migrated history below and reply with a **concise structured handoff brief (~150–300 words)** using the exact 6 sections below. **Do NOT edit any files, run commands, or start concrete work yet** (targeted read-only `read_file` lookups are allowed only if a critical detail is missing; never fabricate facts, write `None` if a section has no evidence):',
         '> 1. **Goal & Current Focus**: If the session spanned multiple completed tasks, briefly note completed themes and highlight the **current active focus** (1–2 sentences).',
         '> 2. **Completed Work**: Key progress and technical decisions made in Codex (compact bullets).',
         '> 3. **Files Modified**: `path` · `action (created/modified/deleted)` · `summary` (group by module if >8 files; write `No code changes` for pure discussion/investigation).',
@@ -6888,7 +6888,7 @@ export function buildCodexWarmupPrompt(detail, langOpt = null, options = {}) {
     lines.push(
       [
         '> **重要约束（仅熟悉背景，暂不开展具体工作）**：',
-        '> 请仅基于以下迁移上下文，按下面固定的 **6 段结构化交接简报** 回复（总篇幅控制在 **300–500 字** 内）。**请不要修改任何文件、不要运行命令、不要调用工具、不要开始具体工作**；所有事实必须严格来源于下文（无相关内容写「无」，禁止编造）：',
+        '> 请基于以下迁移上下文，按下面固定的 **6 段结构化交接简报** 回复（总篇幅控制在 **300–500 字** 内）。**请不要修改任何文件、不要运行命令、不要开始具体工作**（仅在确实缺少关键事实时允许按需只读 `read_file` 查证；无相关内容写「无」，禁止编造）：',
         '> 1. **需求与当前焦点**：若本会话跨越多个阶段性需求，简述已闭环主题并重点标出**当前最新进行中的焦点需求**（1–2 句）。',
         '> 2. **已完成事项**：Codex 实际推进的核心工作与关键技术决策（精简要点）。',
         '> 3. **涉及文件**：以 `文件路径` · `动作（新增/修改/删除）` · `改动要点` 列出（超过 8 个文件按模块合并；若为纯排查/讨论写「无代码改动」）。',
