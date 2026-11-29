@@ -2,6 +2,13 @@
 
 All notable changes to **Token Tracker for Antigravity** are documented in this file.
 
+## [2.1.1] - 2026-11-29
+
+### Improved (Codex Transport Speed & Review Efficiency)
+- **Persistent Warm `app-server` Connection Pool**: Reuses the initialized `codex app-server --stdio` JSON-RPC process across consecutive turns (eliminating ~1–2s cold-start + handshake latency per turn), with automatic 5-minute idle reap (`unref()`d so CLI scripts exit immediately).
+- **Compact `git diff -U2` Patch in Review Output**: `workspace-write` runs now attach redacted compact unified diffs (≤ 8 KB) alongside `git diff --stat` so Antigravity can review exact changed lines in one step without an extra `read_file` round-trip.
+- **Event-Driven `fs.watch` WAL Wakeup**: Upgraded `codex queue` completion tracking from 800ms fixed polling to `fs.watch` on `thread_history_*.sqlite-wal` (with 800ms safety fallback) for near-instant (~50ms) reply capture.
+
 ## [2.1.0] - 2026-11-29
 
 ### Streamlined & Focused

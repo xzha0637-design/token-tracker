@@ -17,7 +17,7 @@
  * - Redacts API keys / Bearer tokens from returned output.
  */
 import { execFile, execFileSync, spawn } from 'node:child_process';
-import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, statSync, watch } from 'node:fs';
 import { homedir } from 'node:os';
 import { delimiter, dirname, join, resolve } from 'node:path';
 import { atomicWriteJson, compareNumericSuffixAsc, compareSemverDesc } from './lib/atomic-fs.mjs';
@@ -455,8 +455,10 @@ export function cancelCodexRun(runId = '') {
   return { ok: true, runId: rec.runId, status: 'cancelled' };
 }
 
-async function captureGitDiffStat(cwd, env) {
-  if (!cwd || !existsSync(cwd)) return null;
+async function captureGitDiff(cwd, env) {
+  if (!cwd || !existsSync(cwd)) return { stat: null, patch: null };
+  let stat = null;
+  let patch = null;
   try {
     const { stdout } = await execFileAsync('git', ['diff', '--stat', '--no-color'], {
       cwd,
@@ -465,10 +467,24 @@ async function captureGitDiffStat(cwd, env) {
       timeout: 3_000,
     });
     const trimmed = String(stdout || '').trim();
-    return trimmed ? trimmed.slice(0, 2000) : null;
-  } catch {
-    return null;
+    if (trimmed) stat = trimmed.slice(0, 2000);
+  } catch {}
+  if (stat) {
+    try {
+      const { stdout } = await execFileAsync('git', ['diff', '-U2', '--no-color'], {
+        cwd,
+        env,
+        encoding: 'utf8',
+        timeout: 3_000,
+        maxBuffer: 1024 * 1024,
+      });
+      const trimmed = String(stdout || '').trim();
+      if (trimmed && trimmed.length <= 8192) {
+        patch = maskSecrets(trimmed);
+      }
+    } catch {}
   }
+  return { stat, patch };
 }
 
 function parseCodexJsonlOutput(stdoutText) {
@@ -534,6 +550,155 @@ function parseCodexJsonlOutput(stdoutText) {
 }
 
 /**
+ * Persistent idle-reaped `codex app-server --stdio` connection pool.
+ * Reuses the initialized JSON-RPC stdio process across consecutive turns
+ * (eliminating ~1–2s cold-start + handshake latency per turn), and automatically
+ * reaps after 5 minutes of idle time (`unref()`d so CLI scripts exit immediately).
+ */
+const APP_SERVER_IDLE_MS = 5 * 60_000;
+let pooledAppSrv = null; // { key, child, pending, nid, buf, stderr, busy, initialized, onNotify, onFatal, idleTimer, destroy }
+
+function destroyPooledAppServer() {
+  if (!pooledAppSrv) return;
+  const p = pooledAppSrv;
+  pooledAppSrv = null;
+  clearTimeout(p.idleTimer);
+  for (const [, entry] of p.pending) {
+    clearTimeout(entry.timer);
+    entry.reject(new Error('app-server closed'));
+  }
+  p.pending.clear();
+  try { p.child.kill('SIGTERM'); } catch {}
+  setTimeout(() => { try { p.child.kill('SIGKILL'); } catch {} }, 1500).unref();
+}
+
+process.once('exit', destroyPooledAppServer);
+
+function acquireAppServerConn({ target, cleanCwd, env }) {
+  const key = `${target.command}|${target.prefixArgs.join('|')}|${env.CODEX_BIN || ''}|${env.MOCK_CRASH_AFTER_TURN || ''}`;
+  if (pooledAppSrv && pooledAppSrv.key === key && !pooledAppSrv.busy && !pooledAppSrv.dead && pooledAppSrv.child.exitCode === null) {
+    clearTimeout(pooledAppSrv.idleTimer);
+    try { pooledAppSrv.child.ref?.(); } catch {}
+    pooledAppSrv.busy = true;
+    pooledAppSrv.stderr = '';
+    return { conn: pooledAppSrv, reused: true };
+  }
+  if (pooledAppSrv && !pooledAppSrv.busy) {
+    destroyPooledAppServer();
+  }
+
+  const child = spawn(target.command, [...target.prefixArgs, 'app-server', '--stdio'], {
+    cwd: cleanCwd || process.cwd(),
+    env,
+    stdio: ['pipe', 'pipe', 'pipe'],
+    shell: target.shell,
+  });
+
+  const conn = {
+    key,
+    child,
+    pending: new Map(),
+    nid: 1,
+    buf: '',
+    stderr: '',
+    busy: true,
+    dead: false,
+    initialized: false,
+    onNotify: null,
+    onFatal: null,
+    idleTimer: null,
+    callRpc(method, params, rpcTimeoutMs = 15_000) {
+      return new Promise((res, rej) => {
+        const id = conn.nid++;
+        const timer = setTimeout(() => {
+          conn.pending.delete(id);
+          rej(new Error(`RPC ${method} timed out after ${Math.round(rpcTimeoutMs / 1000)}s`));
+        }, rpcTimeoutMs);
+        conn.pending.set(id, { resolve: res, reject: rej, timer });
+        try {
+          child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id, method, params }) + '\n');
+        } catch (err) {
+          clearTimeout(timer);
+          conn.pending.delete(id);
+          rej(err);
+        }
+      });
+    },
+    release(keepAlive = true) {
+      conn.onNotify = null;
+      conn.onFatal = null;
+      conn.busy = false;
+      if (!keepAlive || conn.dead || child.exitCode !== null || pooledAppSrv !== conn) {
+        conn.destroy();
+        return;
+      }
+      try { child.unref?.(); } catch {}
+      clearTimeout(conn.idleTimer);
+      conn.idleTimer = setTimeout(() => {
+        if (pooledAppSrv === conn && !conn.busy) destroyPooledAppServer();
+      }, APP_SERVER_IDLE_MS);
+      conn.idleTimer.unref();
+    },
+    destroy() {
+      conn.dead = true;
+      conn.onNotify = null;
+      conn.onFatal = null;
+      clearTimeout(conn.idleTimer);
+      if (pooledAppSrv === conn) pooledAppSrv = null;
+      for (const [, entry] of conn.pending) {
+        clearTimeout(entry.timer);
+        entry.reject(new Error('closed'));
+      }
+      conn.pending.clear();
+      try { child.kill('SIGTERM'); } catch {}
+      setTimeout(() => { try { child.kill('SIGKILL'); } catch {} }, 1500).unref();
+    },
+  };
+
+  child.stderr?.on('data', (c) => {
+    if (conn.stderr.length < 64 * 1024) conn.stderr += c.toString('utf8');
+  });
+
+  child.stdout?.on('data', (chunk) => {
+    conn.buf += chunk.toString('utf8');
+    let idx;
+    while ((idx = conn.buf.indexOf('\n')) !== -1) {
+      const line = conn.buf.slice(0, idx).trim();
+      conn.buf = conn.buf.slice(idx + 1);
+      if (!line || !line.startsWith('{')) continue;
+      let msg;
+      try { msg = JSON.parse(line); } catch { continue; }
+      if (msg.id !== undefined && !msg.method && conn.pending.has(msg.id)) {
+        const entry = conn.pending.get(msg.id);
+        clearTimeout(entry.timer);
+        conn.pending.delete(msg.id);
+        entry.resolve(msg);
+        continue;
+      }
+      conn.onNotify?.(msg);
+    }
+  });
+
+  child.on('error', (err) => {
+    conn.dead = true;
+    const fn = conn.onFatal;
+    conn.destroy();
+    fn?.('error', err, null);
+  });
+
+  child.on('close', (code) => {
+    conn.dead = true;
+    const fn = conn.onFatal;
+    const savedStderr = conn.stderr;
+    conn.destroy();
+    fn?.('close', null, code, savedStderr);
+  });
+
+  if (!pooledAppSrv) pooledAppSrv = conn;
+  return { conn, reused: false };
+}
+
+/**
  * Primary transport: official `codex app-server --stdio` JSON-RPC 2.0 protocol.
  * Threads created via `thread/start` natively receive `source = 'vscode'` in
  * `~/.codex/state_*.sqlite`, so they appear immediately in Codex Desktop.
@@ -553,9 +718,6 @@ function runCodexViaAppServer({
   const t0 = Date.now();
   return new Promise((resolvePromise) => {
     let settled = false;
-    let buf = '';
-    let stderr = '';
-    let nid = 1;
     let threadId = cleanSession || null;
     let lastReply = '';
     const replies = [];
@@ -563,27 +725,18 @@ function runCodexViaAppServer({
     const commands = [];
     const errors = [];
     let usage = null;
-    let initialized = false;
     let turnStarted = false;
     let timedOut = false;
-    const pending = new Map();
 
+    const { conn, reused } = acquireAppServerConn({ target, cleanCwd, env });
     if (runRec) {
       runRec.transport = 'app-server';
-      pushRunEvent(runRec, 'transport', 'Connecting via codex app-server --stdio');
+      pushRunEvent(
+        runRec,
+        'transport',
+        reused ? 'Reusing warm codex app-server connection' : 'Connecting via codex app-server --stdio'
+      );
     }
-
-    const child = spawn(target.command, [...target.prefixArgs, 'app-server', '--stdio'], {
-      cwd: cleanCwd || process.cwd(),
-      env,
-      stdio: ['pipe', 'pipe', 'pipe'],
-      shell: target.shell,
-    });
-
-    const killChild = () => {
-      try { child.kill('SIGTERM'); } catch {}
-      setTimeout(() => { try { child.kill('SIGKILL'); } catch {} }, 1500).unref();
-    };
 
     const makeFailResult = (errorMsg, exitCode = 1) => ({
       ok: false,
@@ -603,125 +756,84 @@ function runCodexViaAppServer({
       transport: 'app-server',
     });
 
-    const done = (payload) => {
+    const done = (payload, keepAlive = false) => {
       if (settled) return;
       settled = true;
       clearTimeout(killTimer);
-      for (const [, p] of pending) {
-        clearTimeout(p.timer);
-        p.reject(new Error('closed'));
-      }
-      pending.clear();
-      killChild();
+      conn.release(keepAlive);
       resolvePromise(payload);
     };
 
     if (runRec) {
       runRec.cancelFn = () => {
-        done({ fallback: false, result: makeFailResult('Cancelled by user', null) });
+        done({ fallback: false, result: makeFailResult('Cancelled by user', null) }, false);
       };
     }
 
     const killTimer = setTimeout(() => {
       timedOut = true;
-      done({
-        fallback: false,
-        result: makeFailResult(`Timed out after ${Math.round(clampedTimeout / 1000)}s`, null),
-      });
+      done(
+        {
+          fallback: false,
+          result: makeFailResult(`Timed out after ${Math.round(clampedTimeout / 1000)}s`, null),
+        },
+        false
+      );
     }, clampedTimeout);
 
-    const callRpc = (method, params, rpcTimeoutMs = 15_000) =>
-      new Promise((res, rej) => {
-        const id = nid++;
-        const timer = setTimeout(() => {
-          pending.delete(id);
-          rej(new Error(`RPC ${method} timed out after ${Math.round(rpcTimeoutMs / 1000)}s`));
-        }, rpcTimeoutMs);
-        pending.set(id, { resolve: res, reject: rej, timer });
-        try {
-          child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id, method, params }) + '\n');
-        } catch (err) {
-          clearTimeout(timer);
-          pending.delete(id);
-          rej(err);
-        }
-      });
-
-    child.stderr?.on('data', (c) => {
-      if (stderr.length < 64 * 1024) stderr += c.toString('utf8');
-    });
-
-    child.stdout?.on('data', (chunk) => {
-      buf += chunk.toString('utf8');
-      let idx;
-      while ((idx = buf.indexOf('\n')) !== -1) {
-        const line = buf.slice(0, idx).trim();
-        buf = buf.slice(idx + 1);
-        if (!line || !line.startsWith('{')) continue;
-        let msg;
-        try {
-          msg = JSON.parse(line);
-        } catch {
-          continue;
-        }
-        if (msg.id !== undefined && !msg.method && pending.has(msg.id)) {
-          const entry = pending.get(msg.id);
-          clearTimeout(entry.timer);
-          pending.delete(msg.id);
-          entry.resolve(msg);
-          continue;
-        }
-        if (msg.method === 'item/completed' && msg.params?.item) {
-          const item = msg.params.item;
-          const itype = String(item.type || '');
-          if (itype === 'agentMessage' || itype === 'agent_message') {
-            const txt = String(item.text || '').trim();
-            if (txt) {
-              lastReply = maskSecrets(txt);
-              replies.push(lastReply);
-              pushRunEvent(runRec, 'reply', lastReply.slice(0, 140));
-            }
-          } else if ((itype === 'fileChange' || itype === 'file_change') && Array.isArray(item.changes)) {
-            for (const ch of item.changes) {
-              const p = String(ch?.path || '').trim();
-              if (!p) continue;
-              const k = String(ch?.kind || 'update').toLowerCase();
-              const tag = k === 'add' || k === 'create' ? 'A' : k === 'delete' || k === 'remove' ? 'D' : 'M';
-              filesMap.set(p, tag);
-              pushRunEvent(runRec, 'file', `[${tag}] ${p}`);
-            }
-            if (runRec) runRec.modifiedFiles = [...filesMap.entries()].map(([path, kind]) => ({ path, kind }));
-          } else if (itype === 'commandExecution' || itype === 'command_execution') {
-            const cmd = maskSecrets(String(item.command || '').replace(/\s+/g, ' ').trim()).slice(0, 160);
-            const ec = typeof item.exitCode === 'number' ? item.exitCode : typeof item.exit_code === 'number' ? item.exit_code : null;
-            if (cmd) {
-              commands.push({ cmd, exitCode: ec });
-              pushRunEvent(runRec, 'cmd', `${cmd}${ec !== null ? ` (exit ${ec})` : ''}`);
-              if (runRec) runRec.commands = commands.slice(-15);
-            }
+    conn.onNotify = (msg) => {
+      if (msg.method === 'item/completed' && msg.params?.item) {
+        const item = msg.params.item;
+        const itype = String(item.type || '');
+        if (itype === 'agentMessage' || itype === 'agent_message') {
+          const txt = String(item.text || '').trim();
+          if (txt) {
+            lastReply = maskSecrets(txt);
+            replies.push(lastReply);
+            pushRunEvent(runRec, 'reply', lastReply.slice(0, 140));
           }
-        } else if (msg.method === 'thread/tokenUsage/updated' && msg.params?.tokenUsage) {
-          const u = msg.params.tokenUsage.last || msg.params.tokenUsage.total || msg.params.tokenUsage;
-          if (u && typeof u === 'object') {
-            usage = {
-              inputTokens: Number(u.inputTokens ?? u.input_tokens) || 0,
-              cachedInputTokens: Number(u.cachedInputTokens ?? u.cached_input_tokens) || 0,
-              outputTokens: Number(u.outputTokens ?? u.output_tokens) || 0,
-            };
+        } else if ((itype === 'fileChange' || itype === 'file_change') && Array.isArray(item.changes)) {
+          for (const ch of item.changes) {
+            const p = String(ch?.path || '').trim();
+            if (!p) continue;
+            const k = String(ch?.kind || 'update').toLowerCase();
+            const tag = k === 'add' || k === 'create' ? 'A' : k === 'delete' || k === 'remove' ? 'D' : 'M';
+            filesMap.set(p, tag);
+            pushRunEvent(runRec, 'file', `[${tag}] ${p}`);
           }
-        } else if (msg.method === 'error' && msg.params) {
-          const em = msg.params.message || msg.params.error?.message;
-          if (em) {
-            const cleanErr = maskSecrets(String(em)).slice(0, 300);
-            errors.push(cleanErr);
-            pushRunEvent(runRec, 'error', cleanErr);
+          if (runRec) runRec.modifiedFiles = [...filesMap.entries()].map(([path, kind]) => ({ path, kind }));
+        } else if (itype === 'commandExecution' || itype === 'command_execution') {
+          const cmd = maskSecrets(String(item.command || '').replace(/\s+/g, ' ').trim()).slice(0, 160);
+          const ec = typeof item.exitCode === 'number' ? item.exitCode : typeof item.exit_code === 'number' ? item.exit_code : null;
+          if (cmd) {
+            commands.push({ cmd, exitCode: ec });
+            pushRunEvent(runRec, 'cmd', `${cmd}${ec !== null ? ` (exit ${ec})` : ''}`);
+            if (runRec) runRec.commands = commands.slice(-15);
           }
-        } else if (msg.method === 'turn/completed') {
-          const turnErr = msg.params?.turn?.error?.message || msg.params?.error?.message;
-          if (turnErr) errors.push(maskSecrets(String(turnErr)).slice(0, 300));
-          const finalReply = replies.length > 0 ? replies[replies.length - 1] : lastReply;
-          const ok = !timedOut && !runRec?.cancelled && errors.length === 0;
-          done({
+        }
+      } else if (msg.method === 'thread/tokenUsage/updated' && msg.params?.tokenUsage) {
+        const u = msg.params.tokenUsage.last || msg.params.tokenUsage.total || msg.params.tokenUsage;
+        if (u && typeof u === 'object') {
+          usage = {
+            inputTokens: Number(u.inputTokens ?? u.input_tokens) || 0,
+            cachedInputTokens: Number(u.cachedInputTokens ?? u.cached_input_tokens) || 0,
+            outputTokens: Number(u.outputTokens ?? u.output_tokens) || 0,
+          };
+        }
+      } else if (msg.method === 'error' && msg.params) {
+        const em = msg.params.message || msg.params.error?.message;
+        if (em) {
+          const cleanErr = maskSecrets(String(em)).slice(0, 300);
+          errors.push(cleanErr);
+          pushRunEvent(runRec, 'error', cleanErr);
+        }
+      } else if (msg.method === 'turn/completed') {
+        const turnErr = msg.params?.turn?.error?.message || msg.params?.error?.message;
+        if (turnErr) errors.push(maskSecrets(String(turnErr)).slice(0, 300));
+        const finalReply = replies.length > 0 ? replies[replies.length - 1] : lastReply;
+        const ok = !timedOut && !runRec?.cancelled && errors.length === 0;
+        done(
+          {
             fallback: false,
             result: {
               ok,
@@ -739,57 +851,66 @@ function runCodexViaAppServer({
               error: ok ? null : errors.join(' | ') || 'Codex turn failed',
               codexAvailable: true,
               transport: 'app-server',
+              reusedAppServer: reused,
             },
-          });
-        }
+          },
+          ok
+        );
       }
-    });
+    };
 
-    child.on('error', (err) => {
-      if (turnStarted || initialized) {
-        done({
-          fallback: false,
-          result: makeFailResult(`Codex app-server error after start: ${maskSecrets(String(err?.message || err))}`, null),
-        });
-      } else {
-        done({ fallback: true });
-      }
-    });
-
-    child.on('close', (code) => {
+    conn.onFatal = (kind, err, code, savedStderr = '') => {
       if (settled) return;
-      const conflict = /active writer|thread-store conflict/i.test(stderr);
-      if (conflict && !turnStarted) {
-        done({ fallback: true, activeWriterConflict: true });
+      if (kind === 'error') {
+        if (turnStarted || conn.initialized) {
+          done(
+            {
+              fallback: false,
+              result: makeFailResult(`Codex app-server error after start: ${maskSecrets(String(err?.message || err))}`, null),
+            },
+            false
+          );
+        } else {
+          done({ fallback: true }, false);
+        }
         return;
       }
-      // Prevent silent double-execution if turn already started!
-      if (turnStarted || initialized) {
-        const reason = maskSecrets(stderr.trim()).slice(0, 260) || `exit code ${code ?? 'unknown'}`;
-        done({
-          fallback: false,
-          result: makeFailResult(`Codex app-server exited before turn completed (${reason})`, typeof code === 'number' ? code : 1),
-        });
-      } else {
-        done({ fallback: true, activeWriterConflict: conflict });
+      const conflict = /active writer|thread-store conflict/i.test(savedStderr);
+      if (conflict && !turnStarted) {
+        done({ fallback: true, activeWriterConflict: true }, false);
+        return;
       }
-    });
+      if (turnStarted || conn.initialized) {
+        const reason = maskSecrets(savedStderr.trim()).slice(0, 260) || `exit code ${code ?? 'unknown'}`;
+        done(
+          {
+            fallback: false,
+            result: makeFailResult(`Codex app-server exited before turn completed (${reason})`, typeof code === 'number' ? code : 1),
+          },
+          false
+        );
+      } else {
+        done({ fallback: true, activeWriterConflict: conflict }, false);
+      }
+    };
 
     (async () => {
       try {
-        const initRes = await callRpc(
-          'initialize',
-          {
-            clientInfo: { name: 'token-tracker', version: '2.0.0' },
-            capabilities: null,
-          },
-          10_000
-        );
-        if (!initRes || initRes.error) {
-          done({ fallback: true });
-          return;
+        if (!conn.initialized) {
+          const initRes = await conn.callRpc(
+            'initialize',
+            {
+              clientInfo: { name: 'token-tracker', version: '2.1.0' },
+              capabilities: null,
+            },
+            10_000
+          );
+          if (!initRes || initRes.error) {
+            done({ fallback: true }, false);
+            return;
+          }
+          conn.initialized = true;
         }
-        initialized = true;
 
         const baseThreadParams = {
           cwd: cleanCwd || process.cwd(),
@@ -799,17 +920,17 @@ function runCodexViaAppServer({
         if (cleanModel) baseThreadParams.model = cleanModel;
 
         if (mode === 'resume') {
-          const resRes = await callRpc('thread/resume', { threadId: cleanSession, ...baseThreadParams }, 15_000);
+          const resRes = await conn.callRpc('thread/resume', { threadId: cleanSession, ...baseThreadParams }, 15_000);
           if (resRes?.error) {
             const errTxt = String(resRes.error.message || JSON.stringify(resRes.error));
-            done({ fallback: true, activeWriterConflict: /active writer|thread-store conflict/i.test(errTxt) });
+            done({ fallback: true, activeWriterConflict: /active writer|thread-store conflict/i.test(errTxt) }, false);
             return;
           }
           threadId = resRes?.result?.thread?.id || cleanSession;
         } else {
-          const stRes = await callRpc('thread/start', { ...baseThreadParams, ephemeral: false }, 15_000);
+          const stRes = await conn.callRpc('thread/start', { ...baseThreadParams, ephemeral: false }, 15_000);
           if (stRes?.error || !stRes?.result?.thread?.id) {
-            done({ fallback: true });
+            done({ fallback: true }, false);
             return;
           }
           threadId = stRes.result.thread.id;
@@ -820,7 +941,7 @@ function runCodexViaAppServer({
         }
 
         turnStarted = true;
-        const turnRes = await callRpc(
+        const turnRes = await conn.callRpc(
           'turn/start',
           {
             threadId,
@@ -829,19 +950,25 @@ function runCodexViaAppServer({
           15_000
         );
         if (turnRes?.error) {
-          done({
-            fallback: false,
-            result: makeFailResult(maskSecrets(String(turnRes.error.message || JSON.stringify(turnRes.error))), 1),
-          });
+          done(
+            {
+              fallback: false,
+              result: makeFailResult(maskSecrets(String(turnRes.error.message || JSON.stringify(turnRes.error))), 1),
+            },
+            true
+          );
         }
       } catch (err) {
         if (turnStarted) {
-          done({
-            fallback: false,
-            result: makeFailResult(`Codex app-server RPC failed: ${maskSecrets(String(err?.message || err))}`, 1),
-          });
+          done(
+            {
+              fallback: false,
+              result: makeFailResult(`Codex app-server RPC failed: ${maskSecrets(String(err?.message || err))}`, 1),
+            },
+            false
+          );
         } else {
-          done({ fallback: true });
+          done({ fallback: true }, false);
         }
       }
     })();
@@ -934,31 +1061,54 @@ async function runCodexViaQueue({
     };
   }
 
-  // Poll read-only thread_history_*.sqlite until Codex Desktop finishes executing the queued turn
+  // Event-driven fs.watch on ~/.codex (thread_history_*.sqlite-wal) with 800ms safety fallback
   const deadline = t0 + Math.min(clampedTimeout, 180_000);
   let completedTurnId = null;
   let timedOut = false;
   if (DatabaseSync && histPath) {
-    while (Date.now() < deadline && !runRec?.cancelled) {
-      await new Promise((r) => setTimeout(r, 800));
-      let db = null;
-      try {
-        db = new DatabaseSync(histPath, { readOnly: true });
-        const rows = db
-          .prepare('SELECT turn_id, status FROM thread_turns WHERE thread_id = ? ORDER BY rollout_ordinal ASC')
-          .all(cleanSession);
-        if (rows.length > prevTurnCount) {
-          const newest = rows[rows.length - 1];
-          if (newest && newest.status && newest.status !== 'in_progress' && newest.status !== 'running') {
-            completedTurnId = newest.turn_id;
-            break;
-          }
+    let wakeResolver = null;
+    let watcher = null;
+    try {
+      watcher = watch(dirname(histPath), (_ev, fname) => {
+        if (!fname || String(fname).includes('thread_history')) {
+          const fn = wakeResolver;
+          wakeResolver = null;
+          if (fn) setTimeout(fn, 40);
         }
-      } catch {
-        // Ignore transient SQLite busy while Codex Desktop flushes WAL
-      } finally {
-        try { db?.close(); } catch {}
+      });
+    } catch {}
+    try {
+      while (Date.now() < deadline && !runRec?.cancelled) {
+        await new Promise((r) => {
+          wakeResolver = r;
+          setTimeout(() => {
+            if (wakeResolver === r) {
+              wakeResolver = null;
+              r();
+            }
+          }, 800);
+        });
+        let db = null;
+        try {
+          db = new DatabaseSync(histPath, { readOnly: true });
+          const rows = db
+            .prepare('SELECT turn_id, status FROM thread_turns WHERE thread_id = ? ORDER BY rollout_ordinal ASC')
+            .all(cleanSession);
+          if (rows.length > prevTurnCount) {
+            const newest = rows[rows.length - 1];
+            if (newest && newest.status && newest.status !== 'in_progress' && newest.status !== 'running') {
+              completedTurnId = newest.turn_id;
+              break;
+            }
+          }
+        } catch {
+          // Ignore transient SQLite busy while Codex Desktop flushes WAL
+        } finally {
+          try { db?.close(); } catch {}
+        }
       }
+    } finally {
+      try { watcher?.close(); } catch {}
     }
     if (!completedTurnId && !runRec?.cancelled) timedOut = true;
   }
@@ -1179,8 +1329,11 @@ export async function runCodexTask({
     const target = resolveSpawnTarget(cli.binPath);
     const finalize = async (res) => {
       let gitDiffStat = null;
+      let gitDiffPatch = null;
       if (res && res.ok && safeSandbox === 'workspace-write') {
-        gitDiffStat = await captureGitDiffStat(cleanCwd || res.cwd, env);
+        const diff = await captureGitDiff(cleanCwd || res.cwd, env);
+        gitDiffStat = diff.stat;
+        gitDiffPatch = diff.patch;
       }
       if (res && res.ok && res.sessionId && (cleanCwd || res.cwd)) {
         saveWorkspaceCodexBinding(cleanCwd || res.cwd, res.sessionId, { env });
@@ -1197,6 +1350,7 @@ export async function runCodexTask({
         ...res,
         runId: runRec.runId,
         ...(gitDiffStat ? { gitDiffStat } : {}),
+        ...(gitDiffPatch ? { gitDiffPatch } : {}),
         ...(reusedBinding ? { reusedBinding: true } : {}),
       };
     };
@@ -1371,6 +1525,9 @@ export function renderCodexRunMarkdown(res, lang = 'zh') {
     if (res.gitDiffStat) {
       lines.push('', '#### Git Diff 摘要', '```text', res.gitDiffStat, '```');
     }
+    if (res.gitDiffPatch) {
+      lines.push('', '#### 精简 Diff（≤8KB）', '```diff', res.gitDiffPatch, '```');
+    }
     if (res.reply) {
       lines.push('');
       lines.push('#### Codex 回复摘要');
@@ -1399,6 +1556,9 @@ export function renderCodexRunMarkdown(res, lang = 'zh') {
     }
     if (res.gitDiffStat) {
       lines.push('', '#### Git Diff Summary', '```text', res.gitDiffStat, '```');
+    }
+    if (res.gitDiffPatch) {
+      lines.push('', '#### Compact Diff (≤8KB)', '```diff', res.gitDiffPatch, '```');
     }
     if (res.reply) {
       lines.push('');

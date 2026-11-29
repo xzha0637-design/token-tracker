@@ -939,7 +939,18 @@ console.log(JSON.stringify({ type: 'item.completed', item: { type: 'agent_messag
   assert.equal(appSrvRes.ok, true);
   assert.equal(appSrvRes.transport, 'app-server');
   assert.equal(appSrvRes.sessionId, 'appsrv-thread-42');
+  assert.equal(appSrvRes.reusedAppServer, false);
   assert.ok(appSrvRes.runId && runnerMod.getCodexRunStatus(appSrvRes.runId)?.status === 'completed');
+
+  // Second consecutive app-server call must reuse the warm pooled connection (zero cold-start!)
+  const appSrvRes2 = await runnerMod.runCodexTask({
+    prompt: 'Ping warm app-server',
+    cwd: fakeHome,
+    newSession: true,
+    env: { ...env, CODEX_BIN: mockAppSrv },
+  });
+  assert.equal(appSrvRes2.ok, true);
+  assert.equal(appSrvRes2.reusedAppServer, true, 'Expected warm pooled app-server reuse on 2nd turn');
 
   const crashRes = await runnerMod.runCodexTask({
     prompt: 'Crash mid-turn',
