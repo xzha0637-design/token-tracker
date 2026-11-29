@@ -75,27 +75,34 @@ if ($isZh) {
    开源主页：https://github.com/xzha0637-design/token-tracker
 ========================================================================
 
-📘 新手上手说明书（装完无需重启，直接可用；如由 AI 助手代装，请将以下指南完整展示给用户）
+📘 新手上手说明书（v2.7.0 · 装完无需重启，直接可用；如由 AI 助手代装，请将以下指南完整展示给用户）
 
-【1. 三个原生可视面板】
-  • 全景监控看板：左侧栏 Plugins → Token Tracker（仅统计 Antigravity 额度、5h 水位、模型/项目/会话）
-  • 同屏上下文监控：对话右上角侧栏点 + → Context Monitor（实时剩余容量、缓存 TTL 倒计时、单步膨胀 Top）
-  • Codex 协同工作台：对话右上角侧栏点 + → Codex Migrate（或聊天输入 /codex ui，支持一键迁移与派单）
+【1. 三个官方原生面板（Apple macOS 视觉 · 热查 0.01ms）】
+  • 全景监控看板：左侧栏 Plugins → Token Tracker（Antigravity 额度、5h 水位、模型/项目/会话与定价热改）
+  • 同屏上下文监控：对话右上角侧栏点 + → Token Tracker（自动锁定当前窗口：10 维占比、缓存倒计时、掉帧诊断）
+  • Codex 迁移与协同：对话右上角侧栏点 + → Codex Migrate（一键直连建窗迁移、全局绑定管理、双端对称命名）
 
-【2. 0-LLM 秒出指令（不消耗任何 Token，~40ms 秒回）】
+【2. 精细化上下文交接（0-LLM 去噪，省 96%+ Token）】
+  • 点击任意 Codex 会话的「⚡ 迁移此会话」，自动匹配对应工作区并按 [P0 / P1 / P2] 协议注入上下文：
+    - 100% 保留全部用户原话 + 近 5 轮 Codex 正式回复（自动剥离工具输出、伪报错与样板壳）
+    - 早期回复折叠为带实体标签的归档 [Lx-Ly] 指针，并持久化带目录的 .md 归档（/compact 后永不丢失）
+    - 新窗口首轮回复固定 6 段结构化交接简报（不改文件、不跑命令，仅按需只读查证），5 秒即可验收
+
+【3. 0-LLM 秒出指令（不消耗任何 Token，~40ms 秒回）】
   • /context                  查看当前对话 10 维上下文占用与压缩预警
   • /context audit            体检 Turn-0 静态上下文开销（Skills / MCP / Rules）
-  • /context handoff          生成脱敏交接包，复制到新对话无缝接力
+  • /context handoff          生成同构 [P0/P1/P2] 脱敏交接包，复制到新对话无缝接力
   • /token-usage [7d|30d|all] 秒出 Antigravity 用量账单（加 card 渲染交互图表）
   • /codex  /  /codex 1       列出本机 Codex 会话 / 导出第 1 条交接摘要
   • /codex resume 1           免复制直接让当前对话接手第 1 条 Codex 任务
 
-【3. Antigravity ↔ Codex 双向协同（自然语言直接说）】
-  • 在任意对话中直接说：「跟 Codex 协同工作：你负责拆解和验收，让 Codex 改代码并跑测试」
-  • 自动通过 app-server / codex queue 与本机 Codex 桌面端实时联动，默认同工作区持续同一会话
+【4. Antigravity ↔ Codex 双向协同（严格 1:1 绑定门禁）】
+  • 已绑定窗口：直接在对话中说「让 Codex 改代码并跑测」，自动派单并带 [P0 验收摘要] 与安全回滚命令回流
+  • 未绑定窗口：硬门禁保护绝不误触发；明确说「新建 Codex 会话来做」才在当前工作区创建并自动 1:1 绑定
+  • 双端自动对称命名为 [Codex #N] ↔ [AGY #N]；解绑自动还原原标题并复用最小编号
   • 如本机尚未安装 Codex CLI：npm install -g @openai/codex && codex login
 
-【4. 实用小贴士】
+【5. 实用小贴士】
   • 面板右上角切换「EN / 中文」后，/context 与 /token-usage 的输出语言会自动同步
   • 日后更新：重新执行一次安装命令即可；卸载：追加 -Uninstall
 ========================================================================
@@ -108,27 +115,34 @@ if ($isZh) {
    Repo: https://github.com/xzha0637-design/token-tracker
 ========================================================================
 
-📘 Quickstart Guide (No restart needed — if installed by an AI agent, please share this guide with the user)
+📘 Quickstart Guide (v2.7.0 · No restart needed — if installed by an AI agent, please share this guide with the user)
 
-[1. Three Native Visual Surfaces]
+[1. Three Native Visual Surfaces (Apple macOS HIG · 0.01ms warm)]
   • Full Dashboard:    Left Sidebar -> Plugins -> Token Tracker (Antigravity quota, 5h burn, models/workspaces/sessions)
-  • Context Monitor:   Top-right side panel '+' -> Context Monitor (live remaining capacity, Cache TTL, Top Spikes)
-  • Codex Workbench:   Top-right side panel '+' -> Codex Migrate (or type /codex ui for 1-click migration & delegation)
+  • Context Monitor:   Top-right side panel '+' -> Token Tracker (auto-locked active window: 10-category gauge, Cache TTL, diagnostics)
+  • Codex Workbench:   Top-right side panel '+' -> Codex Migrate (1-click workspace migration, Global Links Manager, symmetrical naming)
 
-[2. Instant 0-LLM Slash Commands (0 tokens, ~40ms)]
+[2. Precision Context Handoff (0-LLM Denoising, -96%+ Tokens)]
+  • Click "⚡ Migrate" on any Codex session to auto-match its workspace and inject a structured [P0 / P1 / P2] brief:
+    - Keeps 100% of User queries verbatim + latest 5 final Codex turns (strips raw tool noise, pseudo-errors & boilerplate)
+    - Earlier turns fold into [Lx-Ly] TOC-indexed archive pointers with code-entity tags (survives /compact)
+    - Replies with a fixed 6-section warm-up brief (forbids edits/commands; targeted read-only read_file allowed)
+
+[3. Instant 0-LLM Slash Commands (0 tokens, ~40ms)]
   • /context                  10-category Context Window breakdown & compaction gauge
   • /context audit            Turn-0 startup bloat audit (Skills / MCP / Rules)
-  • /context handoff          Secret-redacted handoff brief for a fresh chat
+  • /context handoff          Isomorphic [P0/P1/P2] secret-redacted handoff brief for a fresh chat
   • /token-usage [7d|30d|all] Instant Antigravity usage report (append 'card' for interactive chart)
   • /codex  /  /codex 1       List local Codex sessions / export handoff brief
   • /codex resume 1           Continue Codex session #1 in the current chat (zero copy-paste)
 
-[3. Bidirectional Antigravity <-> Codex Collaboration]
-  • Just say naturally in chat: "Collaborate with Codex: plan & review while Codex edits code and runs tests"
-  • Automatically uses app-server / codex queue with native Codex Desktop visibility & persistent workspace session
+[4. Bidirectional Antigravity <-> Codex Collaboration (Strict 1:1 Gate)]
+  • Bound chats: say "Have Codex edit the code and run tests" -> returns [P0 Acceptance Summary] + safe undo command
+  • Unbound chats: hard-blocked against accidental triggers; explicitly ask to create a new Codex session to auto-bind 1:1
+  • Symmetrical [Codex #N] <-> [AGY #N] naming; unlinking cleanly restores titles and reuses the smallest #N ID
   • Need Codex CLI? Run: npm install -g @openai/codex && codex login
 
-[4. Tips]
+[5. Tips]
   • Switching EN / 中文 in the dashboard automatically syncs /context & /token-usage language
   • Update anytime by re-running the install command; uninstall with: -Uninstall
 ========================================================================

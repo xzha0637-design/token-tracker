@@ -86,15 +86,28 @@ git clone https://github.com/xzha0637-design/token-tracker.git ~/.gemini/config/
 
 ---
 
+## 🧠 Precision Context Engineering for Codex Migration (Zero Memory Tax)
+
+Migrating a long Codex session shouldn't dump megabytes of raw JSONL noise—nor should it rely on lossy, hallucination-prone summaries. Token Tracker implements a **0-LLM deterministic `[P0 / P1 / P2]` context protocol** that cuts **96%+** tokens vs. raw JSONL and **~64%** vs. full dialogue (turning a 2.3M-token Codex marathon into a crisp **~3K-token** handoff):
+
+| Layer | What Antigravity Sees | Engineering Guarantee |
+| :--- | :--- | :--- |
+| **`[P0 Must-Read]`** | Session Start + Recent Request Trajectory (last 3 turns), **live disk Git state** (branch drift ⚠️ + exact uncommitted files), created/modified files with **file-level disk drift warnings**, real build/test failures, and the **anti-compaction archive pointer**. | Highest-density objective ground truth at the top of the attention window; strips noisy `rg`/`grep`/`ls` pseudo-errors. |
+| **`[P1 Focused History]`** | **100% of User queries preserved verbatim** (client wrappers & expired clipboard paths stripped), **latest 5 final Codex turns** inline (pre-tool narration collapsed), earlier Codex turns folded into 1-line **`[Lx-Ly]` archive pointers + extracted code-entity tags**. | Zero loss of user intent or mid-course pivots; eliminates *Unknown Unknowns* while keeping the context razor-focused. |
+| **`[P2 On-Demand]`** | Clean build/test command index + raw Codex `.jsonl` path with tight **`read_file(StartLine=L, EndLine=L+3)`** guidance; paired with a **TOC-indexed persistent `.md` archive** that survives `/compact`. | O(1) lossless drill-down whenever exact stack traces or earlier turns are needed. |
+| **Structured Warm-Up** | Fixed **6-section handoff brief** (Goal & Focus / Completed / Files / Verification / Guarded Rejected Approaches / Stopping Point) — strictly forbids edits or commands while allowing targeted read-only `read_file` verification if a critical fact is missing. | 5-second human verification + durable anti-compaction anchor inside the new chat. |
+
+---
+
 ## 🤝 Antigravity ↔ Codex Bidirectional Workflow (Chat-First + Strict 1:1 Gate)
 
 1. **Native Sidecar + Auto Window Lock**: Powered by Antigravity's official `SidecarApp` + hot-swappable `worker_threads` backend, automatically reading `window.sidecar.conversationId` as you switch chats (zero disconnect on plugin updates).
 2. **Plan in Antigravity → Execute in Codex → Review in Chat**:
-   - **Strict Unbound Hard Gate**: Unbound Antigravity chats never trigger Codex unprompted. Only when you explicitly ask to create a new Codex session (`createNewAndBind: true`) does it spawn a new thread in your **active Antigravity workspace** and immediately 1:1 bind it.
-   - **Bound Chats (Tier-A Cadence)**: Discuss requirements and finalize the plan in Antigravity; once ready to implement or test, Antigravity dispatches via `send_to_codex` to the bound Codex thread and reviews the returned files, test output, and compact `git diff` directly in chat.
+   - **Strict Unbound Hard Gate**: Unbound Antigravity chats never trigger Codex unprompted. Only when you explicitly ask to create a new Codex session (`createNewAndBind: true`) does it spawn a new thread in your **active Antigravity workspace**, auto-syncs Antigravity workspace rules (`.antigravityrules`, `.agents/rules/*.md`), and immediately 1:1 binds it.
+   - **Bound Chats (Tier-A Cadence)**: Discuss requirements and finalize the plan in Antigravity; once ready to implement or test, Antigravity dispatches via `send_to_codex` (supporting `constraints` & `acceptanceCriteria`) and reviews the returned **`[P0 Acceptance Summary]`**, isolated net changes, and compact `git diff` directly in chat.
 3. **Official Symmetrical Two-Way Naming + Global Links Manager**:
-   - Every migration, manual bind, or chat-triggered new session automatically renames both sides via official APIs (`ConversationService/UpdateConversation` → **`[Codex #N]`**, Codex `thread/name/set` → **`[AGY #N]`**) and cleanly restores titles on unlink or 1:1 replacement.
-   - Click **`Manage Links (N) ▸`** to inspect both the current chat's link and all global Antigravity ↔ Codex pairings, tune periodic auto-sync intervals, switch views, or unlink in one click.
+   - Every migration, manual bind, or chat-triggered new session automatically renames both sides via official APIs (`ConversationService/UpdateConversation` → **`[Codex #N]`**, Codex `thread/name/set` → **`[AGY #N]`**). Unlinking thoroughly clears pair state, restores titles, allows clean re-migration, and reuses the smallest `#1, #2, ...` ID.
+   - Click **`Manage Links (N) ▸`** to inspect all global Antigravity ↔ Codex pairings, tune periodic auto-sync intervals, switch views, or unlink in one click.
 4. **3-Tier Self-Healing Transport + Live Run Monitor**: `codex app-server --stdio` (native Desktop-visible threads) → `codex queue` → `codex exec` fallback. While a dispatched task runs, a clean live progress bar with **`■ Stop`** automatically appears at the bottom of the Codex panel.
 
 <p align="center">
