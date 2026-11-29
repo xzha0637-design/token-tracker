@@ -6444,6 +6444,18 @@ export async function migrateCodexSessionsToAntigravity({
         pairId,
         syncedMessageCount: Array.isArray(detail.fullMessages) ? detail.fullMessages.length : 0,
       });
+      // Best-effort official Codex thread rename to `[AGY #N] <title>` via app-server RPC
+      try {
+        const runner = await import('./codex_runner.mjs');
+        const nextCodexTitle = runner.formatCodexPairTitle(s.title, pairId);
+        if (nextCodexTitle !== s.title) {
+          await runner.renameCodexThread({
+            threadId: s.rawId,
+            name: nextCodexTitle,
+            cwd: s.workspacePath || '',
+          });
+        }
+      } catch {}
       created.push({
         rawId: s.rawId,
         pairId,

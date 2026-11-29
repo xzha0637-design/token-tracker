@@ -1976,3 +1976,48 @@ export async function runCodexSecondOpinionReview({
   });
   return { ...res, reviewMode: true, baseRef: cleanRef || 'HEAD', gitDiffStat: diffStat || res.gitDiffStat || null };
 }
+
+export function formatCodexPairTitle(rawTitle, pairId = null) {
+  const clean = String(rawTitle || '')
+    .replace(/^\s*\[(?:AGY|Antigravity)\s*#?\d+\]\s*/i, '')
+    .trim();
+  const base = clean || 'Codex Session';
+  if (Number.isFinite(pairId) && pairId > 0) {
+    return `[AGY #${Math.floor(pairId)}] ${base}`.slice(0, 120);
+  }
+  return base.slice(0, 120);
+}
+
+/**
+ * Rename a Codex thread via the official `codex app-server --stdio` `thread/name/set` RPC.
+ * Never touches `~/.codex/*.sqlite` directly. Reuses the warm app-server pool when idle.
+ */
+export async function renameCodexThread({ threadId, name, cwd = '', env = process.env } = {}) {
+  const tid = String(threadId || '').trim().replace(/^(?:codex:|#)/i, '');
+  const cleanName = String(name || '').trim().slice(0, 120);
+  if (!tid || !cleanName) return { ok: false, error: 'threadId and name are required' };
+  const cli = await detectCodexCliAsync({ env });
+  if (!cli.available || !cli.binPath) return { ok: false, error: 'Codex CLI not available' };
+
+  const target = resolveSpawnTarget(cli.binPath);
+  const { conn } = acquireAppServerConn({ target, cleanCwd: cwd || process.cwd(), env });
+  let keepAlive = true;
+  try {
+    if (!conn.initialized) {
+      await conn.sendRpc(
+        'initialize',
+        { clientInfo: { name: 'token-tracker', title: 'Token Tracker', version: '2.3.6' } },
+        8_000
+      );
+      conn.child.stdin.write(JSON.stringify({ jsonrpc: '2.0', method: 'initialized', params: {} }) + '\n');
+      conn.initialized = true;
+    }
+    await conn.sendRpc('thread/name/set', { threadId: tid, name: cleanName }, 8_000);
+    return { ok: true, threadId: tid, name: cleanName };
+  } catch (err) {
+    keepAlive = false;
+    return { ok: false, threadId: tid, error: String(err?.message || err) };
+  } finally {
+    conn.release(keepAlive);
+  }
+}

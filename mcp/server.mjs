@@ -420,7 +420,7 @@ function compactStatsPayload(stats, { lightweight = false } = {}) {
   return out;
 }
 
-const SERVER_VERSION = '2.3.5';
+const SERVER_VERSION = '2.3.6';
 const server = new McpServer({
   name: 'token-tracker-dashboard',
   version: SERVER_VERSION,
@@ -1270,7 +1270,7 @@ registerAppTool(
     _meta: { ui: { visibility: ['app'] } },
   },
   async (args = {}) => {
-    const statsMod = await getStatsModule();
+    const [statsMod, runnerMod] = await Promise.all([getStatsModule(), getCodexRunnerModule()]);
     if (args.action === 'read_whoami') {
       let info = null;
       try {
@@ -1283,9 +1283,29 @@ registerAppTool(
       };
     }
     let result = null;
+    let renamed = null;
+    const preRich = await statsMod.listCodexSessionsRich({ limit: 80 });
+    const targetSession = (preRich.sessions || []).find(
+      (s) => String(s.rawId || '').toLowerCase() === String(args.codexId || '').toLowerCase()
+    );
     if (args.action === 'unbind') {
       const removed = statsMod.removeCodexPairLink({ agyConvId: args.agyConvId || '', codexId: args.codexId || '' });
       result = { ok: true, removed };
+      if (removed && targetSession) {
+        const afterRich = await statsMod.listCodexSessionsRich({ limit: 80 });
+        const afterSess = (afterRich.sessions || []).find(
+          (s) => String(s.rawId || '').toLowerCase() === String(args.codexId || '').toLowerCase()
+        );
+        const remainingPair = afterSess?.pairId || null;
+        const nextTitle = runnerMod.formatCodexPairTitle(targetSession.title, remainingPair);
+        if (nextTitle !== targetSession.title) {
+          renamed = await runnerMod.renameCodexThread({
+            threadId: targetSession.rawId,
+            name: nextTitle,
+            cwd: targetSession.workspacePath || '',
+          });
+        }
+      }
     } else {
       const linked = statsMod.ensureCodexPairLink({
         agyConvId: args.agyConvId || '',
@@ -1293,12 +1313,22 @@ registerAppTool(
         autoSyncMinutes: args.autoSyncMinutes === undefined ? undefined : args.autoSyncMinutes,
       });
       result = { ok: Boolean(linked), link: linked };
+      if (args.action === 'bind' && linked?.pairId && targetSession) {
+        const nextTitle = runnerMod.formatCodexPairTitle(targetSession.title, linked.pairId);
+        if (nextTitle !== targetSession.title) {
+          renamed = await runnerMod.renameCodexThread({
+            threadId: targetSession.rawId,
+            name: nextTitle,
+            cwd: targetSession.workspacePath || '',
+          });
+        }
+      }
     }
     const rich = await statsMod.listCodexSessionsRich({ limit: 80 });
     const links = args.agyConvId ? statsMod.listCodexLinksForConversation(args.agyConvId, rich.sessions || []) : [];
     return {
       content: [{ type: 'text', text: `ok (${args.action})` }],
-      structuredContent: { ...result, currentConvLinks: links },
+      structuredContent: { ...result, ...(renamed ? { renamed } : {}), currentConvLinks: links },
     };
   }
 );
