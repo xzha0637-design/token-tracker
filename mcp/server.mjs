@@ -420,7 +420,7 @@ function compactStatsPayload(stats, { lightweight = false } = {}) {
   return out;
 }
 
-const SERVER_VERSION = '2.3.0';
+const SERVER_VERSION = '2.3.1';
 const server = new McpServer({
   name: 'token-tracker-dashboard',
   version: SERVER_VERSION,
@@ -1201,6 +1201,7 @@ registerAppTool(
       'Extract only new messages added to a local Codex session since its last migration/sync watermark, so an already-migrated Antigravity conversation can stay in sync without re-sending full history.',
     inputSchema: {
       id: z.string().describe('Codex session ID, ID prefix, or #1..#60 index.'),
+      agyConvId: z.string().optional().describe('Optional Antigravity conversation ID for independent N:M sync watermark.'),
       sinceMessageCount: z.number().int().min(0).optional().describe('Optional explicit message index watermark override.'),
       updateWatermark: z.boolean().optional().describe('Advance the persisted sync watermark (default true).'),
       lang: z.enum(['zh', 'en']).optional(),
@@ -1210,6 +1211,7 @@ registerAppTool(
   async (args = {}) => {
     const statsMod = await getStatsModule();
     const res = await statsMod.getCodexSessionDelta(args.id || '1', {
+      agyConvId: args.agyConvId || '',
       sinceMessageCount: typeof args.sinceMessageCount === 'number' ? args.sinceMessageCount : null,
       updateWatermark: args.updateWatermark !== false,
       lang: args.lang || null,

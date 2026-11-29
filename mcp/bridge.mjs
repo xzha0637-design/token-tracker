@@ -263,9 +263,10 @@ async function mcpFetch(urlStr, init = {}) {
   if (u.pathname === '/api/codex/delta') {
     const id = u.searchParams.get('id') || '1';
     const lang = u.searchParams.get('lang') || undefined;
+    const agyConvId = u.searchParams.get('agyConvId') || undefined;
     const result = await app.callServerTool({
       name: 'sync_codex_delta',
-      arguments: { id, ...(lang ? { lang } : {}) },
+      arguments: { id, ...(lang ? { lang } : {}), ...(agyConvId ? { agyConvId } : {}) },
     });
     return { ok: !result?.isError, status: result?.isError ? 500 : 200, json: async () => result?.structuredContent || {} };
   }

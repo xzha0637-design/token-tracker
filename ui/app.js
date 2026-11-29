@@ -3686,7 +3686,7 @@
     }
     const gHint = $('codex-global-hint');
     if (gHint && data) {
-      const uiVer = '2.3.0';
+      const uiVer = '2.3.1';
       if (data.serverVersion !== uiVer) {
         gHint.classList.remove('hidden');
         gHint.textContent = T(
@@ -3935,15 +3935,33 @@
       view.querySelectorAll('[data-pair-pull]').forEach((b) => {
         b.addEventListener('click', async () => {
           const cid = b.dataset.pairPull;
-          const r = await fetch(`/api/codex/delta?id=${encodeURIComponent(cid)}&lang=${state.lang}`);
-          const d = await r.json();
-          if (!d.hasDelta) showCodexToast(d.deltaPrompt || T('暂无新增消息', 'No new messages'), true);
-          else if (window.__TOKEN_TRACKER_MCP__?.canSendMessage?.()) {
-            await window.__TOKEN_TRACKER_MCP__.sendMessage(d.deltaPrompt);
-            showCodexToast(T(`✓ 已同步 ${d.newMessageCount} 条新消息`, `✓ Synced ${d.newMessageCount} msgs`), true);
-          } else if (window.__TOKEN_TRACKER_MCP__?.copyText) {
-            await window.__TOKEN_TRACKER_MCP__.copyText(d.deltaPrompt);
-            showCodexToast(T(`✓ 已复制 ${d.newMessageCount} 条增量消息`, `✓ Copied ${d.newMessageCount} msgs`), true);
+          const orig = b.textContent;
+          b.disabled = true;
+          b.textContent = T('同步中…', 'Syncing…');
+          try {
+            const fetcher = window.sidecar?.fetch || fetch;
+            const q = new URLSearchParams({ id: cid, lang: state.lang });
+            if (convId) q.set('agyConvId', convId);
+            const r = await fetcher(`/api/codex/delta?${q.toString()}`);
+            const d = await r.json();
+            if (!r.ok || d?.error) {
+              showCodexToast(d?.error || `HTTP ${r.status}`, false);
+            } else if (!d.hasDelta) {
+              showCodexToast(d.deltaPrompt || T('暂无新增消息', 'No new messages'), true);
+            } else if (window.__TOKEN_TRACKER_MCP__?.canSendMessage?.()) {
+              await window.__TOKEN_TRACKER_MCP__.sendMessage(d.deltaPrompt);
+              showCodexToast(T(`✓ 已同步 ${d.newMessageCount} 条新消息到对话！`, `✓ Synced ${d.newMessageCount} msgs!`), true);
+              fetchCodexSessions({ force: true });
+            } else if (window.__TOKEN_TRACKER_MCP__?.copyText) {
+              await window.__TOKEN_TRACKER_MCP__.copyText(d.deltaPrompt);
+              showCodexToast(T(`✓ 已复制 ${d.newMessageCount} 条增量消息，粘贴到对话即可同步！`, `✓ Copied ${d.newMessageCount} msgs!`), true);
+              fetchCodexSessions({ force: true });
+            }
+          } catch (err) {
+            showCodexToast(String(err?.message || err), false);
+          } finally {
+            b.disabled = false;
+            b.textContent = orig;
           }
         });
       });
@@ -4227,9 +4245,15 @@
     const btn = $('btn-codex-delta');
     if (btn) btn.disabled = true;
     try {
-      const r = await fetch(`/api/codex/delta?id=${encodeURIComponent(state.codexSelectedId)}&lang=${state.lang}`);
+      const fetcher = window.sidecar?.fetch || fetch;
+      const q = new URLSearchParams({ id: state.codexSelectedId, lang: state.lang });
+      const activeAgyId = state.codexTargetAgyConvId || state.codexData?.currentConvId || '';
+      if (activeAgyId) q.set('agyConvId', activeAgyId);
+      const r = await fetcher(`/api/codex/delta?${q.toString()}`);
       const data = await r.json();
-      if (!data.found) {
+      if (!r.ok || data?.error) {
+        showCodexToast(data?.error || `HTTP ${r.status}`, false);
+      } else if (!data.found) {
         showCodexToast(data.error || T('未找到该 Codex 会话', 'Codex session not found'), false);
       } else if (!data.hasDelta) {
         showCodexToast(data.deltaPrompt || T('暂无新增对话需要同步', 'No new messages since last sync'), true);
@@ -4264,7 +4288,8 @@
       resBox.innerHTML = `<div class="codex-send-loading">${T('Codex 正在只读审查当前 git 改动（P0/P1/P2）…', 'Codex is reviewing current git diff (read-only)…')}</div>`;
     }
     try {
-      const r = await fetch('/api/codex/review', {
+      const fetcher = window.sidecar?.fetch || fetch;
+      const r = await fetcher('/api/codex/review', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ cwd, lang: state.lang }),
