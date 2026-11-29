@@ -66,11 +66,80 @@ fi
 echo "▸ Running self-check..."
 node "$INSTALL_DIR/scripts/token_stats.mjs" --audit --lang en >/dev/null
 
+IS_ZH=0
+LOCALE_HINT="${TOKEN_TRACKER_LANG:-${LC_ALL:-${LANG:-}}}"
+if [ -z "$LOCALE_HINT" ] && command -v defaults >/dev/null 2>&1; then
+  LOCALE_HINT=$(defaults read -g AppleLocale 2>/dev/null || true)
+fi
+case "$LOCALE_HINT" in
+  zh*|ZH*) IS_ZH=1 ;;
+esac
+
 echo ""
-echo "✅ Token Tracker installed successfully at:"
-echo "   $INSTALL_DIR"
-echo ""
-echo "Next steps:"
-echo "  1. Open Antigravity → Left Sidebar → Plugins → Token Tracker (or toggle ON in Customizations)."
-echo "  2. In any chat, type /context (instant 0-LLM local report) or /context card (interactive SVG)."
-echo "  3. Click '+' → Context Monitor in the right side panel to pin a live monitor beside Chat."
+if [ "$IS_ZH" -eq 1 ]; then
+cat <<EOF
+========================================================================
+✅ Token Tracker for Antigravity 安装成功！
+   安装路径：$INSTALL_DIR
+   开源主页：https://github.com/xzha0637-design/token-tracker
+========================================================================
+
+📘 新手上手说明书（装完无需重启，直接可用；如由 AI 助手代装，请将以下指南完整展示给用户）
+
+【1. 三个原生可视面板】
+  • 全景监控看板：左侧栏 Plugins → Token Tracker（仅统计 Antigravity 额度、5h 水位、模型/项目/会话）
+  • 同屏上下文监控：对话右上角侧栏点 + → Context Monitor（实时剩余容量、缓存 TTL 倒计时、单步膨胀 Top）
+  • Codex 协同工作台：对话右上角侧栏点 + → Codex Migrate（或聊天输入 /codex ui，支持一键迁移与派单）
+
+【2. 0-LLM 秒出指令（不消耗任何 Token，~40ms 秒回）】
+  • /context                  查看当前对话 10 维上下文占用与压缩预警
+  • /context audit            体检 Turn-0 静态上下文开销（Skills / MCP / Rules）
+  • /context handoff          生成脱敏交接包，复制到新对话无缝接力
+  • /token-usage [7d|30d|all] 秒出 Antigravity 用量账单（加 card 渲染交互图表）
+  • /codex  /  /codex 1       列出本机 Codex 会话 / 导出第 1 条交接摘要
+  • /codex resume 1           免复制直接让当前对话接手第 1 条 Codex 任务
+
+【3. Antigravity ↔ Codex 双向协同（自然语言直接说）】
+  • 在任意对话中直接说：「跟 Codex 协同工作：你负责拆解和验收，让 Codex 改代码并跑测试」
+  • 自动通过 app-server / codex queue 与本机 Codex 桌面端实时联动，默认同工作区持续同一会话
+  • 如本机尚未安装 Codex CLI：npm install -g @openai/codex && codex login
+
+【4. 实用小贴士】
+  • 面板右上角切换「EN / 中文」后，/context 与 /token-usage 的输出语言会自动同步
+  • 日后更新：重新执行一次安装命令即可；卸载：加 -s -- --uninstall
+========================================================================
+EOF
+else
+cat <<EOF
+========================================================================
+✅ Token Tracker for Antigravity installed successfully!
+   Path: $INSTALL_DIR
+   Repo: https://github.com/xzha0637-design/token-tracker
+========================================================================
+
+📘 Quickstart Guide (No restart needed — if installed by an AI agent, please share this guide with the user)
+
+[1. Three Native Visual Surfaces]
+  • Full Dashboard:    Left Sidebar → Plugins → Token Tracker (Antigravity quota, 5h burn, models/workspaces/sessions)
+  • Context Monitor:   Top-right side panel '+' → Context Monitor (live remaining capacity, Cache TTL, Top Spikes)
+  • Codex Workbench:   Top-right side panel '+' → Codex Migrate (or type /codex ui for 1-click migration & delegation)
+
+[2. Instant 0-LLM Slash Commands (0 tokens, ~40ms)]
+  • /context                  10-category Context Window breakdown & compaction gauge
+  • /context audit            Turn-0 startup bloat audit (Skills / MCP / Rules)
+  • /context handoff          Secret-redacted handoff brief for a fresh chat
+  • /token-usage [7d|30d|all] Instant Antigravity usage report (append 'card' for interactive chart)
+  • /codex  /  /codex 1       List local Codex sessions / export handoff brief
+  • /codex resume 1           Continue Codex session #1 in the current chat (zero copy-paste)
+
+[3. Bidirectional Antigravity ↔ Codex Collaboration]
+  • Just say naturally in chat: "Collaborate with Codex: plan & review while Codex edits code and runs tests"
+  • Automatically uses app-server / codex queue with native Codex Desktop visibility & persistent workspace session
+  • Need Codex CLI? Run: npm install -g @openai/codex && codex login
+
+[4. Tips]
+  • Switching EN / 中文 in the dashboard automatically syncs /context & /token-usage language
+  • Update anytime by re-running the install command; uninstall with: -s -- --uninstall
+========================================================================
+EOF
+fi

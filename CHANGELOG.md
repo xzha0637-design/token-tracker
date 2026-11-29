@@ -2,6 +2,11 @@
 
 All notable changes to **Token Tracker for Antigravity** are documented in this file.
 
+## [2.1.3] - 2026-11-29
+
+### Improved (First-Run Onboarding)
+- **Built-in Quickstart Manual in Installers (`install.sh` & `install.ps1`)**: Automatically prints a complete, locale-aware (ZH/EN) Quickstart Guide covering all 3 native UI surfaces, 0-LLM slash commands, bidirectional Codex collaboration, and language sync right after installation—so when users paste the install snippet into their AI agent, the agent immediately presents the full usage guide in chat.
+
 ## [2.1.2] - 2026-11-29
 
 ### Improved (Zero Permanent Rule Overhead)
