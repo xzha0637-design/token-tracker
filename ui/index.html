@@ -280,13 +280,10 @@
                   </optgroup>
                 </select>
               </label>
-              <select id="codex-autosync-select" class="codex-model-sel" aria-label="全局默认定期自动同步" title="所有已绑定对话的默认定期同步间隔（可在单个对话绑定页单独覆盖）">
-                <option value="0">默认同步: 关</option>
-                <option value="5">默认同步: 5m</option>
-                <option value="15">默认同步: 15m</option>
-                <option value="30">默认同步: 30m</option>
-                <option value="60">默认同步: 60m</option>
-              </select>
+              <button type="button" id="codex-autosync-toggle" class="codex-collab-switch" role="switch" aria-checked="false" title="开启后，在已绑定对话中发送消息时会自动检查 Codex 侧是否有新增进展">
+                <span class="codex-switch-track"><span class="codex-switch-thumb"></span></span>
+                <span id="codex-autosync-toggle-lbl">发消息时自动检查增量</span>
+              </button>
             </div>
             <div id="codex-pair-bar" class="codex-pair-bar hidden"></div>
           </div>

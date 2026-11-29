@@ -3703,14 +3703,15 @@
     }
     const cliHint = $('codex-cli-hint');
     const topCodexBtn = $('btn-codex-workbench');
-    const autoSyncSel = $('codex-autosync-select');
-    if (autoSyncSel) {
-      const mins = Number(data?.codexAutoSyncMinutes || 0);
-      for (const opt of autoSyncSel.options) {
-        const v = Number(opt.value);
-        opt.textContent = v === 0 ? T('默认同步: 关', 'Default Sync: Off') : T(`默认同步: ${v}m`, `Default Sync: ${v}m`);
-      }
-      autoSyncSel.value = String([0, 5, 15, 30, 60].includes(mins) ? mins : 0);
+    const autoSyncToggle = $('codex-autosync-toggle');
+    const autoSyncLbl = $('codex-autosync-toggle-lbl');
+    const autoSyncOn = Number(data?.codexAutoSyncMinutes || 0) > 0;
+    if (autoSyncToggle) {
+      autoSyncToggle.classList.toggle('on', autoSyncOn);
+      autoSyncToggle.setAttribute('aria-checked', autoSyncOn ? 'true' : 'false');
+    }
+    if (autoSyncLbl) {
+      autoSyncLbl.textContent = T('发消息时自动检查增量', 'Auto-check delta on send');
     }
     const collabEnabled = data?.codexCollabEnabled !== false;
     const collabToggle = $('codex-collab-toggle');
@@ -4041,37 +4042,19 @@
     }
 
     if (view && open) {
-      const globalMins = Number(data?.codexAutoSyncMinutes || 0);
-      const globalLbl = globalMins > 0 ? `${globalMins}m` : T('关', 'Off');
       const cards = links
         .map((l) => {
-          const curVal = l.autoSyncMinutes === null || l.autoSyncMinutes === undefined ? 'global' : String(l.autoSyncMinutes);
-          const opts = [
-            ['global', T(`跟随默认 (${globalLbl})`, `Default (${globalLbl})`)],
-            ['0', T('本对话关闭', 'Off (this chat)')],
-            ['1', T('每 1 分钟（近实时）', 'Every 1m (near real-time)')],
-            ['5', T('每 5 分钟', 'Every 5m')],
-            ['15', T('每 15 分钟', 'Every 15m')],
-            ['60', T('每 60 分钟', 'Every 60m')],
-            ['1440', T('每 24 小时（每天）', 'Every 24h (daily)')],
-          ]
-            .map(([v, txt]) => `<option value="${v}"${curVal === v ? ' selected' : ''}>${txt}</option>`)
-            .join('');
           return `<div class="codex-pair-item">
             <div class="codex-pair-item-top">
-              <div><span class="codex-pill migrated">[Codex #${l.pairId || '?'}]</span> <strong>${escapeHtml(l.title)}</strong>${l.workspaceName ? ` <span class="codex-pill">📁 ${escapeHtml(l.workspaceName)}</span>` : ''}</div>
-              <span style="font-size:11px;color:var(--text-muted)">${l.syncedMessageCount != null ? T(`已同步 ${l.syncedMessageCount} 条消息`, `Synced ${l.syncedMessageCount} msgs`) : l.legacyMigrated ? T('历史迁移会话', 'Legacy migrated') : ''}</span>
+              <div><span class="codex-pill migrated">[Codex #${l.pairId || '?'}]</span> <strong>${escapeHtml(l.title)}</strong>${l.workspaceName ? ` <span class="codex-pill">${escapeHtml(l.workspaceName)}</span>` : ''}</div>
+              <span style="font-size:11.5px;color:var(--tt-fg-muted)">${l.syncedMessageCount != null ? T(`已同步 ${l.syncedMessageCount} 条消息`, `Synced ${l.syncedMessageCount} msgs`) : l.legacyMigrated ? T('历史迁移会话', 'Legacy migrated') : ''}</span>
             </div>
             <div class="codex-pair-item-ctrls">
-              <label style="display:flex;align-items:center;gap:6px;font-size:12px">
-                <span>${T('本对话自动同步', 'Auto-Sync')}</span>
-                <select class="codex-model-sel" data-pair-sync="${escapeHtml(l.codexId)}">${opts}</select>
-              </label>
               <div style="display:flex;gap:6px;flex-wrap:wrap">
                 <button type="button" class="icon-btn text-btn" data-pair-pull-full="${escapeHtml(l.codexId)}" title="${T('将完整 [P0/P1/P2] 交接上下文发到当前 Antigravity 对话窗', 'Send full [P0/P1/P2] handoff context to current Antigravity chat')}">${T('同步历史上下文', 'Sync Full Context')}</button>
-                <button type="button" class="icon-btn text-btn" data-pair-pull="${escapeHtml(l.codexId)}">↻ ${T('增量同步', 'Sync Delta')}</button>
+                <button type="button" class="icon-btn text-btn" data-pair-pull="${escapeHtml(l.codexId)}">${T('同步新增', 'Sync Delta')}</button>
                 <button type="button" class="icon-btn text-btn" data-pair-jump="${escapeHtml(l.codexId)}">${T('在列表中查看', 'Show in List')}</button>
-                <button type="button" class="icon-btn text-btn btn-danger-ghost" data-pair-unbind="${escapeHtml(l.codexId)}">✕ ${T('解绑', 'Unlink')}</button>
+                <button type="button" class="icon-btn text-btn btn-danger-ghost" data-pair-unbind="${escapeHtml(l.codexId)}">${T('解绑', 'Unlink')}</button>
               </div>
             </div>
           </div>`;
@@ -4080,25 +4063,11 @@
       const canNativeJump = Boolean(
         window.sidecar?.ui?.toggleConversation || window.__TOKEN_TRACKER_MCP__?.canOpenConversation?.()
       );
-      const buildSyncOpts = (autoSyncMinutes) => {
-        const curVal = autoSyncMinutes === null || autoSyncMinutes === undefined ? 'global' : String(autoSyncMinutes);
-        return [
-          ['global', T(`默认 (${globalLbl})`, `Default (${globalLbl})`)],
-          ['0', T('关', 'Off')],
-          ['1', '1m'],
-          ['5', '5m'],
-          ['15', '15m'],
-          ['60', '60m'],
-          ['1440', '24h'],
-        ]
-          .map(([v, txt]) => `<option value="${v}"${curVal === v ? ' selected' : ''}>${txt}</option>`)
-          .join('');
-      };
       const allRowsHtml = allLinks
         .map((row) => {
           const isCur = row.agyConvId === convId;
           const kindLbl = row.kind === 'migrated' ? T('迁移', 'Migrated') : T('绑定', 'Linked');
-          const openLabel = canNativeJump ? `↗ ${T('跳转', 'Open')}` : T('查看配对', 'Inspect');
+          const openLabel = canNativeJump ? `${T('跳转', 'Open')} ↗` : T('查看配对', 'Inspect');
           const openTitle = canNativeJump
             ? T('跳转到此 Antigravity 对话窗口', 'Jump to this Antigravity chat')
             : T('切换工作台查看该配对的 Antigravity 与 Codex 详情', 'Inspect this paired Antigravity & Codex session');
@@ -4112,15 +4081,14 @@
                 <span class="codex-pill migrated">${pairBadge}</span>
               </div>
               <div class="codex-all-link-sub">
-                <span style="font-family:ui-monospace,SFMono-Regular,monospace;font-size:10.5px;color:var(--tt-fg-muted)" title="${escapeHtml(row.agyTitle || '')}">${escapeHtml(row.agyConvId.slice(0, 8))}</span>
+                <span style="font-family:ui-monospace,SFMono-Regular,monospace;font-size:11px;color:var(--tt-fg-muted)" title="${escapeHtml(row.agyTitle || '')}">${escapeHtml(row.agyConvId.slice(0, 8))}</span>
                 <span class="codex-pill">${kindLbl}</span>
                 ${row.workspaceName ? `<span class="codex-pill">${escapeHtml(row.workspaceName)}</span>` : ''}
               </div>
             </div>
             <div class="codex-all-link-actions">
-              <select class="codex-model-sel" data-all-sync="${escapeHtml(row.codexId)}" data-all-agy="${escapeHtml(row.agyConvId)}" title="${T('该配对的自动同步频率', 'Auto-sync interval for this pair')}">${buildSyncOpts(row.autoSyncMinutes)}</select>
               ${!isCur ? `<button type="button" class="icon-btn text-btn" data-all-open="${escapeHtml(row.agyConvId)}" data-all-codex="${escapeHtml(row.codexId)}" title="${openTitle}">${openLabel}</button>` : ''}
-              <button type="button" class="icon-btn text-btn btn-danger-ghost" data-all-unbind="${escapeHtml(row.codexId)}" data-all-agy="${escapeHtml(row.agyConvId)}">✕ ${T('解绑', 'Unlink')}</button>
+              <button type="button" class="icon-btn text-btn btn-danger-ghost" data-all-unbind="${escapeHtml(row.codexId)}" data-all-agy="${escapeHtml(row.agyConvId)}">${T('解绑', 'Unlink')}</button>
             </div>
           </div>`;
         })
@@ -4131,27 +4099,19 @@
             <button type="button" class="icon-btn text-btn" id="btn-pair-back">← ${T('返回会话列表', 'Back to Sessions')}</button>
             <strong>${T('绑定与迁移管理', 'Codex Link & Migration Manager')}</strong>
           </div>
-          <span style="font-size:11px;color:var(--tt-fg-muted);max-width:260px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${escapeHtml(convTitle)} (${escapeHtml(convId.slice(0, 8))})">${T('当前窗口', 'Active')}: ${escapeHtml(convTitle)} (<code>${escapeHtml(convId.slice(0, 8))}</code>)</span>
+          <span style="font-size:11.5px;color:var(--tt-fg-muted);max-width:260px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${escapeHtml(convTitle)} (${escapeHtml(convId.slice(0, 8))})">${T('当前窗口', 'Active')}: ${escapeHtml(convTitle)} (<code>${escapeHtml(convId.slice(0, 8))}</code>)</span>
         </div>
         ${cards || `<div class="codex-pair-empty-inline">${T('当前 Antigravity 窗口尚未绑定 Codex 会话', 'Current Antigravity chat is not linked to a Codex session')}</div>`}
         <div class="codex-all-links-section">
           <div class="codex-all-links-head">
             <strong>${T(`全部绑定与迁移关系 (${allLinks.length})`, `All Linked & Migrated Pairs (${allLinks.length})`)}</strong>
-            <span style="font-size:11px;color:var(--text-muted)">${T('1:1 配对 · 可直接跳窗、调整同步频率或解绑', '1:1 pairs · jump, tune sync, or unlink')}</span>
+            <span style="font-size:11.5px;color:var(--tt-fg-muted)">${T('1:1 配对 · 可直接跳窗或解绑', '1:1 pairs · jump or unlink')}</span>
           </div>
           ${allRowsHtml || `<div class="empty-state">${T('暂无任何绑定或迁移记录', 'No linked or migrated sessions yet')}</div>`}
         </div>`;
       $('btn-pair-back')?.addEventListener('click', () => {
         state.codexPairViewOpen = false;
         renderCodexPairUi(state.codexData);
-      });
-      view.querySelectorAll('[data-pair-sync]').forEach((sel) => {
-        sel.addEventListener('change', async () => {
-          const cid = sel.dataset.pairSync;
-          const v = sel.value === 'global' ? null : Number(sel.value);
-          await callCodexLinkApi({ action: 'update', agyConvId: convId, codexId: cid, autoSyncMinutes: v });
-          showCodexToast(T('✓ 已保存本对话专属同步频率', '✓ Saved per-chat sync interval'), true);
-        });
       });
       view.querySelectorAll('[data-pair-pull]').forEach((b) => {
         b.addEventListener('click', async () => {
@@ -4226,15 +4186,6 @@
         b.addEventListener('click', async () => {
           await callCodexLinkApi({ action: 'unbind', agyConvId: convId, codexId: b.dataset.pairUnbind });
           showCodexToast(T('✓ 已解除绑定', '✓ Unlinked'), true);
-        });
-      });
-      view.querySelectorAll('[data-all-sync]').forEach((sel) => {
-        sel.addEventListener('change', async () => {
-          const cid = sel.dataset.allSync;
-          const aid = sel.dataset.allAgy;
-          const v = sel.value === 'global' ? null : Number(sel.value);
-          await callCodexLinkApi({ action: 'update', agyConvId: aid, codexId: cid, autoSyncMinutes: v });
-          showCodexToast(T('✓ 已更新该配对的自动同步频率', '✓ Updated pair auto-sync interval'), true);
         });
       });
       view.querySelectorAll('[data-all-open]').forEach((b) => {
@@ -4803,9 +4754,11 @@
     } catch {}
   });
 
-  $('codex-autosync-select')?.addEventListener('change', async (ev) => {
-    const mins = Math.max(0, Math.floor(Number(ev.target.value) || 0));
+  $('codex-autosync-toggle')?.addEventListener('click', async () => {
+    const curOn = Number(state.codexData?.codexAutoSyncMinutes || 0) > 0;
+    const mins = curOn ? 0 : 1;
     if (state.codexData) state.codexData.codexAutoSyncMinutes = mins;
+    renderCodexWorkbench();
     try {
       const fetcher = window.sidecar?.fetch || fetch;
       await fetcher('/api/prefs', {
@@ -4815,8 +4768,8 @@
       });
       showCodexToast(
         mins > 0
-          ? T(`✓ 已开启定期增量同步（每 ${mins} 分钟检查一次，仅补充上下文不干活）`, `✓ Periodic auto-sync enabled (every ${mins}m, context-only)`)
-          : T('✓ 已关闭定期增量同步', '✓ Periodic auto-sync disabled'),
+          ? T('✓ 已开启：在已绑定对话发消息时自动检查 Codex 新增进展', '✓ Enabled: auto-check Codex delta when sending messages in bound chats')
+          : T('✓ 已关闭发消息时自动检查增量', '✓ Auto-check Codex delta disabled'),
         true
       );
     } catch {}
