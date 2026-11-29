@@ -5816,6 +5816,10 @@ export async function generateCodexHandoffBrief(target = '1', langOpt = null) {
   const cmdsList = recentCommands.slice(-6);
   const errsList = recentErrors.slice(-3);
   const gitLive = meta.workspacePath ? inspectWorkspaceGitState(meta.workspacePath) : null;
+  const persistentArchivePath =
+    Array.isArray(detail.fullMessages) && detail.fullMessages.length > 0
+      ? writeExternalizedCodexTranscript(detail, lang)
+      : '';
 
   const lines = [];
   if (lang === 'en') {
@@ -5830,6 +5834,11 @@ export async function generateCodexHandoffBrief(target = '1', langOpt = null) {
     lines.push(
       `- **Source Model**: ${meta.modelDisplayName} · **Cumulative Tokens**: ${fmtShort(meta.tokensUsed)} · **Turns**: ${detail.turnCount}${compactionCount ? ` · **Compactions**: ${compactionCount}` : ''}`
     );
+    if (persistentArchivePath) {
+      lines.push(
+        `- **Persistent Handoff Archive (Anti-Compaction)**: \`${persistentArchivePath}\` _(TOC-indexed; survives \`/compact\`)_`
+      );
+    }
     if (meta.rolloutPath) {
       lines.push(
         `- **Raw Codex Transcript**: \`${meta.rolloutPath}\` _(use \`read_file(StartLine, EndLine)\` with the \`[jsonl Lx-Ly]\` anchors below for O(1) lookup without scanning the whole file)_`
@@ -5897,6 +5906,11 @@ export async function generateCodexHandoffBrief(target = '1', langOpt = null) {
     lines.push(
       `- **原模型**：${meta.modelDisplayName} · **累计 Token**：${fmtShort(meta.tokensUsed)} · **轮次**：${detail.turnCount}${compactionCount ? ` · **压缩**：${compactionCount} 次` : ''}`
     );
+    if (persistentArchivePath) {
+      lines.push(
+        `- **持久化交接归档（抗压缩外存）**：\`${persistentArchivePath}\` _（顶部含行号目录，\`/compact\` 后仍可按需回溯）_`
+      );
+    }
     if (meta.rolloutPath) {
       lines.push(
         `- **Codex 原始轨迹文件**：\`${meta.rolloutPath}\` _（按需配合下方 \`[jsonl Lx-Ly]\` 行号锚点直接 \`read_file(StartLine, EndLine)\` 精准读取，无需扫描整份文件）_`
@@ -6256,7 +6270,7 @@ export function writeExternalizedCodexTranscript(detail, langOpt = null) {
     mkdirSync(dir, { recursive: true });
     const safeId = String(meta.rawId).replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 48) || 'codex';
     const outPath = join(dir, `${safeId}.md`);
-    const lines = [
+    const headerLines = [
       `# ${meta.title || safeId}`,
       '',
       `- **Codex ID**: \`${meta.rawId}\``,
@@ -6265,23 +6279,48 @@ export function writeExternalizedCodexTranscript(detail, langOpt = null) {
       ...(meta.rolloutPath ? [`- **Raw JSONL**: \`${meta.rolloutPath}\``] : []),
       '',
     ];
+    const preBodyLines = [];
     if (Array.isArray(detail.compactionSummaries) && detail.compactionSummaries.length > 0) {
-      lines.push(isEn ? '## Codex Native Compaction Summaries' : '## Codex 原生压缩摘要');
+      preBodyLines.push(isEn ? '## Codex Native Compaction Summaries' : '## Codex 原生压缩摘要');
       detail.compactionSummaries.forEach((s, idx) => {
-        lines.push(`### Compaction #${idx + 1}`);
-        lines.push(s);
-        lines.push('');
+        preBodyLines.push(`### Compaction #${idx + 1}`);
+        for (const sl of String(s).split('\n')) preBodyLines.push(sl);
+        preBodyLines.push('');
       });
     }
-    lines.push(isEn ? `## Complete Transcript (${fullMessages.length} messages)` : `## 完整对话原文（共 ${fullMessages.length} 条）`);
+    preBodyLines.push(
+      isEn ? `## Complete Transcript (${fullMessages.length} messages)` : `## 完整对话原文（共 ${fullMessages.length} 条）`
+    );
+
+    const tocHeader = isEn
+      ? '## Message Index (TOC — read lines 1–40 first, then read_file by [Lx-Ly])'
+      : '## 消息行号目录（TOC — 先读前 40 行，再按 [Lx-Ly] 精准 read_file）';
+    const tocLineCount = 1 + fullMessages.length + 1;
+    const baseLineOffset = headerLines.length + tocLineCount + preBodyLines.length;
+
+    const tocLines = [tocHeader];
+    const bodyLines = [];
     for (let i = 0; i < fullMessages.length; i++) {
       const m = fullMessages[i];
       const roleLabel = m.role === 'user' ? (isEn ? 'User' : '用户') : 'Codex';
-      lines.push(`### #${i + 1} · ${roleLabel}`);
-      lines.push(m.text);
-      lines.push('');
+      const jsonlTag = m?.jsonlEndLine
+        ? m.jsonlStartLine && m.jsonlStartLine !== m.jsonlEndLine
+          ? ` \`[jsonl L${m.jsonlStartLine}-L${m.jsonlEndLine}]\``
+          : ` \`[jsonl L${m.jsonlEndLine}]\``
+        : '';
+      const startLine = baseLineOffset + bodyLines.length + 1;
+      bodyLines.push(`### #${i + 1} · ${roleLabel}${jsonlTag}`);
+      const textLines = String(m.text || '').split('\n');
+      for (const tl of textLines) bodyLines.push(tl);
+      const endLine = baseLineOffset + bodyLines.length;
+      bodyLines.push('');
+      const preview = String(m.text || '').replace(/\s+/g, ' ').trim().slice(0, 72);
+      const suffix = String(m.text || '').trim().length > 72 ? '…' : '';
+      tocLines.push(`- #${i + 1} · ${roleLabel} \`[L${startLine}-L${endLine}]\`${jsonlTag}: ${preview}${suffix}`);
     }
-    atomicWriteText(outPath, lines.join('\n'));
+    tocLines.push('');
+
+    atomicWriteText(outPath, [...headerLines, ...tocLines, ...preBodyLines, ...bodyLines].join('\n'));
     return outPath;
   } catch {
     return '';
@@ -6309,6 +6348,8 @@ export function buildCodexWarmupPrompt(detail, langOpt = null, options = {}) {
   const errsList = recentErrors.slice(-8);
   const showFullTranscript = fullMessages.length > 0;
   const gitLive = options.includeGitState !== false && meta.workspacePath ? inspectWorkspaceGitState(meta.workspacePath) : null;
+  const persistentArchivePath =
+    showFullTranscript && options.archiveFullTranscript !== false ? writeExternalizedCodexTranscript(detail, lang) : '';
 
   // Pure User Prompts + Codex Direct Visible Replies (`fullMessages`, zero raw tool output):
   // - Deliver 100% inline up to a generous 240K-char safety cap (~75-95K tok);
@@ -6369,7 +6410,7 @@ export function buildCodexWarmupPrompt(detail, langOpt = null, options = {}) {
         for (let i = cutIdx; i < total; i++) postChars += fullMessages[i].text.length + 32;
         const foldedChars = preUserChars + lastBoundary.summary.length + postChars;
         if (preCodexCount >= 2 && preCodexChars >= lastBoundary.summary.length + 4000 && foldedChars <= INLINE_PROGRESSIVE_CAP) {
-          const archivePath = options.archiveFullTranscript !== false ? writeExternalizedCodexTranscript(detail, lang) : '';
+          const archivePath = persistentArchivePath;
           out.push(
             isEn
               ? `## [P1] Compaction-Folded History (All User Queries Preserved · #1–#${cutIdx} Codex Replies Folded · #${cutIdx + 1}–#${total} Full)`
@@ -6426,7 +6467,7 @@ export function buildCodexWarmupPrompt(detail, langOpt = null, options = {}) {
       return out;
     }
 
-    const archivePath = options.archiveFullTranscript !== false ? writeExternalizedCodexTranscript(detail, lang) : '';
+    const archivePath = persistentArchivePath;
     const headMsg = fullMessages[0];
     let budget = INLINE_PROGRESSIVE_CAP - (headMsg ? Math.min(headMsg.text.length, 3000) + 160 : 0);
     const tailPicked = [];
@@ -6520,6 +6561,11 @@ export function buildCodexWarmupPrompt(detail, langOpt = null, options = {}) {
     lines.push(
       `- **Source Model**: ${meta.modelDisplayName} · **Cumulative Tokens**: ${fmtShort(meta.tokensUsed)} · **Turns**: ${detail.turnCount}${compactionCount ? ` · **Compactions**: ${compactionCount}` : ''}`
     );
+    if (persistentArchivePath) {
+      lines.push(
+        `- **Persistent Handoff Archive (Anti-Compaction)**: \`${persistentArchivePath}\` _(TOC-indexed; survives \`/compact\`)_`
+      );
+    }
     if (gitLive) {
       const driftWarn =
         meta.gitBranch && gitLive.branch !== meta.gitBranch
@@ -6617,6 +6663,11 @@ export function buildCodexWarmupPrompt(detail, langOpt = null, options = {}) {
     lines.push(
       `- **原模型**：${meta.modelDisplayName} · **累计 Token**：${fmtShort(meta.tokensUsed)} · **轮次**：${detail.turnCount}${compactionCount ? ` · **压缩**：${compactionCount} 次` : ''}`
     );
+    if (persistentArchivePath) {
+      lines.push(
+        `- **持久化交接归档（抗压缩外存）**：\`${persistentArchivePath}\` _（顶部含行号目录，\`/compact\` 后仍可按需回溯）_`
+      );
+    }
     if (gitLive) {
       const driftWarn =
         meta.gitBranch && gitLive.branch !== meta.gitBranch

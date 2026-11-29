@@ -9,7 +9,7 @@
  *
  * Reuses ../scripts/token_stats.mjs and ../ui/* as the single source of truth.
  */
-import { existsSync, readFileSync, statSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { z } from 'zod';
@@ -1039,7 +1039,7 @@ registerAppTool(
       constraints: z
         .string()
         .optional()
-        .describe('Optional scope guardrails / red lines (e.g., files not to touch, rejected approaches with reasons).'),
+        .describe('Optional scope guardrails / red lines. NOTE: Codex cannot see Antigravity <user_rules>; when starting a new Codex session, pass any relevant active user rules or red lines here.'),
       acceptanceCriteria: z
         .string()
         .optional()
@@ -1180,6 +1180,40 @@ registerAppTool(
     }
 
     const dispatchParts = [String(args.prompt || '').trim()];
+    const isNewCodexThread = Boolean(createNewAndBind || args.newSession || !resolvedSessionId);
+    if (isNewCodexThread && resolvedCwd) {
+      // Auto-sync Antigravity-specific workspace rules (.antigravityrules, .agents/rules/*.md)
+      // on new Codex thread creation (Codex natively reads AGENTS.md, but not Antigravity rule files).
+      try {
+        const ruleChunks = [];
+        const agyRulesFile = join(resolvedCwd, '.antigravityrules');
+        if (existsSync(agyRulesFile)) {
+          const txt = readFileSync(agyRulesFile, 'utf8').trim();
+          if (txt) ruleChunks.push(`[.antigravityrules]\n${txt}`);
+        }
+        const rulesDir = join(resolvedCwd, '.agents', 'rules');
+        if (existsSync(rulesDir)) {
+          const files = readdirSync(rulesDir)
+            .filter((f) => /\.md$/i.test(f))
+            .sort()
+            .slice(0, 6);
+          for (const f of files) {
+            const txt = readFileSync(join(rulesDir, f), 'utf8').trim();
+            if (txt) ruleChunks.push(`[.agents/rules/${f}]\n${txt}`);
+          }
+        }
+        if (ruleChunks.length > 0) {
+          const combined = ruleChunks.join('\n\n');
+          const masked = typeof statsMod.maskSecrets === 'function' ? statsMod.maskSecrets(combined) : combined;
+          const digest = masked.length > 1500 ? masked.slice(0, 1500) + '\n…(truncated)' : masked;
+          dispatchParts.push(
+            zh
+              ? `\n\n### 工作区规则约束（同步自 Antigravity）\n${digest}`
+              : `\n\n### Workspace Rules (Synced from Antigravity)\n${digest}`
+          );
+        }
+      } catch {}
+    }
     if (args.constraints && String(args.constraints).trim()) {
       dispatchParts.push(
         zh

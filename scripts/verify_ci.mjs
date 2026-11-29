@@ -1084,7 +1084,17 @@ console.log(JSON.stringify({ type: 'item.completed', item: { type: 'agent_messag
     assert.ok(foldedPrompt.includes('Native summary of A1 and A2 decisions.'), 'Pre-compaction Codex replies should be replaced by native compaction summary');
     assert.ok(!foldedPrompt.includes('Pre-compaction verbose Codex reply A1'), 'Pre-compaction Codex reply A1 should be folded out of inline prompt');
     assert.ok(foldedPrompt.includes('Post-compaction live Codex reply A3'), 'Post-compaction Codex reply must remain verbatim');
-    assert.ok(readFileSync(join(process.env.TOKEN_TRACKER_DATA_DIR, 'migrated-transcripts', 'codex-compact-fold-5678.md'), 'utf8').includes('Pre-compaction verbose Codex reply A1'));
+    const foldedArchiveText = readFileSync(join(process.env.TOKEN_TRACKER_DATA_DIR, 'migrated-transcripts', 'codex-compact-fold-5678.md'), 'utf8');
+    assert.ok(foldedArchiveText.includes('Pre-compaction verbose Codex reply A1'));
+    assert.ok(foldedPrompt.includes('Persistent Handoff Archive (Anti-Compaction)'), 'Expected persistent archive anchor in [P0]');
+    assert.ok(foldedArchiveText.includes('## Message Index (TOC'), 'Expected line-numbered TOC header in archived .md');
+    const tocMatch = foldedArchiveText.match(/- #1 · User `\[L(\d+)-L(\d+)\]`/);
+    assert.ok(tocMatch, 'Expected exact [Lx-Ly] line range for message #1 in TOC');
+    const archiveLines = foldedArchiveText.split('\n');
+    assert.ok(
+      archiveLines[Number(tocMatch[1]) - 1]?.startsWith('### #1 · User'),
+      `TOC startLine L${tocMatch[1]} must point directly to ### #1 · User, got: ${archiveLines[Number(tocMatch[1]) - 1]}`
+    );
   } finally {
     if (prevDataForArchive === undefined) delete process.env.TOKEN_TRACKER_DATA_DIR;
     else process.env.TOKEN_TRACKER_DATA_DIR = prevDataForArchive;
