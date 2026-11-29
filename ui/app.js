@@ -109,7 +109,7 @@
     if (ctxMdBtn) ctxMdBtn.title = T('复制该会话上下文诊断 Markdown', 'Copy session context Markdown');
     const ctxHoBtn = $('btn-ctx-handoff');
     if (ctxHoBtn && ctxHoBtn.textContent !== '…' && ctxHoBtn.textContent !== '✓') {
-      ctxHoBtn.textContent = T('交接', 'Handoff');
+      ctxHoBtn.textContent = T('复制交接摘要', 'Copy Handoff');
       ctxHoBtn.title = T(
         '一键打包进度并复制交接 Prompt（0 Token 本地提取，开新对话无缝续聊）',
         'Copy 0-LLM Session Handoff Brief for a fresh chat'
@@ -1558,7 +1558,10 @@
     }
     state.tab = tabName;
     const topGrid = document.querySelector('.top-grid');
-    if (topGrid) topGrid.classList.toggle('hidden', tabName === 'codex');
+    if (topGrid) {
+      topGrid.classList.toggle('hidden', tabName === 'codex');
+      topGrid.classList.toggle('context-compact', tabName === 'context');
+    }
     // Hide analytics-only topbar controls when focused inside full-screen Codex Migration Workbench
     for (const id of ['btn-pricing', 'btn-copy-md', 'btn-export']) {
       $(id)?.classList.toggle('hidden', tabName === 'codex');
@@ -1567,7 +1570,7 @@
     if (cxTopBtn) {
       const inCodex = tabName === 'codex';
       cxTopBtn.classList.toggle('active', inCodex);
-      cxTopBtn.textContent = inCodex ? T('← 返回看板', '← Dashboard') : T('Codex 迁移', 'Codex Migrate');
+      cxTopBtn.textContent = inCodex ? T('← 返回看板', '← Dashboard') : T('Codex 协同', 'Codex Collab');
       cxTopBtn.title = inCodex
         ? T('返回 Token 用量统计看板', 'Back to Token Tracker Dashboard')
         : T('打开 Codex 对话迁移工作台', 'Open Codex Migration Workbench');
@@ -1702,10 +1705,10 @@
         <line x1="${PAD_L}" y1="${PLOT_T}" x2="${W - PAD_R}" y2="${PLOT_T}" class="trend-gridline" />
         <line x1="${PAD_L}" y1="${(PLOT_T + PLOT_H / 2).toFixed(1)}" x2="${W - PAD_R}" y2="${(PLOT_T + PLOT_H / 2).toFixed(1)}" class="trend-gridline" />
         <line x1="${PAD_L}" y1="${PLOT_B}" x2="${W - PAD_R}" y2="${PLOT_B}" class="trend-baseline" />
-        ${compactY !== null ? `<line x1="${PAD_L}" y1="${compactY.toFixed(1)}" x2="${W - PAD_R}" y2="${compactY.toFixed(1)}" stroke="#f59e0b" stroke-opacity="0.5" stroke-dasharray="4 3" />` : ''}
+        ${compactY !== null ? `<line x1="${PAD_L}" y1="${compactY.toFixed(1)}" x2="${W - PAD_R}" y2="${compactY.toFixed(1)}" stroke="#f59e0b" stroke-opacity="0.55" stroke-dasharray="4 3" /><text x="${W - PAD_R - 4}" y="${Math.max(PLOT_T + 10, compactY - 4).toFixed(1)}" text-anchor="end" style="font-size:9.5px;fill:#d97706;font-weight:600">${fmtShortTok(compactAt)} ${T('压缩线', 'compact')}</text>` : ''}
         ${ctxArea ? `<path d="${ctxArea}" fill="url(#dash-ctx-grad)" />` : ''}
         ${ctxLine ? `<path d="${ctxLine}" fill="none" stroke="#2563eb" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />` : ''}
-        ${hitLine ? `<path d="${hitLine}" fill="none" stroke="#10b981" stroke-width="1.3" stroke-opacity="0.48" stroke-dasharray="3 2" stroke-linecap="round" stroke-linejoin="round" />` : ''}
+        ${hitLine ? `<path d="${hitLine}" fill="none" stroke="#10b981" stroke-width="1" stroke-opacity="0.35" stroke-dasharray="3 2" stroke-linecap="round" stroke-linejoin="round" />` : ''}
         ${markers.join('')}
         <text x="${PAD_L - 5}" y="${PLOT_T + 3.5}" text-anchor="end" class="trend-axis-text">${fmtShortTok(yMax)}</text>
         <text x="${PAD_L - 5}" y="${(PLOT_T + PLOT_H / 2 + 3.5).toFixed(1)}" text-anchor="end" class="trend-axis-text">${fmtShortTok(yMax / 2)}</text>
@@ -3643,8 +3646,8 @@
     }
     if (collabLbl) {
       collabLbl.textContent = collabEnabled
-        ? T('协同工作 ON', 'Codex Collab ON')
-        : T('协同工作 OFF · 开启后可用', 'Codex Collab OFF');
+        ? T('允许派活 Codex: 开', 'Codex Dispatch: ON')
+        : T('允许派活 Codex: 关', 'Codex Dispatch: OFF');
     }
     if (composerEl) composerEl.classList.toggle('hidden', !collabEnabled);
     if (offNoteEl) {
@@ -3694,7 +3697,7 @@
     }
     const gHint = $('codex-global-hint');
     if (gHint && data) {
-      const uiVer = '2.4.0';
+      const uiVer = '2.5.0';
       if (data.serverVersion !== uiVer) {
         gHint.classList.remove('hidden');
         gHint.textContent = T(
@@ -3974,7 +3977,7 @@
               <div style="display:flex;gap:6px">
                 <button type="button" class="icon-btn text-btn" data-pair-pull="${escapeHtml(l.codexId)}">↻ ${T('立即同步', 'Sync Now')}</button>
                 <button type="button" class="icon-btn text-btn" data-pair-jump="${escapeHtml(l.codexId)}">${T('在列表中查看', 'Show in List')}</button>
-                <button type="button" class="icon-btn text-btn" data-pair-unbind="${escapeHtml(l.codexId)}">✕ ${T('解绑', 'Unlink')}</button>
+                <button type="button" class="icon-btn text-btn btn-danger-ghost" data-pair-unbind="${escapeHtml(l.codexId)}">✕ ${T('解绑', 'Unlink')}</button>
               </div>
             </div>
           </div>`;
