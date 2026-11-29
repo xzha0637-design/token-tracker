@@ -140,6 +140,50 @@ function hasDirectConversationService() {
   return Boolean(process.env.ANTIGRAVITY_LS_ADDRESS && process.env.ANTIGRAVITY_CSRF_TOKEN);
 }
 
+// Short-TTL multi-range LRU response cache (makes range-switching Today/7d/30d/All instant)
+const STATS_LRU_MAX = 8;
+const STATS_LRU_TTL_MS = 2500;
+const statsLruCache = new Map(); // key -> { ts, body }
+
+function invalidateStatsLru() {
+  statsLruCache.clear();
+}
+
+function statsLruKey(opts) {
+  return [
+    process.env.HOME || '',
+    opts.days ?? 'all',
+    opts.date || '',
+    opts.model || '',
+    opts.workspace || '',
+    opts.source || '',
+    opts.search || '',
+    opts.lightweight ? '1' : '0',
+  ].join('|');
+}
+
+function getStatsLru(key) {
+  const hit = statsLruCache.get(key);
+  if (!hit) return null;
+  if (Date.now() - hit.ts > STATS_LRU_TTL_MS) {
+    statsLruCache.delete(key);
+    return null;
+  }
+  // Refresh LRU order
+  statsLruCache.delete(key);
+  statsLruCache.set(key, hit);
+  return hit.body;
+}
+
+function setStatsLru(key, body) {
+  statsLruCache.delete(key);
+  statsLruCache.set(key, { ts: Date.now(), body });
+  if (statsLruCache.size > STATS_LRU_MAX) {
+    const oldestKey = statsLruCache.keys().next().value;
+    statsLruCache.delete(oldestKey);
+  }
+}
+
 /**
  * Pure API router usable both inside the worker thread and in unit tests.
  */
@@ -161,17 +205,31 @@ export async function handleApiRequest(pathname, method, data = {}) {
   if (cleanPath === '/api/stats') {
     const statsMod = await getStatsModule();
     const opts = parseQueryOptions(data, statsMod);
-    if (data.forceRescan === '1' || data.forceRescan === 'true' || data.forceRescan === true) {
+    const forceRescan = data.forceRescan === '1' || data.forceRescan === 'true' || data.forceRescan === true;
+    if (forceRescan) {
       opts.forceRescan = true;
+      invalidateStatsLru();
     }
     if (data.lightweight === '1' || data.lightweight === true) {
       opts.lightweight = true;
     }
+    const cacheKey = statsLruKey(opts);
+    if (!forceRescan) {
+      const cached = getStatsLru(cacheKey);
+      if (cached) {
+        if (data.etag && data.etag === cached.etag) {
+          return { status: 200, body: { unchanged: true, etag: cached.etag } };
+        }
+        return { status: 200, body: cached };
+      }
+    }
     const stats = await statsMod.collectTokenStats(opts);
+    const payload = compactStatsPayload(stats, { lightweight: Boolean(opts.lightweight) });
+    setStatsLru(cacheKey, payload);
     if (data.etag && data.etag === stats.etag) {
       return { status: 200, body: { unchanged: true, etag: stats.etag } };
     }
-    return { status: 200, body: compactStatsPayload(stats, { lightweight: Boolean(opts.lightweight) }) };
+    return { status: 200, body: payload };
   }
 
   if (cleanPath === '/api/context') {
@@ -402,12 +460,14 @@ export async function handleApiRequest(pathname, method, data = {}) {
   if (cleanPath === '/api/prefs') {
     const statsMod = await getStatsModule();
     const saved = statsMod.saveUiPrefs(data || {});
+    invalidateStatsLru();
     return { status: 200, body: { ok: true, ...saved } };
   }
 
   if (cleanPath === '/api/pricing') {
     const statsMod = await getStatsModule();
     const saved = statsMod.savePricingOverrides(data.models || {});
+    invalidateStatsLru();
     return { status: 200, body: { ok: true, ...saved } };
   }
 
@@ -439,6 +499,19 @@ export async function handleApiRequest(pathname, method, data = {}) {
 }
 
 if (parentPort) {
+  // Background pre-warm on worker boot so first UI open hits warm caches (~0.3ms)
+  setImmediate(async () => {
+    try {
+      const [statsMod, runnerMod] = await Promise.all([getStatsModule(), getCodexRunnerModule()]);
+      await Promise.allSettled([
+        statsMod.collectTokenStats({ days: 1, topConversationsLimit: 30 }).then((s) => {
+          setStatsLru(statsLruKey({ days: 1, lightweight: false }), compactStatsPayload(s, { lightweight: false }));
+        }),
+        runnerMod.detectCodexCliAsync(),
+      ]);
+    } catch {}
+  });
+
   parentPort.on('message', async (msg) => {
     if (!msg || typeof msg !== 'object') return;
     if (msg.type === 'shutdown') {

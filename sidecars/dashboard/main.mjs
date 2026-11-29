@@ -39,23 +39,46 @@ function computeDiskSig() {
   }).join('|');
 }
 
+const assetCache = new Map(); // cacheKey -> { sig, body }
+
+function readCachedFile(filePath) {
+  try {
+    const s = statSync(filePath);
+    const sig = `${Math.floor(s.mtimeMs)}:${s.size}`;
+    const hit = assetCache.get(filePath);
+    if (hit && hit.sig === sig) return hit.body;
+    const body = readFileSync(filePath, 'utf8');
+    assetCache.set(filePath, { sig, body });
+    return body;
+  } catch {
+    return readFileSync(filePath, 'utf8');
+  }
+}
+
 function pickFreshAsset(rawPath, minPath) {
   try {
     if (existsSync(minPath) && existsSync(rawPath)) {
       if (statSync(minPath).mtimeMs >= statSync(rawPath).mtimeMs) {
-        return readFileSync(minPath, 'utf8');
+        return readCachedFile(minPath);
       }
     }
   } catch {}
-  return readFileSync(rawPath, 'utf8');
+  return readCachedFile(rawPath);
 }
 
 function buildSidecarHtml() {
-  const html = readFileSync(join(UI_DIR, 'index.html'), 'utf8');
-  return html.replace(
+  const htmlPath = join(UI_DIR, 'index.html');
+  const raw = readCachedFile(htmlPath);
+  const cacheKey = `html:${htmlPath}`;
+  const sig = assetCache.get(htmlPath)?.sig || '';
+  const hit = assetCache.get(cacheKey);
+  if (hit && hit.sig === sig) return hit.body;
+  const body = raw.replace(
     '<script src="/app.js"></script>',
     '<script src="/sidecar-bridge.js"></script>\n  <script src="/app.js"></script>'
   );
+  assetCache.set(cacheKey, { sig, body });
+  return body;
 }
 
 // ---------------------------------------------------------------------------
@@ -212,7 +235,7 @@ app.page(
 app.api(
   '/sidecar-bridge.js',
   () =>
-    new Response(readFileSync(join(__dirname, 'sidecar-bridge.js'), 'utf8'), {
+    new Response(readCachedFile(join(__dirname, 'sidecar-bridge.js')), {
       contentType: 'application/javascript; charset=utf-8',
       headers: NO_STORE_HEADERS,
     }),

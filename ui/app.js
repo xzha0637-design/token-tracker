@@ -4685,8 +4685,10 @@
     }
   });
 
-  // Defer initial stats fetch briefly in MCP App mode so opening Codex Migrate skips unnecessary overview work
-  if (window.__TOKEN_TRACKER_MCP__?.ready) {
+  // Instant 0ms initial fetch in Native Sidecar mode; brief defer in MCP App mode so Codex Migrate skips overview
+  if (window.__TOKEN_TRACKER_MCP__?.isSidecar) {
+    if (state.tab !== 'codex' && !state.stats) fetchStats({ force: true });
+  } else if (window.__TOKEN_TRACKER_MCP__?.ready) {
     Promise.race([window.__TOKEN_TRACKER_MCP__.ready, new Promise((r) => setTimeout(r, 80))]).then(() => {
       setTimeout(() => {
         if (state.tab !== 'codex' && !state.stats) fetchStats({ force: true });
