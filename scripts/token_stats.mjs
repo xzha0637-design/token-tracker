@@ -5355,13 +5355,33 @@ async function readCodexSessionDetail(target = '1') {
     }
   }
 
-  // Path B: Parse rollout JSONL (streaming for >4MB files to prevent memory spikes + extract native compaction summaries)
+  // Path B: Parse rollout JSONL (streaming for >4MB files + 1-based line-index anchors for O(1) LLM read_file lookup)
   const tokenSteps = [];
+  let totalJsonlLines = 0;
   if (meta.rolloutPath && existsSync(meta.rolloutPath)) {
     try {
       let stepIdx = 0;
       let curModel = meta.model;
+      let lineNum = 0;
+      let prevAnchorLine = 1;
+      const msgSpansByHash = new Map(); // hash -> [{ startLine, endLine }]
+      const cmdLineByPrefix = new Map(); // cmd prefix -> lineNum
+
+      const recordMsgLineSpan = (role, rawText, ln) => {
+        const clean = maskSecrets(String(rawText || '').trim());
+        if (!clean) return;
+        const hash = computeCodexMessageHash({ role, text: clean });
+        const startLine = role === 'assistant' ? Math.max(prevAnchorLine, 1) : ln;
+        const endLine = ln;
+        prevAnchorLine = ln;
+        if (!hash) return;
+        const arr = msgSpansByHash.get(hash) || [];
+        arr.push({ startLine, endLine });
+        msgSpansByHash.set(hash, arr);
+      };
+
       const processRolloutLine = (line) => {
+        lineNum += 1;
         if (!line || line.length < 2) return;
         // Skip giant (>128KB) raw tool_output / encrypted blobs when not a core message/event
         if (
@@ -5418,53 +5438,72 @@ async function readCodexSessionDetail(target = '1') {
             });
           }
         }
-        if (!loadedFromSqlite) {
-          if (obj.type === 'event_msg' && obj.payload?.type === 'user_message') {
-            const rawTxt = String(obj.payload.message || '').trim();
-            const txt = rawTxt.replace(/\s+/g, ' ').trim();
-            if (txt) {
+        // Always record 1-based JSONL line anchors for messages & commands (works for both SQLite & JSONL sources)
+        if (obj.type === 'event_msg' && obj.payload?.type === 'user_message') {
+          const rawTxt = String(obj.payload.message || '').trim();
+          if (rawTxt) {
+            recordMsgLineSpan('user', rawTxt, lineNum);
+            if (!loadedFromSqlite) {
+              const txt = rawTxt.replace(/\s+/g, ' ').trim();
               userChars += txt.length;
               userRequests.push(maskSecrets(txt).slice(0, 260));
               pushFullMessage('user', rawTxt);
             }
-          } else if (obj.type === 'event_msg' && obj.payload?.type === 'agent_message') {
-            const txt = String(obj.payload.message || '').trim();
-            if (txt) {
+          }
+        } else if (obj.type === 'event_msg' && obj.payload?.type === 'agent_message') {
+          const txt = String(obj.payload.message || '').trim();
+          if (txt) {
+            recordMsgLineSpan('assistant', txt, lineNum);
+            if (!loadedFromSqlite) {
               assistantChars += txt.length;
               latestReply = maskSecrets(txt);
               pushFullMessage('assistant', txt);
             }
-          } else if (obj.type === 'response_item' && obj.payload) {
-            const p = obj.payload;
-            if (p.role === 'user') {
-              const rawTxt = extractTextFromContentArray(p.content).trim();
-              const txt = rawTxt.replace(/\s+/g, ' ').trim();
-              if (txt) {
+          }
+        } else if (obj.type === 'response_item' && obj.payload) {
+          const p = obj.payload;
+          if (p.role === 'user') {
+            const rawTxt = extractTextFromContentArray(p.content).trim();
+            if (rawTxt) {
+              recordMsgLineSpan('user', rawTxt, lineNum);
+              if (!loadedFromSqlite) {
+                const txt = rawTxt.replace(/\s+/g, ' ').trim();
                 userChars += txt.length;
                 userRequests.push(maskSecrets(txt).slice(0, 260));
                 pushFullMessage('user', rawTxt);
               }
-            } else if (p.role === 'assistant') {
-              const txt = extractTextFromContentArray(p.content).trim();
-              if (txt) {
+            }
+          } else if (p.role === 'assistant') {
+            const txt = extractTextFromContentArray(p.content).trim();
+            if (txt) {
+              recordMsgLineSpan('assistant', txt, lineNum);
+              if (!loadedFromSqlite) {
                 assistantChars += txt.length;
                 latestReply = maskSecrets(txt);
                 pushFullMessage('assistant', txt);
               }
-            } else if (p.type === 'function_call' || p.type === 'custom_tool_call') {
-              const tName = String(p.name || 'tool');
-              const argsStr = typeof p.arguments === 'string' ? p.arguments : JSON.stringify(p.arguments || p.input || '');
+            }
+          } else if (p.type === 'function_call' || p.type === 'custom_tool_call') {
+            const tName = String(p.name || 'tool');
+            const argsStr = typeof p.arguments === 'string' ? p.arguments : JSON.stringify(p.arguments || p.input || '');
+            if (/shell|exec_command/i.test(tName)) {
+              try {
+                const parsedArgs = typeof p.arguments === 'string' ? JSON.parse(p.arguments) : p.arguments;
+                const cmdVal = Array.isArray(parsedArgs?.command)
+                  ? parsedArgs.command.join(' ')
+                  : String(parsedArgs?.cmd || parsedArgs?.command || '');
+                const clean = maskSecrets(cmdVal.replace(/\s+/g, ' ').trim()).slice(0, 140);
+                if (clean) {
+                  cmdLineByPrefix.set(clean.slice(0, 80), lineNum);
+                  if (!loadedFromSqlite) {
+                    recentCommands.push({ cmd: clean, exitCode: null, jsonlLine: lineNum });
+                  }
+                }
+              } catch {}
+            }
+            if (!loadedFromSqlite) {
               bumpTool(tName, 'builtin', argsStr.length);
-              if (/shell|exec_command/i.test(tName)) {
-                try {
-                  const parsedArgs = typeof p.arguments === 'string' ? JSON.parse(p.arguments) : p.arguments;
-                  const cmdVal = Array.isArray(parsedArgs?.command)
-                    ? parsedArgs.command.join(' ')
-                    : String(parsedArgs?.cmd || parsedArgs?.command || '');
-                  const clean = maskSecrets(cmdVal.replace(/\s+/g, ' ').trim());
-                  if (clean) recentCommands.push({ cmd: clean.slice(0, 140), exitCode: null });
-                } catch {}
-              } else if (/apply_patch/i.test(tName)) {
+              if (/apply_patch/i.test(tName)) {
                 for (const m of argsStr.matchAll(/\*\*\*\s+(Add|Update|Delete)\s+File:\s+([^\n\\]+)/g)) {
                   const kindTag = m[1] === 'Add' ? 'A' : m[1] === 'Delete' ? 'D' : 'M';
                   const rel = cleanRel(m[2].trim());
@@ -5494,11 +5533,30 @@ async function readCodexSessionDetail(target = '1') {
           processRolloutLine(line);
         }
       }
+      totalJsonlLines = lineNum;
+
+      // Bind exact 1-based JSONL line spans onto fullMessages & recentCommands
+      for (const m of fullMessages) {
+        const hash = computeCodexMessageHash(m);
+        const spans = hash ? msgSpansByHash.get(hash) : null;
+        if (spans && spans.length > 0) {
+          const span = spans.shift();
+          m.jsonlStartLine = span.startLine;
+          m.jsonlEndLine = span.endLine;
+        }
+      }
+      for (const c of recentCommands) {
+        if (!c.jsonlLine && c.cmd) {
+          const hitLine = cmdLineByPrefix.get(String(c.cmd).slice(0, 80));
+          if (hitLine) c.jsonlLine = hitLine;
+        }
+      }
     } catch {}
   }
 
   const detailObj = {
     meta,
+    totalJsonlLines,
     turnCount: Math.max(turnCount, tokenSteps.length, userRequests.length),
     userRequests,
     qaMilestones: qaMilestones.filter((m) => m.user || m.assistant),
@@ -5710,7 +5768,7 @@ export async function generateCodexHandoffBrief(target = '1', langOpt = null) {
     );
     if (meta.rolloutPath) {
       lines.push(
-        `- **Raw Codex Transcript**: \`${meta.rolloutPath}\` _(read on demand only if you need raw tool outputs or full terminal logs)_`
+        `- **Raw Codex Transcript**: \`${meta.rolloutPath}\` _(use \`read_file(StartLine, EndLine)\` with the \`[jsonl Lx-Ly]\` anchors below for O(1) lookup without scanning the whole file)_`
       );
     }
     if (gitLive) {
@@ -5772,7 +5830,7 @@ export async function generateCodexHandoffBrief(target = '1', langOpt = null) {
     );
     if (meta.rolloutPath) {
       lines.push(
-        `- **Codex 原始轨迹文件**：\`${meta.rolloutPath}\` _（仅在需要追溯原始终端输出或工具调用细节时按需读取）_`
+        `- **Codex 原始轨迹文件**：\`${meta.rolloutPath}\` _（按需配合下方 \`[jsonl Lx-Ly]\` 行号锚点直接 \`read_file(StartLine, EndLine)\` 精准读取，无需扫描整份文件）_`
       );
     }
     if (gitLive) {
@@ -5803,7 +5861,8 @@ export async function generateCodexHandoffBrief(target = '1', langOpt = null) {
       lines.push('## Codex 中最近执行的命令');
       for (const c of cmdsList) {
         const ec = c.exitCode !== null && c.exitCode !== 0 ? ` _（退出码 ${c.exitCode}）_` : '';
-        lines.push(`- \`${c.cmd}\`${ec}`);
+        const ln = c.jsonlLine ? ` \`[jsonl L${c.jsonlLine}]\`` : '';
+        lines.push(`- \`${c.cmd}\`${ec}${ln}`);
       }
     }
     if (errsList.length > 0) {
@@ -6186,6 +6245,12 @@ export function buildCodexWarmupPrompt(detail, langOpt = null, options = {}) {
   //   tool calls/outputs stay strictly progressive (structured file/cmd/error summary + rolloutPath pointer).
   // - Only extreme >240K-char marathons archive to clean `.md` + First Goal + Compaction Summary + Latest 8 turns.
   const INLINE_PROGRESSIVE_CAP = 240_000;
+  const fmtLineAnchor = (m) => {
+    if (!m?.jsonlEndLine) return '';
+    return m.jsonlStartLine && m.jsonlStartLine !== m.jsonlEndLine
+      ? ` \`[jsonl L${m.jsonlStartLine}-L${m.jsonlEndLine}]\``
+      : ` \`[jsonl L${m.jsonlEndLine}]\``;
+  };
   const buildFullTranscriptSection = (isEn) => {
     const out = [];
     const total = fullMessages.length;
@@ -6201,7 +6266,7 @@ export function buildCodexWarmupPrompt(detail, langOpt = null, options = {}) {
       for (let i = 0; i < total; i++) {
         const m = fullMessages[i];
         const roleLabel = m.role === 'user' ? (isEn ? 'User' : '用户') : 'Codex';
-        out.push(`### #${i + 1} · ${roleLabel}`);
+        out.push(`### #${i + 1} · ${roleLabel}${fmtLineAnchor(m)}`);
         out.push(m.text);
         out.push('');
       }
@@ -6236,7 +6301,7 @@ export function buildCodexWarmupPrompt(detail, langOpt = null, options = {}) {
     }
     if (headMsg) {
       const roleLabel = headMsg.role === 'user' ? (isEn ? 'User' : '用户') : 'Codex';
-      out.push(`### #1 · ${roleLabel}`);
+      out.push(`### #1 · ${roleLabel}${fmtLineAnchor(headMsg)}`);
       out.push(headMsg.text.length > 3000 ? headMsg.text.slice(0, 3000) + '…' : headMsg.text);
       out.push('');
     }
@@ -6258,7 +6323,7 @@ export function buildCodexWarmupPrompt(detail, langOpt = null, options = {}) {
     }
     for (const { idx, msg } of tailPicked) {
       const roleLabel = msg.role === 'user' ? (isEn ? 'User' : '用户') : 'Codex';
-      out.push(`### #${idx + 1} · ${roleLabel}`);
+      out.push(`### #${idx + 1} · ${roleLabel}${fmtLineAnchor(msg)}`);
       out.push(msg.text);
       out.push('');
     }
@@ -6289,7 +6354,7 @@ export function buildCodexWarmupPrompt(detail, langOpt = null, options = {}) {
     );
     if (meta.rolloutPath) {
       lines.push(
-        `- **Raw Codex Transcript**: \`${meta.rolloutPath}\` _(read on demand only if you need raw tool outputs or full terminal logs)_`
+        `- **Raw Codex Transcript**: \`${meta.rolloutPath}\` _(use \`read_file(StartLine, EndLine)\` with the \`[jsonl Lx-Ly]\` anchors below for O(1) lookup without scanning the whole file)_`
       );
     }
     if (gitLive) {
@@ -6373,7 +6438,7 @@ export function buildCodexWarmupPrompt(detail, langOpt = null, options = {}) {
     );
     if (meta.rolloutPath) {
       lines.push(
-        `- **Codex 原始轨迹文件**：\`${meta.rolloutPath}\` _（仅在需要追溯原始终端输出或工具调用细节时按需读取）_`
+        `- **Codex 原始轨迹文件**：\`${meta.rolloutPath}\` _（按需配合下方 \`[jsonl Lx-Ly]\` 行号锚点直接 \`read_file(StartLine, EndLine)\` 精准读取，无需扫描整份文件）_`
       );
     }
     if (gitLive) {
@@ -6426,7 +6491,8 @@ export function buildCodexWarmupPrompt(detail, langOpt = null, options = {}) {
       lines.push('## Codex 中最近执行的命令');
       for (const c of cmdsList) {
         const ec = c.exitCode !== null && c.exitCode !== 0 ? ` _（退出码 ${c.exitCode}）_` : '';
-        lines.push(`- \`${c.cmd}\`${ec}`);
+        const ln = c.jsonlLine ? ` \`[jsonl L${c.jsonlLine}]\`` : '';
+        lines.push(`- \`${c.cmd}\`${ec}${ln}`);
       }
     }
     if (errsList.length > 0) {
