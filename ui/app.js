@@ -3694,7 +3694,7 @@
     }
     const gHint = $('codex-global-hint');
     if (gHint && data) {
-      const uiVer = '2.3.6';
+      const uiVer = '2.3.7';
       if (data.serverVersion !== uiVer) {
         gHint.classList.remove('hidden');
         gHint.textContent = T(
@@ -3769,10 +3769,7 @@
           : s.workspaceName
             ? `<span class="codex-pill" title="${escapeHtml(s.workspacePath || '')}">📁 ${escapeHtml(s.workspaceName)}</span>`
             : '';
-        const pairLabel =
-          Array.isArray(s.pairIds) && s.pairIds.length > 0
-            ? T(`已绑定 ${s.pairIds.map((n) => `#${n}`).join(',')}`, `Linked ${s.pairIds.map((n) => `#${n}`).join(',')}`)
-            : '';
+        const pairLabel = s.pairId ? T(`已绑定 #${s.pairId}`, `Linked #${s.pairId}`) : '';
         const migPill = s.migratedConvId
           ? `<span class="codex-pill migrated" data-open-ag="${escapeHtml(s.migratedConvId)}">${pairLabel ? `${escapeHtml(pairLabel)} ↗` : T('已迁移 ↗', 'Migrated ↗')}</span>`
           : pairLabel

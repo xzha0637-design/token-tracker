@@ -420,7 +420,7 @@ function compactStatsPayload(stats, { lightweight = false } = {}) {
   return out;
 }
 
-const SERVER_VERSION = '2.3.6';
+const SERVER_VERSION = '2.3.7';
 const server = new McpServer({
   name: 'token-tracker-dashboard',
   version: SERVER_VERSION,
@@ -1314,6 +1314,22 @@ registerAppTool(
       });
       result = { ok: Boolean(linked), link: linked };
       if (args.action === 'bind' && linked?.pairId && targetSession) {
+        // Restore original titles on any displaced Codex thread(s) from strict 1:1 re-binding
+        for (const oldCid of linked.displacedCodexIds || []) {
+          const oldSess = (preRich.sessions || []).find(
+            (s) => String(s.rawId || '').toLowerCase() === String(oldCid).toLowerCase()
+          );
+          if (oldSess) {
+            const restored = runnerMod.formatCodexPairTitle(oldSess.title, null);
+            if (restored !== oldSess.title) {
+              await runnerMod.renameCodexThread({
+                threadId: oldSess.rawId,
+                name: restored,
+                cwd: oldSess.workspacePath || '',
+              });
+            }
+          }
+        }
         const nextTitle = runnerMod.formatCodexPairTitle(targetSession.title, linked.pairId);
         if (nextTitle !== targetSession.title) {
           renamed = await runnerMod.renameCodexThread({

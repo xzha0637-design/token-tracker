@@ -6542,8 +6542,10 @@ function saveCodexMigrationWatermark(codexId, patch) {
 }
 
 /**
- * N:M composite link registry: persists (agyConvId, codexId) with its own independent
- * sync watermark and unique human-friendly pairId (#1, #2, #3...).
+ * Strict 1:1 pairing registry: each Antigravity conversation binds at most ONE Codex thread,
+ * and each Codex thread binds at most ONE Antigravity conversation (`[Codex #N]` ↔ `[AGY #N]`).
+ * Re-binding automatically removes any conflicting prior link and returns `displacedCodexIds`
+ * so callers can cleanly restore the displaced Codex thread's original title.
  */
 export function ensureCodexPairLink({
   agyConvId = '',
@@ -6560,6 +6562,7 @@ export function ensureCodexPairLink({
     const data = loadCodexMigrationWatermarks();
     const now = Date.now();
     let assignedPairId = Number.isFinite(pairId) && pairId > 0 ? Math.floor(pairId) : null;
+    const displacedCodexIds = [];
     const normMins =
       autoSyncMinutes === null
         ? null
@@ -6569,6 +6572,25 @@ export function ensureCodexPairLink({
     if (aid) {
       const linkKey = `${aid}::${cid}`;
       const existing = data.links[linkKey];
+      // Strict 1:1 enforcement: evict any other link using this agyConvId OR this codexId
+      for (const [k, v] of Object.entries(data.links)) {
+        if (k === linkKey || !v) continue;
+        const sameAgy = v.agyConvId === aid;
+        const sameCodex = String(v.codexId || '').toLowerCase() === cid;
+        if (sameAgy || sameCodex) {
+          if (sameAgy && v.codexId && String(v.codexId).toLowerCase() !== cid) {
+            displacedCodexIds.push(String(v.codexId));
+          }
+          delete data.links[k];
+        }
+      }
+      for (const [otherCid, info] of Object.entries(data.byCodexId)) {
+        if (otherCid !== cid && info?.antigravityConvId === aid) {
+          delete info.antigravityConvId;
+          delete info.pairId;
+          if (!displacedCodexIds.includes(otherCid)) displacedCodexIds.push(otherCid);
+        }
+      }
       if (!assignedPairId) {
         assignedPairId = existing?.pairId || data.nextPairId++;
       } else if (assignedPairId >= data.nextPairId) {
@@ -6610,6 +6632,7 @@ export function ensureCodexPairLink({
       pairId: assignedPairId,
       agyConvId: aid,
       codexId: cid,
+      displacedCodexIds,
       autoSyncMinutes: aid ? (data.links[`${aid}::${cid}`]?.autoSyncMinutes ?? null) : null,
     };
   } catch {
@@ -6703,7 +6726,7 @@ export function listCodexLinksForConversation(agyConvId = '', codexSessions = []
       legacyMigrated: true,
     });
   }
-  return out.sort((a, b) => (a.pairId || 9999) - (b.pairId || 9999));
+  return out.sort((a, b) => (a.pairId || 9999) - (b.pairId || 9999)).slice(0, 1);
 }
 
 /**
