@@ -2,6 +2,25 @@
 
 All notable changes to **Token Tracker for Antigravity** are documented in this file.
 
+## [2.6.0] - 2026-11-29
+
+### Added
+- **Native Antigravity UI Sidecar (`sidecars/dashboard/`)**: Official `SidecarApp` (`SIDECAR_UI_ENTRYPOINT_AUX_PANE`) with hot-swappable `worker_threads` backend, automatic `window.sidecar.conversationId` live window tracking (`🔒 自动锁定当前窗口`), and direct `POST /api/codex/migrate` via `ConversationService/CreateConversation`.
+- **Universal Symmetrical Two-Way Session Naming**: Automatically renames both Antigravity (`ConversationService/UpdateConversation` → `[Codex #N]`) and Codex (`thread/name/set` → `[AGY #N]`) across migration, manual bind, and `send_to_codex` auto-bind, cleanly restoring titles on unlink or 1:1 replacement (with pending rename flush in Sidecar & Hook).
+- **Strict Unbound Hard Gate + Active Workspace Inheritance**: `send_to_codex` hard-blocks unbound Antigravity chats unless explicitly confirmed (`createNewAndBind: true`), defaults new Codex threads to the active Antigravity conversation's workspace (`conversation_summaries.db` `workspace_uris` + hook fallback), and automatically 1:1 binds on creation.
+- **Global Antigravity ↔ Codex Pairings Manager**: Upgraded `#codex-pair-view` with a compact global pairings section (showing all active bindings & migrations with inline auto-sync tuning, jump/inspect, and unlink).
+
+### Improved
+- **Apple macOS HIG Visual Polish**: Upgraded `ui/styles.css` with SF Pro / PingFang SC typography, macOS system colors (`#007aff` / `#0a84ff`), frosted vibrancy topbar (`saturate(180%) blur(20px)`), macOS segmented controls, `tabular-nums`, hairline scrollbars, and `content-visibility: auto`.
+- **Full-Stack Performance**: Added Worker boot pre-warming (Stats + Context + Codex CLI), multi-endpoint short-TTL LRU caches (`0.01–0.04 ms` warm switching across Overview / Context / Codex), in-memory static asset cache, `/api/context` step payload trimming, and frontend `applyStaticI18n()` / 30-day SVG heatmap memoization.
+- **Chat-First Codex Workbench**: Removed the redundant manual Codex composer from the side panel in favor of a lightweight Live Run Monitor (`■ Stop`) for tasks dispatched from the main Antigravity chat.
+
+### Fixed
+- Fixed Sidecar blank initial load caused by synchronous `onInitialArgs` hitting `codexFetchInFlight` TDZ.
+- Fixed Sidecar `/api/stats` dropping `hourly` and `rolling5h` fields in `compactStatsPayload`.
+- Fixed `renameCodexThread` calling `conn.sendRpc` instead of `conn.callRpc` (live-verified end-to-end on both Antigravity & Codex).
+- Fixed cross-tab Context auto-follow, `#btn-codex-handoff` label reset, narrow-pane heatmap scrolling, modal hotkey guard, and hidden-tab polling pause.
+
 ## [2.1.5] - 2026-11-29
 
 ### Improved

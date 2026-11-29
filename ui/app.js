@@ -88,7 +88,11 @@
   const $ = (id) => document.getElementById(id);
   const T = (zh, en) => (state.lang === 'en' ? en : zh);
 
+  let lastStaticI18nKey = '';
   function applyStaticI18n() {
+    const i18nKey = `${state.lang}|${state.tab}`;
+    if (i18nKey === lastStaticI18nKey) return;
+    lastStaticI18nKey = i18nKey;
     document.documentElement.lang = state.lang === 'en' ? 'en' : 'zh-CN';
     const cxTopBtn = $('btn-codex-workbench');
     if (cxTopBtn) {
@@ -597,10 +601,14 @@
   // -------------------------------------------------------------------------
   // 1. Codex-style Standalone Token Activity (30-Day Ribbon)
   // -------------------------------------------------------------------------
+  let lastHeatmapRenderKey = '';
   function renderActivityHeatmap(stats) {
     const body = $('activity-body');
     const subEl = $('activity-sub');
     if (!body) return;
+    const hmKey = `${stats.etag || ''}|${stats.today || ''}|${state.activityMode}|${state.selectedDate || ''}|${state.lang}`;
+    if (hmKey === lastHeatmapRenderKey && body.childElementCount > 0) return;
+    lastHeatmapRenderKey = hmKey;
 
     const DAYS_WINDOW = 30;
     const todayKey = stats.today;

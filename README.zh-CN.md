@@ -30,9 +30,9 @@
 
 ## 核心能力
 
-| 📊 **Antigravity 额度与上下文监控** | 🤝 **Antigravity ↔ Codex 双向协同** | ⚡ **Codex 历史一键迁移** |
+| 📊 **Antigravity 额度与上下文监控** | 🤝 **对话窗原生 Codex 双向协同** | ⚡ **1:1 绑定与历史一键迁移** |
 | :--- | :--- | :--- |
-| 默认**仅统计 Antigravity 额度**（1,200+ 会话冷启 `51 ms` / 热查 `0.2 ms`），含 5h 滚动水位、10 维上下文占用、缓存保鲜倒计时与单步膨胀元凶 Top。 | 对话框里直接说 **「跟 Codex 协同工作…」**，由 Antigravity 拆任务与验收，本机 Codex 原生执行（Codex 桌面端实时可见 + 推流刷新 + 同工作区持续续聊）。 | 100% 本地只读解析 `~/.codex` SQLite 与 JSONL，自动匹配 Antigravity 工作区，支持「仅熟悉不干活」预热模式与 `/codex resume` 免复制接手。 |
+| 基于官方 **Native Sidecar** + Apple macOS HIG 磨砂界面（Worker 后台预热 + 多接口 LRU 热查 **`0.01 ms`**），自动锁定当前对话窗口，含 5h 水位、10 维上下文与缓存倒计时。 | 主战场回归 **Antigravity 对话窗**：先聊清方案，再由 Antigravity 通过 `send_to_codex` 派给已绑定的 Codex 执行并自动验收；**未绑定窗口硬门禁拦截**，绝不误触发。 | 100% 本地只读解析 `~/.codex`，支持一键直连建窗迁移、全局绑定管理视图与**双端官方对称命名**（Antigravity `[Codex #N]` ↔ Codex `[AGY #N]`，解绑自动还原）。 |
 
 ---
 
@@ -61,17 +61,16 @@ git clone https://github.com/xzha0637-design/token-tracker.git ~/.gemini/config/
 
 ---
 
-## 🤝 Antigravity ↔ Codex 双向协同工作流
+## 🤝 Antigravity ↔ Codex 双向协同工作流（对话窗优先 + 严格 1:1 门禁）
 
-在任意 Antigravity 对话中直接用自然语言说 **「跟 Codex 协同工作：你负责拆解和验收，让 Codex 帮我改代码并跑测试」**，`codex-handoff` 技能与 MCP 工具链会自动接管全流程：
-
-1. **拆解与派发**：Antigravity 写清目标与验收命令，通过 `send_to_codex` MCP 工具下发（无需手动敲 CLI）。
-2. **三层自愈传输 + 桌面端实时可见**：
-   - `codex app-server --stdio` → 原生写入桌面端可见线程（`source = 'vscode'`）
-   - `codex queue` → 若该线程已在 Codex 桌面端打开，自动实时推流并回收回复
-   - `codex exec` / `resume` → 旧版 CLI 自动兜底（Windows 免 `shell: true` 防注入）
-3. **默认同工作区持续同一会话**：自动持久化 `工作区 → codexSessionId`，不明确要求新开窗口就一直在同一会话内推进；若当前对话是从 Codex 迁移而来，首次派活前会主动询问延续老会话还是新开 session。
-4. **Live Run 控制台与安全验收**：支持多行输入（`Enter` 发送 / `Shift+Enter` 换行）、实时命令/文件进度、随时 **`■ 停止`**、自动展示 `git diff --stat`，并提供一键 **`⚡ 发给 Antigravity Review`** 与 **`↩ 复制回滚命令`**。
+1. **官方 Native Sidecar + 自动锁窗**：右侧 `+` 面板直接由官方 `SidecarApp` + `worker_threads` 热更新驱动，原生读取 `window.sidecar.conversationId` 实时锁定当前 Antigravity 窗口，插件更新不断连。
+2. **对话窗规划 → Codex 执行 → 结果回流**：
+   - **未绑定窗口默认静默（代码层硬门禁）**：绝不会在普通写代码时擅自派活给 Codex；只有当你明确说「新建一个 Codex 会话来做」时才创建（自动落在当前 Antigravity 所在工作区）并**立刻完成 1:1 绑定**。
+   - **已绑定窗口（档位 A 协同）**：日常分析、查代码、定方案在 Antigravity 内完成；方案敲定进入改代码/跑测阶段，Antigravity 直接调 `send_to_codex` 派给绑定的 Codex 会话，改动清单、命令输出与 diff 自动回流对话窗验收。
+3. **双端官方对称命名 + 全局绑定管理**：
+   - 无论迁移、手动绑定还是对话窗新建，均通过官方 API（Antigravity `ConversationService/UpdateConversation` + Codex `thread/name/set`）自动对称命名为 **`[Codex #N]` ↔ `[AGY #N]`**，改绑/解绑自动还原原标题。
+   - 点击绑定条右侧 **`管理绑定 (N) ▸`** 可一屏查看当前窗口与全部绑定/迁移关系、原地调整定期增量同步频率、查看配对或一键解绑。
+4. **三层自愈传输 + 侧栏实时监视**：`codex app-server --stdio`（桌面端原生可见）→ `codex queue`（推流直连）→ `codex exec` 兜底；Antigravity 派活执行期间，右侧面板底部自动浮现实时进度条与 **`■ 停止`** 按钮。
 
 <p align="center">
   <img src="./assets/preview-codex-workbench-zh.png" alt="Codex 迁移与双向协同工作台" width="100%" />

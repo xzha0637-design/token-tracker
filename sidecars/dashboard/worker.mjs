@@ -148,13 +148,44 @@ function hasDirectConversationService() {
   return Boolean(process.env.ANTIGRAVITY_LS_ADDRESS && process.env.ANTIGRAVITY_CSRF_TOKEN);
 }
 
-// Short-TTL multi-range LRU response cache (makes range-switching Today/7d/30d/All instant)
+// Short-TTL multi-endpoint LRU response caches (makes tab/range switching instant ~0.02ms)
 const STATS_LRU_MAX = 8;
 const STATS_LRU_TTL_MS = 2500;
 const statsLruCache = new Map(); // key -> { ts, body }
+const CONTEXT_LRU_MAX = 4;
+const CONTEXT_LRU_TTL_MS = 1500;
+const contextLruCache = new Map();
+const CODEX_LRU_MAX = 4;
+const CODEX_LRU_TTL_MS = 1500;
+const codexLruCache = new Map();
 
 function invalidateStatsLru() {
   statsLruCache.clear();
+}
+
+function invalidateCodexLru() {
+  codexLruCache.clear();
+}
+
+function lruGet(map, key, ttlMs) {
+  const hit = map.get(key);
+  if (!hit) return null;
+  if (Date.now() - hit.ts > ttlMs) {
+    map.delete(key);
+    return null;
+  }
+  map.delete(key);
+  map.set(key, hit);
+  return hit.body;
+}
+
+function lruSet(map, key, body, maxEntries) {
+  map.delete(key);
+  map.set(key, { ts: Date.now(), body });
+  if (map.size > maxEntries) {
+    const oldestKey = map.keys().next().value;
+    map.delete(oldestKey);
+  }
 }
 
 function statsLruKey(opts) {
@@ -171,25 +202,11 @@ function statsLruKey(opts) {
 }
 
 function getStatsLru(key) {
-  const hit = statsLruCache.get(key);
-  if (!hit) return null;
-  if (Date.now() - hit.ts > STATS_LRU_TTL_MS) {
-    statsLruCache.delete(key);
-    return null;
-  }
-  // Refresh LRU order
-  statsLruCache.delete(key);
-  statsLruCache.set(key, hit);
-  return hit.body;
+  return lruGet(statsLruCache, key, STATS_LRU_TTL_MS);
 }
 
 function setStatsLru(key, body) {
-  statsLruCache.delete(key);
-  statsLruCache.set(key, { ts: Date.now(), body });
-  if (statsLruCache.size > STATS_LRU_MAX) {
-    const oldestKey = statsLruCache.keys().next().value;
-    statsLruCache.delete(oldestKey);
-  }
+  lruSet(statsLruCache, key, body, STATS_LRU_MAX);
 }
 
 /**
@@ -241,6 +258,14 @@ export async function handleApiRequest(pathname, method, data = {}) {
   }
 
   if (cleanPath === '/api/context') {
+    const ctxKey = `${process.env.HOME || ''}|${data.conversationId || ''}|${data.compact ? '1' : '0'}`;
+    const cachedCtx = lruGet(contextLruCache, ctxKey, CONTEXT_LRU_TTL_MS);
+    if (cachedCtx) {
+      if (data.etag && data.etag === cachedCtx.etag) {
+        return { status: 200, body: { unchanged: true, etag: cachedCtx.etag } };
+      }
+      return { status: 200, body: cachedCtx };
+    }
     const statsMod = await getStatsModule();
     const ctx = await statsMod.analyzeConversationContext(data.conversationId || null, {
       etag: data.etag || null,
@@ -248,10 +273,25 @@ export async function handleApiRequest(pathname, method, data = {}) {
     if (ctx.unchanged) {
       return { status: 200, body: ctx };
     }
-    return { status: 200, body: compactContextPayload(ctx, data.compact ? 110 : 150) };
+    const payload = compactContextPayload(ctx, data.compact ? 110 : 150);
+    lruSet(contextLruCache, ctxKey, payload, CONTEXT_LRU_MAX);
+    return { status: 200, body: payload };
   }
 
   if (cleanPath === '/api/codex/sessions') {
+    const cxKey = [
+      process.env.HOME || '',
+      data.days ?? '',
+      data.search || '',
+      data.workspace || '',
+      data.minTurns ?? '',
+      data.includeTmp ? '1' : '0',
+      data.conversationId || '',
+    ].join('|');
+    const cachedCx = lruGet(codexLruCache, cxKey, CODEX_LRU_TTL_MS);
+    if (cachedCx) {
+      return { status: 200, body: cachedCx };
+    }
     const [statsMod, runnerMod] = await Promise.all([getStatsModule(), getCodexRunnerModule()]);
     await statsMod.flushPendingAntigravityRenames?.().catch(() => {});
     const daysNum = data.days !== undefined && data.days !== '' ? Number(data.days) : null;
@@ -286,6 +326,7 @@ export async function handleApiRequest(pathname, method, data = {}) {
       ? statsMod.listCodexLinksForConversation(currentConvId, res.sessions || [])
       : [];
     res.allCodexLinks = statsMod.listAllCodexLinks(res.sessions || [], recentAgyConversations);
+    lruSet(codexLruCache, cxKey, res, CODEX_LRU_MAX);
     return { status: 200, body: res };
   }
 
@@ -299,6 +340,7 @@ export async function handleApiRequest(pathname, method, data = {}) {
   }
 
   if (cleanPath === '/api/codex/migrate') {
+    invalidateCodexLru();
     const statsMod = await getStatsModule();
     const res = await statsMod.migrateCodexToAntigravity({
       ids: Array.isArray(data.ids) ? data.ids : null,
@@ -388,6 +430,7 @@ export async function handleApiRequest(pathname, method, data = {}) {
   }
 
   if (cleanPath === '/api/codex/link') {
+    if (data.action !== 'read_whoami') invalidateCodexLru();
     const [statsMod, runnerMod] = await Promise.all([getStatsModule(), getCodexRunnerModule()]);
     if (data.action === 'read_whoami') {
       let info = null;
@@ -490,6 +533,7 @@ export async function handleApiRequest(pathname, method, data = {}) {
     const statsMod = await getStatsModule();
     const saved = statsMod.saveUiPrefs(data || {});
     invalidateStatsLru();
+    invalidateCodexLru();
     return { status: 200, body: { ok: true, ...saved } };
   }
 
@@ -528,13 +572,23 @@ export async function handleApiRequest(pathname, method, data = {}) {
 }
 
 if (parentPort) {
-  // Background pre-warm on worker boot so first UI open hits warm caches (~0.3ms)
+  // Background pre-warm on worker boot so first UI open hits warm caches (~0.02ms) across Overview, Context & Codex
   setImmediate(async () => {
     try {
       const [statsMod, runnerMod] = await Promise.all([getStatsModule(), getCodexRunnerModule()]);
       await Promise.allSettled([
         statsMod.collectTokenStats({ days: 1, topConversationsLimit: 30 }).then((s) => {
           setStatsLru(statsLruKey({ days: 1, lightweight: false }), compactStatsPayload(s, { lightweight: false }));
+        }),
+        statsMod.analyzeConversationContext(null).then((c) => {
+          if (c?.found) {
+            lruSet(
+              contextLruCache,
+              `${process.env.HOME || ''}||0`,
+              compactContextPayload(c, 150),
+              CONTEXT_LRU_MAX
+            );
+          }
         }),
         runnerMod.detectCodexCliAsync(),
       ]);

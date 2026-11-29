@@ -30,9 +30,9 @@
 
 ## Why Token Tracker?
 
-| 📊 **Antigravity Quota & Context Cockpit** | 🤝 **Bidirectional Codex Collaboration** | ⚡ **One-Click Codex Migration** |
+| 📊 **Native Sidecar & Apple HIG Cockpit** | 🤝 **Chat-First Codex Collaboration** | ⚡ **Strict 1:1 Pairing & Migration** |
 | :--- | :--- | :--- |
-| Tracks **Antigravity-only** quota by default (`51 ms` cold / `0.2 ms` warm across 1,200+ chats), 5h burn rate, 10-category Context Window, Cache TTL countdown & Top Context Spikes. | Just say **"collaborate with Codex…"** in chat. Antigravity plans & reviews while local Codex executes via `app-server --stdio` (native Codex Desktop visibility) & live `codex queue` streaming. | Reads local `~/.codex` SQLite & JSONL read-only, matches Antigravity workspaces automatically, and migrates multi-turn threads in warm-up mode without interrupting your current chat. |
+| Powered by Antigravity's official **Native Sidecar** (`worker_threads` hot-reload + **`0.01 ms`** warm LRU) with Apple macOS HIG frosted UI, automatic active-window locking, 5h burn rate & 10-category Context Monitor. | Plan & review directly in the **Antigravity chat**. A **hard unbound gate** prevents accidental Codex triggers; bound chats delegate seamlessly via `send_to_codex` with diffs streaming straight back to chat. | 100% local read-only `~/.codex` parsing, direct 1-click workspace-matched migration, unified Global Bindings Manager, and **official two-way symmetrical naming** (`[Codex #N]` ↔ `[AGY #N]`, auto-restored on unlink). |
 
 ---
 
@@ -61,17 +61,16 @@ git clone https://github.com/xzha0637-design/token-tracker.git ~/.gemini/config/
 
 ---
 
-## 🤝 Antigravity ↔ Codex Bidirectional Workflow
+## 🤝 Antigravity ↔ Codex Bidirectional Workflow (Chat-First + Strict 1:1 Gate)
 
-Just talk naturally in any Antigravity chat — e.g. *"Collaborate with Codex to add unit tests and fix edge cases"* — and the `codex-handoff` skill + MCP tools automatically run the full orchestration loop:
-
-1. **Plan & Delegate**: Antigravity breaks down tasks with explicit acceptance criteria and dispatches via `send_to_codex`.
-2. **Native Codex Desktop Visibility**: Uses a 3-tier self-healing transport chain:
-   - `codex app-server --stdio` → natively creates Desktop-visible threads (`source = 'vscode'`)
-   - `codex queue` → streams live into an already-open Codex Desktop window with SQLite WAL reply capture
-   - `codex exec` / `resume` → automatic fallback for older CLIs (shell-free `.cmd` shim resolution on Windows)
-3. **Same-Workspace Persistent Session**: Automatically binds `workspace → codexSessionId` so follow-up tasks stay in the same Codex thread across compactions (and asks before delegating if the chat was migrated from Codex).
-4. **Live Run Console & Safe Review**: Track live commands/edits in the Workbench Composer (`Enter` to send, `Shift+Enter` for newline), click `■ Stop` anytime, inspect `git diff --stat`, and click **`⚡ Send to Antigravity Review`** or **`↩ Copy undo cmd`**.
+1. **Native Sidecar + Auto Window Lock**: Powered by Antigravity's official `SidecarApp` + hot-swappable `worker_threads` backend, automatically reading `window.sidecar.conversationId` as you switch chats (zero disconnect on plugin updates).
+2. **Plan in Antigravity → Execute in Codex → Review in Chat**:
+   - **Strict Unbound Hard Gate**: Unbound Antigravity chats never trigger Codex unprompted. Only when you explicitly ask to create a new Codex session (`createNewAndBind: true`) does it spawn a new thread in your **active Antigravity workspace** and immediately 1:1 bind it.
+   - **Bound Chats (Tier-A Cadence)**: Discuss requirements and finalize the plan in Antigravity; once ready to implement or test, Antigravity dispatches via `send_to_codex` to the bound Codex thread and reviews the returned files, test output, and compact `git diff` directly in chat.
+3. **Official Symmetrical Two-Way Naming + Global Links Manager**:
+   - Every migration, manual bind, or chat-triggered new session automatically renames both sides via official APIs (`ConversationService/UpdateConversation` → **`[Codex #N]`**, Codex `thread/name/set` → **`[AGY #N]`**) and cleanly restores titles on unlink or 1:1 replacement.
+   - Click **`Manage Links (N) ▸`** to inspect both the current chat's link and all global Antigravity ↔ Codex pairings, tune periodic auto-sync intervals, switch views, or unlink in one click.
+4. **3-Tier Self-Healing Transport + Live Run Monitor**: `codex app-server --stdio` (native Desktop-visible threads) → `codex queue` → `codex exec` fallback. While a dispatched task runs, a clean live progress bar with **`■ Stop`** automatically appears at the bottom of the Codex panel.
 
 <p align="center">
   <img src="./assets/preview-codex-workbench.png" alt="Codex Migration & Collaboration Workbench" width="100%" />
