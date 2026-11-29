@@ -2146,15 +2146,25 @@ export async function collectTokenStats(options = {}) {
     return cachedAgg.stats;
   }
 
-  const rolling5hBucket = emptyBucket();
+  const baseCacheKey = JSON.stringify([
+    snapshotSig,
+    modelFilter ?? null,
+    workspaceFilter ?? null,
+    sourceFilter ?? null,
+    lightweight ? 1 : 0,
+  ]);
+  const baseWinCache = collectTokenStats._baseWinCache || (collectTokenStats._baseWinCache = new Map());
+  const cachedBase = baseWinCache.get(baseCacheKey) || null;
+
+  const rolling5hBucket = cachedBase ? null : emptyBucket();
   const allRecords = [];
   const activeToolRollups = []; // { convId, tr } from compacted entries
   const calendarStartDate = shiftDateKey(today, -35);
-  const calendarByDayMap = new Map(); // date -> { total: bucket, models: Map<model, bucket> }
-  let calendarTotalTokens = 0;
-  const allSeenModels = new Set();
-  const allSourcesSet = new Set();
-  const recentConvCandidates = [];
+  const calendarByDayMap = cachedBase ? null : new Map(); // date -> { total: bucket, models: Map<model, bucket> }
+  let calendarTotalTokens = cachedBase ? cachedBase.calendarTotalTokens : 0;
+  const allSeenModels = cachedBase ? new Set(cachedBase.allSeenModels) : new Set();
+  const allSourcesSet = cachedBase ? new Set(cachedBase.allSourcesSet) : new Set();
+  const recentConvCandidates = cachedBase ? null : [];
 
   for (const { convId, product, recs, toolRollups } of scannedEntries) {
     const srcKey = String(product || 'antigravity').toLowerCase();
@@ -2189,10 +2199,10 @@ export async function collectTokenStats(options = {}) {
       if (!latestConvRec || (r.tsMs || 0) >= (latestConvRec.tsMs || 0)) {
         latestConvRec = r;
       }
-      const recTs = r.tsMs || Date.parse(r.createdAt) || 0;
-      const inRolling = !r.calls && recTs >= fiveHoursAgoMs && recTs <= nowMs + 60_000;
-      const inCal = !lightweight && r.date >= calendarStartDate && r.date <= today;
       const inRange = (!startDate || r.date >= startDate) && (!endDate || r.date <= endDate);
+      const recTs = cachedBase ? 0 : (r.tsMs || Date.parse(r.createdAt) || 0);
+      const inRolling = !cachedBase && !r.calls && recTs >= fiveHoursAgoMs && recTs <= nowMs + 60_000;
+      const inCal = !cachedBase && !lightweight && r.date >= calendarStartDate && r.date <= today;
       if (inRolling || inCal || inRange) {
         const recCost = estimateCostUsd(r.model, r.inputTokens, r.cacheReadTokens, r.outputTokens, r.cacheWriteTokens || 0);
         if (inRolling) {
@@ -2227,7 +2237,7 @@ export async function collectTokenStats(options = {}) {
       }
     }
 
-    if (!lightweight && latestConvRec) {
+    if (!cachedBase && !lightweight && latestConvRec) {
       const meta = convMeta.get(convId);
       const isSubagent = lineage.isSubagent;
       const title = isSubagent
@@ -2259,10 +2269,12 @@ export async function collectTokenStats(options = {}) {
     }
   }
 
-  const recentConversations = recentConvCandidates
-    .sort((a, b) => b.lastTsMs - a.lastTsMs)
-    .slice(0, 35)
-    .map(({ lastTsMs: _ts, ...rest }) => rest);
+  const recentConversations = cachedBase
+    ? cachedBase.recentConversations
+    : recentConvCandidates
+        .sort((a, b) => b.lastTsMs - a.lastTsMs)
+        .slice(0, 35)
+        .map(({ lastTsMs: _ts, ...rest }) => rest);
 
   const totalsBucket = emptyBucket();
   const mainRoleBucket = emptyBucket();
@@ -2860,23 +2872,36 @@ export async function collectTokenStats(options = {}) {
   const absM = String(Math.abs(offsetMin) % 60).padStart(2, '0');
   const tzOffset = `UTC${sign}${absH}:${absM}`;
 
-  const activityCalendar = [...calendarByDayMap.entries()]
-    .sort(([d1], [d2]) => (d1 < d2 ? 1 : -1))
-    .map(([dayDate, entry]) => ({
-      date: dayDate,
-      ...finalizeBucket(entry.total),
-      models: [...entry.models.entries()]
-        .map(([modelId, b]) => ({
-          model: modelId,
-          displayName: formatModelDisplayName(modelId),
-          ...finalizeBucket(b),
-        }))
-        .sort((a, b) => b.totalTokens - a.totalTokens)
-        .slice(0, 5),
-    }));
+  const activityCalendar = cachedBase
+    ? cachedBase.activityCalendar
+    : [...calendarByDayMap.entries()]
+        .sort(([d1], [d2]) => (d1 < d2 ? 1 : -1))
+        .map(([dayDate, entry]) => ({
+          date: dayDate,
+          ...finalizeBucket(entry.total),
+          models: [...entry.models.entries()]
+            .map(([modelId, b]) => ({
+              model: modelId,
+              displayName: formatModelDisplayName(modelId),
+              ...finalizeBucket(b),
+            }))
+            .sort((a, b) => b.totalTokens - a.totalTokens)
+            .slice(0, 5),
+        }));
 
   const totals = finalizeBucket(totalsBucket);
-  const rolling5h = finalizeBucket(rolling5hBucket);
+  const rolling5h = cachedBase ? cachedBase.rolling5h : finalizeBucket(rolling5hBucket);
+  if (!cachedBase) {
+    if (baseWinCache.size >= 4) baseWinCache.delete(baseWinCache.keys().next().value);
+    baseWinCache.set(baseCacheKey, {
+      rolling5h,
+      activityCalendar,
+      calendarTotalTokens,
+      recentConversations,
+      allSeenModels: [...allSeenModels],
+      allSourcesSet: [...allSourcesSet],
+    });
+  }
   const roleSplit = {
     main: finalizeBucket(mainRoleBucket),
     subagent: finalizeBucket(subagentRoleBucket),
@@ -3208,11 +3233,17 @@ function scanLocalStaticContext(workspacePath = '') {
   return data;
 }
 
+const staticAuditTtlCache = new Map(); // wsPath -> { at, data }
+
 export function auditStaticContext(workspacePath = '') {
-  const res = scanLocalStaticContext(workspacePath);
+  const key = workspacePath || '';
+  const now = Date.now();
+  const hit = staticAuditTtlCache.get(key);
+  if (hit && now - hit.at < 30_000) return hit.data;
+  const res = scanLocalStaticContext(key);
   const codexSkillsSync = auditCodexSkillsSync();
-  return {
-    workspacePath: workspacePath || '',
+  const data = {
+    workspacePath: key,
     totals: {
       skillsTokens: res.skillsTokens,
       skillsCount: res.skillsCount,
@@ -3228,6 +3259,9 @@ export function auditStaticContext(workspacePath = '') {
     rules: res.audit.rules,
     codexSkillsSync,
   };
+  if (staticAuditTtlCache.size > 16) staticAuditTtlCache.clear();
+  staticAuditTtlCache.set(key, { at: now, data });
+  return data;
 }
 
 export function renderStaticAuditMarkdown(audit, langOpt = null) {
@@ -3505,17 +3539,23 @@ export async function analyzeConversationContext(targetConvId = null, options = 
           const convId = entry.name;
           const logsDir = join(brainDir, convId, '.system_generated', 'logs');
           const compactPath = join(logsDir, 'transcript.jsonl');
-          let st;
-          try {
-            st = statSync(compactPath);
-          } catch {
-            continue;
+          const cached = fileCache.get(compactPath);
+          let mtimeMs = 0;
+          let size = 0;
+          // Reuse v5 disk/memory cache for frozen sessions (>24h) to skip thousands of statSync syscalls
+          if (cached && cached.compacted && now - (cached.mtimeMs || 0) >= FROZEN_SUBAGENT_AGE_MS) {
+            mtimeMs = cached.mtimeMs || 0;
+            size = cached.size || 0;
+          } else {
+            let st;
+            try {
+              st = statSync(compactPath);
+            } catch {
+              continue;
+            }
+            mtimeMs = st.mtimeMs;
+            size = st.size;
           }
-          const fullPath = join(logsDir, 'transcript_full.jsonl');
-          let fullStat = null;
-          try {
-            fullStat = statSync(fullPath);
-          } catch {}
           const lineage = getLineage(convId);
           const meta = convMeta.get(convId);
           const isSubagent = lineage.isSubagent;
@@ -3529,9 +3569,9 @@ export async function analyzeConversationContext(targetConvId = null, options = 
             convId,
             product,
             compactPath,
-            fullPath: fullStat ? fullPath : null,
-            mtimeMs: Math.max(st.mtimeMs, fullStat ? fullStat.mtimeMs : 0),
-            size: fullStat ? fullStat.size : st.size,
+            fullPath: null, // Deferred: stat transcript_full.jsonl only for the selected target (1 syscall vs 1,200+)
+            mtimeMs,
+            size,
             title,
             isSubagent,
             agentName: meta?.agentName || '',
@@ -3615,6 +3655,16 @@ export async function analyzeConversationContext(targetConvId = null, options = 
         latestMain && latestOverall.mtimeMs - latestMain.mtimeMs < 6 * 3600 * 1000
           ? latestMain
           : latestOverall;
+    }
+    // Deferred stat of transcript_full.jsonl for the single selected target
+    if (target && !target.fullPath && target.compactPath) {
+      const candidateFull = join(dirname(target.compactPath), 'transcript_full.jsonl');
+      try {
+        const fsStat = statSync(candidateFull);
+        target.fullPath = candidateFull;
+        target.mtimeMs = Math.max(target.mtimeMs || 0, fsStat.mtimeMs);
+        target.size = fsStat.size;
+      } catch {}
     }
   }
 
