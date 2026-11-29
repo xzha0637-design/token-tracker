@@ -46,6 +46,7 @@
     tab: 'overview',
     prevAnalyticsTab: 'overview',
     codexDays: 3, // 3 | 7 | 14 | 30 | null (all)
+    codexSource: 'all', // 'all' | 'codex' | 'claude'
     codexUserPickedWindow: false,
     codexSearch: '',
     codexWorkspace: '',
@@ -1121,6 +1122,18 @@
     }
 
     const inlineCostEl = $('kpi-cost-inline');
+    const budgetEl = $('budget-pill');
+    if (budgetEl && stats.budget) {
+      const b = stats.budget;
+      budgetEl.classList.remove('warn', 'crit');
+      if (b.config?.enabled && b.config.dailyUsdLimit > 0) {
+        if (b.status === 'critical') budgetEl.classList.add('crit');
+        else if (b.status === 'warning') budgetEl.classList.add('warn');
+        budgetEl.textContent = `🎯 ${Math.round(b.dailyPct)}% ($${(b.todayCostUsd || 0).toFixed(1)}/$${b.config.dailyUsdLimit})`;
+      } else {
+        budgetEl.textContent = T('🎯 设预算', '🎯 Budget');
+      }
+    }
     $('kpi-primary-label').textContent = `${scopeName} · ${T('总 Token（含缓存）', 'Total Tokens (incl. cache)')}`;
     $('kpi-primary-value').textContent = fmtShortTok(t.totalTokens);
     if (inlineCostEl) inlineCostEl.textContent = `≈ ${fmtUsd(totalCost)}`;
@@ -2170,6 +2183,35 @@
     if (filtered.length === 0) {
       listEl.innerHTML = '<div class="empty-state">该分类下暂无工具调用记录</div>';
       return;
+    }
+
+    const ghostCard = $('ghost-assets-card');
+    const ghostBody = $('ghost-assets-body');
+    const ga = stats.ghostAssets;
+    if (ghostCard && ghostBody) {
+      if (ga && ga.unusedMcpCount > 0 && Array.isArray(ga.unusedMcp) && ga.unusedMcp.length > 0) {
+        ghostCard.classList.remove('hidden');
+        const gt = $('ghost-title');
+        const gs = $('ghost-savings-badge');
+        const gh = $('ghost-hint');
+        if (gt) gt.textContent = T('💡 幽灵 MCP 瘦身建议', '💡 Ghost MCP Savings');
+        if (gs) {
+          gs.textContent = T(
+            `${ga.unusedMcpCount} 个闲置 · 可省 ${fmtShortTok(ga.totalReclaimableTurn0Tokens)}/窗 (~$${ga.estWeeklyUsdSavings}/周)`,
+            `${ga.unusedMcpCount} unused · save ${fmtShortTok(ga.totalReclaimableTurn0Tokens)}/turn (~$${ga.estWeeklyUsdSavings}/wk)`
+          );
+        }
+        if (gh) gh.textContent = T('已加载到 Turn-0 但近期 0 调用', 'Loaded at Turn-0 with 0 calls');
+        ghostBody.innerHTML = ga.unusedMcp
+          .slice(0, 8)
+          .map(
+            (u) =>
+              `<span class="ghost-chip" title="${escapeHtml(u.name)} (${u.toolsCount} tools)">${escapeHtml(u.name)} · ${fmtShortTok(u.turn0Tokens)}</span>`
+          )
+          .join('');
+      } else {
+        ghostCard.classList.add('hidden');
+      }
     }
 
     const maxCalls = Math.max(filtered[0]?.calls || 1, 1);
@@ -3231,6 +3273,7 @@
       const fetcher = window.sidecar?.fetch || fetch;
       const params = new URLSearchParams();
       if (state.codexDays && Number.isFinite(state.codexDays)) params.set('days', String(state.codexDays));
+      if (state.codexSource && state.codexSource !== 'all') params.set('source', state.codexSource);
       if (state.codexSearch.trim()) params.set('search', state.codexSearch.trim());
       if (state.codexWorkspace) params.set('workspace', state.codexWorkspace);
       if (state.codexHideShort) params.set('minTurns', '3');
@@ -3593,19 +3636,33 @@
       sendSandbox.options[1].textContent = T('可改文件', 'Write files');
     }
     const cliHint = $('codex-cli-hint');
+    const topCodexBtn = $('btn-codex-workbench');
     if (cliHint) {
       const cli = data?.codexCli;
+      if (topCodexBtn) {
+        topCodexBtn.textContent = cli?.available
+          ? T('● Codex 协同', '● Codex')
+          : T('Codex 协同', 'Codex');
+      }
       if (cli && cli.available === false) {
         cliHint.classList.remove('hidden');
-        cliHint.textContent = T(
-          '未检测到本机 codex CLI · 运行 npm i -g @openai/codex 后即可直接在这里或由 Neon 指挥 Codex 干活',
-          'Local codex CLI not found · Install via `npm i -g @openai/codex` to dispatch tasks from here or via Neon'
-        );
+        cliHint.innerHTML = `${T('未检测到本机 codex CLI ·', 'Local codex CLI not found ·')} <button type="button" class="recipe-chip" id="btn-copy-codex-install">📋 ${T('复制安装命令', 'Copy install cmd')}</button>`;
+        $('btn-copy-codex-install')?.addEventListener('click', () => {
+          window.__TOKEN_TRACKER_MCP__?.copyText?.('npm install -g @openai/codex && codex login');
+          showCodexToast(T('✓ 已复制安装命令', '✓ Copied install command'), true);
+        });
+      } else if (cli && cli.available && cli.authenticated === false) {
+        cliHint.classList.remove('hidden');
+        cliHint.innerHTML = `${T('检测到 codex CLI 但未登录 ·', 'Codex CLI found but not logged in ·')} <button type="button" class="recipe-chip" id="btn-copy-codex-login">📋 ${T('复制 codex login', 'Copy codex login')}</button>`;
+        $('btn-copy-codex-login')?.addEventListener('click', () => {
+          window.__TOKEN_TRACKER_MCP__?.copyText?.('codex login');
+          showCodexToast(T('✓ 已复制 codex login', '✓ Copied codex login'), true);
+        });
       } else if (cli && cli.available) {
         cliHint.classList.remove('hidden');
         cliHint.textContent = T(
-          `✓ 已就绪：${cli.version || 'codex CLI'} · 支持直接续聊或由 Antigravity (Neon) 编排派单`,
-          `✓ Ready: ${cli.version || 'codex CLI'} · Dispatch directly or orchestrate via Antigravity (Neon)`
+          `✓ 已就绪：${cli.version || 'codex CLI'} [已登录] · 支持直接续聊或在对话框说「跟 Codex 协同工作」`,
+          `✓ Ready: ${cli.version || 'codex CLI'} [auth ok] · Dispatch here or say "collaborate with Codex" in chat`
         );
       } else {
         cliHint.classList.add('hidden');
@@ -4055,12 +4112,14 @@
             : '';
           const diffPart = out.gitDiffStat ? `\n\n--- git diff --stat ---\n${out.gitDiffStat.slice(0, 600)}` : '';
           resBox.textContent = `✓ Codex ${T('完成', 'done')} (${sec}s${fNote}${out.transport ? ` · ${out.transport}` : ''})${out.sessionId ? ` · #${out.sessionId.slice(0, 8)}` : ''}\n${(out.reply || T('任务已执行完毕。', 'Task completed.')).slice(0, 800)}${diffPart}`;
+          const actRow = document.createElement('div');
+          actRow.className = 'codex-result-actions';
           if (window.__TOKEN_TRACKER_MCP__?.sendMessage) {
             const revBtn = document.createElement('button');
             revBtn.type = 'button';
             revBtn.className = 'icon-btn text-btn';
-            revBtn.style.cssText = 'display:block;margin-top:6px;font-size:11px';
-            revBtn.textContent = T('⚡ 发给 Antigravity Review', '⚡ Send to Antigravity for Review');
+            revBtn.style.fontSize = '11px';
+            revBtn.textContent = T('⚡ 发给 Antigravity Review', '⚡ Send to Antigravity Review');
             revBtn.addEventListener('click', () => {
               const reviewPrompt = T(
                 `请帮我审查刚由 Codex 完成的改动（会话 #${(out.sessionId || '').slice(0, 8)}，目录 \`${out.cwd || ''}\`）：\n\n${(out.reply || '').slice(0, 1200)}${out.gitDiffStat ? `\n\nGit Diff:\n\`\`\`\n${out.gitDiffStat.slice(0, 800)}\n\`\`\`` : ''}`,
@@ -4068,8 +4127,22 @@
               );
               window.__TOKEN_TRACKER_MCP__.sendMessage(reviewPrompt);
             });
-            resBox.appendChild(revBtn);
+            actRow.appendChild(revBtn);
           }
+          if (out.modifiedFiles?.length > 0 && window.__TOKEN_TRACKER_MCP__?.copyText) {
+            const undoBtn = document.createElement('button');
+            undoBtn.type = 'button';
+            undoBtn.className = 'icon-btn text-btn';
+            undoBtn.style.fontSize = '11px';
+            undoBtn.textContent = T('↩ 复制回滚命令', '↩ Copy undo cmd');
+            undoBtn.addEventListener('click', async () => {
+              const files = out.modifiedFiles.map((f) => JSON.stringify(f.path)).join(' ');
+              await window.__TOKEN_TRACKER_MCP__.copyText(`git checkout -- ${files}`);
+              showCodexToast(T('✓ 已复制精准回滚命令', '✓ Copied git checkout undo command'), true);
+            });
+            actRow.appendChild(undoBtn);
+          }
+          if (actRow.childElementCount > 0) resBox.appendChild(actRow);
         } else {
           resBox.textContent = `✕ ${out.error || T('Codex 执行失败', 'Codex execution failed')}`;
         }
@@ -4104,6 +4177,99 @@
       const fetcher = window.sidecar?.fetch || fetch;
       await fetcher('/api/codex/cancel', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
     } catch {}
+  });
+
+  // Workbench source toggle (All / Codex / Claude)
+  $('codex-source-group')?.querySelectorAll('[data-cx-src]').forEach((b) => {
+    b.addEventListener('click', () => {
+      state.codexSource = b.dataset.cxSrc || 'all';
+      $('codex-source-group').querySelectorAll('[data-cx-src]').forEach((x) => {
+        const active = x === b;
+        x.classList.toggle('active', active);
+        x.setAttribute('aria-selected', active ? 'true' : 'false');
+      });
+      fetchCodexSessions({ force: true });
+    });
+  });
+
+  // Quick Recipe chips above Composer
+  const RECIPES = {
+    test: {
+      sb: 'workspace-write',
+      zh: '为最近改动的核心逻辑补充单元测试，覆盖边界条件，并运行测试套件确认全部通过。',
+      en: 'Add unit tests covering edge cases for the recent changes and run the test suite until all tests pass.',
+    },
+    debug: {
+      sb: 'read-only',
+      zh: '排查以下报错的根因，定位具体文件和行号，给出最小修复方案（先只读分析，暂不改文件）：\n',
+      en: 'Diagnose the root cause of the error below (exact file & line) and propose a minimal fix (read-only first):\n',
+    },
+    refactor: {
+      sb: 'workspace-write',
+      zh: '对目标模块做最小化重构以提升可读性与性能，保持对外接口 100% 兼容，并跑全量构建与测试验证。',
+      en: 'Refactor the target module for clarity & performance while keeping APIs 100% compatible, then run build & tests.',
+    },
+    review: {
+      sb: 'read-only',
+      zh: '审查当前工作区 git diff，按 P0/P1/P2 列出潜在 Bug、边界风险与改进建议。',
+      en: 'Review the current workspace git diff and list potential bugs, edge cases, and fixes prioritized P0/P1/P2.',
+    },
+  };
+  $('codex-recipes')?.querySelectorAll('[data-recipe]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const r = RECIPES[btn.dataset.recipe];
+      const inp = $('codex-send-input');
+      const sb = $('codex-send-sandbox');
+      if (!r || !inp) return;
+      inp.value = T(r.zh, r.en);
+      if (sb) sb.value = r.sb;
+      inp.focus();
+    });
+  });
+
+  // Budget Guard inline configuration
+  $('budget-pill')?.addEventListener('click', async () => {
+    const cur = state.stats?.budget?.config || { enabled: false, dailyUsdLimit: 25 };
+    const raw = window.prompt(
+      T(
+        '设置每日 Antigravity 预算上限（USD，输入 0 关闭护栏）：',
+        'Set daily Antigravity budget limit in USD (enter 0 to disable):'
+      ),
+      cur.enabled ? String(cur.dailyUsdLimit) : '25'
+    );
+    if (raw === null) return;
+    const val = Number(raw);
+    if (!Number.isFinite(val) || val < 0) return;
+    try {
+      const fetcher = window.sidecar?.fetch || fetch;
+      await fetcher('/api/budget', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ enabled: val > 0, dailyUsdLimit: val || cur.dailyUsdLimit }),
+      });
+      fetchStats({ force: true });
+    } catch {}
+  });
+
+  // 1-click Redacted Shareable AI Dev Report
+  $('btn-share-report')?.addEventListener('click', async () => {
+    const st = state.stats;
+    const btn = $('btn-share-report');
+    if (!st || !btn || !window.__TOKEN_TRACKER_MCP__?.copyText) return;
+    const t = st.totals || {};
+    const topModels = (st.byModel || [])
+      .slice(0, 3)
+      .map((m) => `- **${m.displayName}**: ${fmtShortTok(m.totalTokens)} (${fmtUsd(m.estCostUsd)} · ${fmtPct(m.cacheHitRate)} cache)`)
+      .join('\n');
+    const md = T(
+      `### 📊 我的 Antigravity AI 研发战报（${state.range}）\n- **总消耗**：\`${fmtShortTok(t.totalTokens)}\`（≈ \`${fmtUsd(t.estCostUsd)}\` · 缓存命中率 \`${fmtPct(t.cacheHitRate)}\`，省下 \`${fmtUsd(t.savedByCacheUsd)}\`）\n- **调用规模**：\`${fmtNum(t.calls)}\` 次调用 · \`${fmtNum(t.conversations)}\` 个会话\n- **主力模型**：\n${topModels}\n\n> Generated by [Token Tracker for Antigravity](https://github.com/xzha0637-design/token-tracker)（已自动脱敏项目名与路径）`,
+      `### 📊 My Antigravity AI Dev Report (${state.range})\n- **Total Usage**: \`${fmtShortTok(t.totalTokens)}\` (≈ \`${fmtUsd(t.estCostUsd)}\` · \`${fmtPct(t.cacheHitRate)}\` cache hit, saved \`${fmtUsd(t.savedByCacheUsd)}\`)\n- **Volume**: \`${fmtNum(t.calls)}\` calls · \`${fmtNum(t.conversations)}\` sessions\n- **Top Models**:\n${topModels}\n\n> Generated by [Token Tracker for Antigravity](https://github.com/xzha0637-design/token-tracker) (paths & project names redacted)`
+    );
+    if (await window.__TOKEN_TRACKER_MCP__.copyText(md)) {
+      const prev = btn.textContent;
+      btn.textContent = '✓';
+      setTimeout(() => { btn.textContent = prev; }, 1500);
+    }
   });
 
   $('btn-codex-send')?.addEventListener('click', submitSendToCodex);

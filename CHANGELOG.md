@@ -2,6 +2,18 @@
 
 All notable changes to **Token Tracker for Antigravity** are documented in this file.
 
+## [2.1.0] - 2026-11-29
+
+### Added (PM UX & Value Surfaces)
+- **Interactive Budget Guard Pill (`🎯 预算`)**: Live daily Antigravity spend % in the Hero bar with 1-click inline daily USD budget configuration (`save_budget_config`) and warning/critical color states.
+- **Ghost MCP Savings Card (`💡 幽灵 MCP 瘦身建议`)**: Surfaces Turn-0 loaded MCP servers with 0 recent calls directly in the `Tools` tab, showing reclaimable Turn-0 tokens and estimated weekly USD savings.
+- **1-Click Shareable AI Dev Report (`战报`)**: Copies an auto-redacted (no project names or local paths) Markdown AI engineering summary to clipboard.
+- **Workbench Productivity Upgrades**:
+  - `All / Codex / Claude` source filter pills in Workbench.
+  - 4 Quick Recipe chips (`🧪 补单测`, `🔍 查报错`, `♻️ 重构跑测`, `📝 审代码`) above Composer with auto-configured sandbox mode.
+  - Safe Undo Hint (`↩ 复制回滚命令`) generating exact `git checkout -- <files>` after `workspace-write` runs.
+  - 1-click onboarding copy chips (`npm install -g @openai/codex` / `codex login`) when local CLI is missing or unauthenticated, plus live `● Codex 协同` ready dot in topbar.
+
 ## [2.0.4] - 2026-11-29
 
 ### Improved
