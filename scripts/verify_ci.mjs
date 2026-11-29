@@ -1052,6 +1052,39 @@ console.log(JSON.stringify({ type: 'item.completed', item: { type: 'agent_messag
     assert.ok(progPrompt.includes('migrated-transcripts/codex-long-test-1234.md'), 'Expected externalized clean .md archive path for >240K extreme transcripts');
     assert.ok(progPrompt.includes('Earlier compaction summary: finalized schema and auth.'), 'Expected native Codex compaction summary');
     assert.ok(readFileSync(join(process.env.TOKEN_TRACKER_DATA_DIR, 'migrated-transcripts', 'codex-long-test-1234.md'), 'utf8').includes('Extreme 1:'));
+
+    // Verify native compaction boundary folding: 100% user queries preserved verbatim, pre-compaction Codex replies folded, post-compaction verbatim
+    const foldedPrompt = buildCodexWarmupPrompt(
+      {
+        meta: { rawId: 'codex-compact-fold-5678', title: 'Compacted Task', workspacePath: '', modelDisplayName: 'GPT-5', tokensUsed: 80000 },
+        turnCount: 6,
+        userRequests: ['Original user goal U1', 'Mid-course correction U2', 'Latest post-compaction goal U3'],
+        qaMilestones: [],
+        fullMessages: [
+          { role: 'user', text: 'Original user goal U1', jsonlStartLine: 10, jsonlEndLine: 10 },
+          { role: 'assistant', text: 'Pre-compaction verbose Codex reply A1 ' + 'x'.repeat(3000), jsonlStartLine: 11, jsonlEndLine: 15 },
+          { role: 'user', text: 'Mid-course correction U2', jsonlStartLine: 20, jsonlEndLine: 20 },
+          { role: 'assistant', text: 'Pre-compaction verbose Codex reply A2 ' + 'y'.repeat(3000), jsonlStartLine: 21, jsonlEndLine: 25 },
+          { role: 'user', text: 'Latest post-compaction goal U3', jsonlStartLine: 40, jsonlEndLine: 40 },
+          { role: 'assistant', text: 'Post-compaction live Codex reply A3', jsonlStartLine: 41, jsonlEndLine: 42 },
+        ],
+        modifiedFiles: [],
+        recentCommands: [],
+        recentErrors: [],
+        latestReply: 'Post-compaction live Codex reply A3',
+        compactionCount: 1,
+        compactionSummaries: ['Native summary of A1 and A2 decisions.'],
+        compactionBoundaries: [{ jsonlLine: 30, messageIndex: 4, summary: 'Native summary of A1 and A2 decisions.' }],
+      },
+      'en',
+      { intent: 'warmup', includeGitState: false }
+    );
+    assert.ok(foldedPrompt.includes('**Latest Request (#3)**: Latest post-compaction goal U3'), 'Expected Latest Request in [P0] for multi-turn session');
+    assert.ok(foldedPrompt.includes('Original user goal U1') && foldedPrompt.includes('Mid-course correction U2') && foldedPrompt.includes('Latest post-compaction goal U3'), 'All user queries must be preserved verbatim');
+    assert.ok(foldedPrompt.includes('Native summary of A1 and A2 decisions.'), 'Pre-compaction Codex replies should be replaced by native compaction summary');
+    assert.ok(!foldedPrompt.includes('Pre-compaction verbose Codex reply A1'), 'Pre-compaction Codex reply A1 should be folded out of inline prompt');
+    assert.ok(foldedPrompt.includes('Post-compaction live Codex reply A3'), 'Post-compaction Codex reply must remain verbatim');
+    assert.ok(readFileSync(join(process.env.TOKEN_TRACKER_DATA_DIR, 'migrated-transcripts', 'codex-compact-fold-5678.md'), 'utf8').includes('Pre-compaction verbose Codex reply A1'));
   } finally {
     if (prevDataForArchive === undefined) delete process.env.TOKEN_TRACKER_DATA_DIR;
     else process.env.TOKEN_TRACKER_DATA_DIR = prevDataForArchive;

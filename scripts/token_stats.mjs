@@ -4690,6 +4690,11 @@ export async function generateSessionHandoffBrief(targetConvId = null, langOpt =
       }
     }
     lines.push(`- **Original Goal**: ${firstGoal}`);
+    if (userRequests.length > 1) {
+      const lastReq = userRequests[userRequests.length - 1];
+      const lastReqText = typeof lastReq === 'string' ? lastReq : lastReq?.text || '';
+      if (lastReqText) lines.push(`- **Latest Request (#${userRequests.length})**: ${lastReqText}`);
+    }
     if (filesList.length > 0) {
       lines.push('');
       lines.push('### Files Created / Modified');
@@ -4750,6 +4755,11 @@ export async function generateSessionHandoffBrief(targetConvId = null, langOpt =
       }
     }
     lines.push(`- **初始目标**：${firstGoal}`);
+    if (userRequests.length > 1) {
+      const lastReq = userRequests[userRequests.length - 1];
+      const lastReqText = typeof lastReq === 'string' ? lastReq : lastReq?.text || '';
+      if (lastReqText) lines.push(`- **最新诉求（#${userRequests.length}）**：${lastReqText}`);
+    }
     if (filesList.length > 0) {
       lines.push('');
       lines.push('### 已修改 / 创建的关键文件');
@@ -5261,12 +5271,18 @@ async function readCodexSessionDetail(target = '1') {
   };
   let compactionCount = 0;
   const compactionSummaries = [];
-  const pushCompactionSummary = (rawText) => {
+  const compactionBoundaries = [];
+  const pushCompactionSummary = (rawText, jsonlLine = 0) => {
     const clean = maskSecrets(String(rawText || '').trim());
     if (!clean || clean.length < 20) return;
     const clipped = clean.length > 4000 ? clean.slice(0, 4000) + '…' : clean;
     if (compactionSummaries[compactionSummaries.length - 1] !== clipped) {
       compactionSummaries.push(clipped);
+      compactionBoundaries.push({
+        jsonlLine: Number(jsonlLine) || 0,
+        messageIndex: fullMessages.length,
+        summary: clipped,
+      });
     }
   };
   let latestReply = '';
@@ -5450,7 +5466,7 @@ async function readCodexSessionDetail(target = '1') {
         if (obj.type === 'compacted' || (obj.type === 'event_msg' && obj.payload?.type === 'compacted')) {
           compactionCount += 1;
           const sumTxt = obj.payload?.message || obj.payload?.summary || obj.message || obj.summary || '';
-          if (sumTxt) pushCompactionSummary(sumTxt);
+          if (sumTxt) pushCompactionSummary(sumTxt, lineNum);
         }
         if (obj.type === 'turn_context' && obj.payload?.model) {
           curModel = normalizeModelId(obj.payload.model);
@@ -5615,6 +5631,7 @@ async function readCodexSessionDetail(target = '1') {
     toolStats: [...toolStats.values()].sort((a, b) => b.chars - a.chars),
     compactionCount,
     compactionSummaries,
+    compactionBoundaries,
     latestReply,
     userChars,
     assistantChars,
@@ -5831,6 +5848,11 @@ export async function generateCodexHandoffBrief(target = '1', langOpt = null) {
       }
     }
     lines.push(`- **Original Goal**: ${firstGoal}`);
+    if (userRequests.length > 1) {
+      const lastReq = userRequests[userRequests.length - 1];
+      const lastReqText = typeof lastReq === 'string' ? lastReq : lastReq?.text || '';
+      if (lastReqText) lines.push(`- **Latest Request (#${userRequests.length})**: ${lastReqText}`);
+    }
     if (tailReqs.length > 0) {
       lines.push('');
       lines.push('## Most Recent User Requests in Codex');
@@ -5893,6 +5915,11 @@ export async function generateCodexHandoffBrief(target = '1', langOpt = null) {
       }
     }
     lines.push(`- **初始目标**：${firstGoal}`);
+    if (userRequests.length > 1) {
+      const lastReq = userRequests[userRequests.length - 1];
+      const lastReqText = typeof lastReq === 'string' ? lastReq : lastReq?.text || '';
+      if (lastReqText) lines.push(`- **最新诉求（#${userRequests.length}）**：${lastReqText}`);
+    }
     if (tailReqs.length > 0) {
       lines.push('');
       lines.push('## Codex 中最近的指令');
@@ -6274,6 +6301,7 @@ export function buildCodexWarmupPrompt(detail, langOpt = null, options = {}) {
     latestReply,
     compactionCount,
     compactionSummaries = [],
+    compactionBoundaries = [],
   } = detail;
   const firstGoal = userRequests[0] || meta.title;
   const filesList = modifiedFiles;
@@ -6310,6 +6338,77 @@ export function buildCodexWarmupPrompt(detail, langOpt = null, options = {}) {
     const total = fullMessages.length;
     let totalChars = 0;
     for (let i = 0; i < total; i++) totalChars += fullMessages[i].text.length + 32;
+
+    // Native compaction boundary folding (strictly guarded: only when Codex actually compacted
+    // with a plaintext summary AND collapsing pre-compaction Codex replies saves >= 4,000 chars).
+    // 100% of User queries are ALWAYS preserved verbatim; full unclipped transcript is archived to `.md`.
+    const lastBoundary = compactionBoundaries.length > 0 ? compactionBoundaries[compactionBoundaries.length - 1] : null;
+    if (lastBoundary?.summary) {
+      let cutIdx = 0;
+      if (lastBoundary.jsonlLine > 0 && fullMessages.some((m) => m.jsonlEndLine)) {
+        for (let i = 0; i < total; i++) {
+          if (fullMessages[i].jsonlEndLine && fullMessages[i].jsonlEndLine <= lastBoundary.jsonlLine) {
+            cutIdx = i + 1;
+          }
+        }
+      } else if (lastBoundary.messageIndex > 0) {
+        cutIdx = Math.min(total, lastBoundary.messageIndex);
+      }
+      if (cutIdx >= 4 && cutIdx < total) {
+        let preCodexChars = 0;
+        let preCodexCount = 0;
+        let preUserChars = 0;
+        let postChars = 0;
+        for (let i = 0; i < cutIdx; i++) {
+          if (fullMessages[i].role === 'user') preUserChars += fullMessages[i].text.length + 32;
+          else {
+            preCodexChars += fullMessages[i].text.length + 32;
+            preCodexCount++;
+          }
+        }
+        for (let i = cutIdx; i < total; i++) postChars += fullMessages[i].text.length + 32;
+        const foldedChars = preUserChars + lastBoundary.summary.length + postChars;
+        if (preCodexCount >= 2 && preCodexChars >= lastBoundary.summary.length + 4000 && foldedChars <= INLINE_PROGRESSIVE_CAP) {
+          const archivePath = options.archiveFullTranscript !== false ? writeExternalizedCodexTranscript(detail, lang) : '';
+          out.push(
+            isEn
+              ? `## [P1] Compaction-Folded History (All User Queries Preserved · #1–#${cutIdx} Codex Replies Folded · #${cutIdx + 1}–#${total} Full)`
+              : `## [P1] 按原生压缩边界折叠的对话历史（用户全部原话保留 · #1–#${cutIdx} Codex 回复已折叠 · #${cutIdx + 1}–#${total} 全文）`
+          );
+          if (archivePath) {
+            out.push(
+              isEn
+                ? `> 📄 **100% unclipped full transcript (${total} msgs)** archived at \`${archivePath}\` — pre-compaction Codex replies (#1–#${cutIdx}, ${preCodexCount} replies) are replaced below by Codex's native compaction summary while keeping every user query verbatim; read the archive on demand via \`read_file\` if needed.`
+                : `> 📄 **100% 无截断对话全文（共 ${total} 条）**已归档至 \`${archivePath}\` —— 下方完整保留了压缩前后的全部用户原始指令，仅将压缩前 #1–#${cutIdx} 中的 ${preCodexCount} 条 Codex 回复折叠为原生压缩摘要；如需查阅早期某条 Codex 完整回复，可按需 \`read_file\` 读取。`
+            );
+            out.push('');
+          }
+          for (let i = 0; i < cutIdx; i++) {
+            const m = fullMessages[i];
+            if (m.role !== 'user') continue;
+            const roleLabel = isEn ? 'User' : '用户';
+            out.push(`### #${i + 1} · ${roleLabel}${latestUserTag(i, isEn)}${fmtLineAnchor(m)}`);
+            out.push(m.text);
+            out.push('');
+          }
+          out.push(
+            isEn
+              ? `### Codex Native Compaction Summary (replaces ${preCodexCount} Codex replies in #1–#${cutIdx})`
+              : `### Codex 原生压缩摘要（替代 #1–#${cutIdx} 中的 ${preCodexCount} 条 Codex 回复）`
+          );
+          out.push(lastBoundary.summary);
+          out.push('');
+          for (let i = cutIdx; i < total; i++) {
+            const m = fullMessages[i];
+            const roleLabel = m.role === 'user' ? (isEn ? 'User' : '用户') : 'Codex';
+            out.push(`### #${i + 1} · ${roleLabel}${latestUserTag(i, isEn)}${fmtLineAnchor(m)}`);
+            out.push(m.text);
+            out.push('');
+          }
+          return out;
+        }
+      }
+    }
 
     if (totalChars <= INLINE_PROGRESSIVE_CAP) {
       out.push(
@@ -6434,6 +6533,11 @@ export function buildCodexWarmupPrompt(detail, langOpt = null, options = {}) {
       }
     }
     lines.push(`- **Original Goal**: ${firstGoal}`);
+    if (userRequests.length > 1) {
+      const lastReq = userRequests[userRequests.length - 1];
+      const lastReqText = typeof lastReq === 'string' ? lastReq : lastReq?.text || '';
+      if (lastReqText) lines.push(`- **Latest Request (#${userRequests.length})**: ${lastReqText}`);
+    }
     if (filesList.length > 0) {
       lines.push('');
       lines.push('### Files Created / Modified in Codex');
@@ -6526,6 +6630,11 @@ export function buildCodexWarmupPrompt(detail, langOpt = null, options = {}) {
       }
     }
     lines.push(`- **初始目标**：${firstGoal}`);
+    if (userRequests.length > 1) {
+      const lastReq = userRequests[userRequests.length - 1];
+      const lastReqText = typeof lastReq === 'string' ? lastReq : lastReq?.text || '';
+      if (lastReqText) lines.push(`- **最新诉求（#${userRequests.length}）**：${lastReqText}`);
+    }
     if (filesList.length > 0) {
       lines.push('');
       lines.push('### Codex 中修改 / 创建的关键文件');
