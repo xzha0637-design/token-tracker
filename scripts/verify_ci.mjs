@@ -25,7 +25,6 @@ function step(msg) {
 step('1. Syntax check all source & bundle scripts');
 for (const rel of [
   'scripts/lib/atomic-fs.mjs',
-  'scripts/lib/budget.mjs',
   'scripts/token_stats.mjs',
   'scripts/codex_runner.mjs',
   'scripts/context_hook.mjs',
@@ -51,7 +50,7 @@ for (const bRel of [
   const bytes = readFileSync(join(ROOT, bRel)).length;
   assert.ok(bytes < 32 * 1024, `Expected lean iframe bundle (<32 KB) for ${bRel}, got ${(bytes / 1024).toFixed(1)} KB`);
 }
-assert.ok(readFileSync(join(ROOT, 'mcp/dist/app.min.js')).length < 145 * 1024, 'Expected minified app.min.js < 145 KB');
+assert.ok(readFileSync(join(ROOT, 'mcp/dist/app.min.js')).length < 130 * 1024, 'Expected minified app.min.js < 130 KB');
 assert.ok(readFileSync(join(ROOT, 'mcp/dist/styles.min.css')).length < 48 * 1024, 'Expected minified styles.min.css < 48 KB');
 console.log('  ✓ All JS/MJS files passed node --check');
 
@@ -749,7 +748,7 @@ try {
     const r = await call('resources/read', { uri });
     const html = r.result.contents[0].text;
     if (uri === 'ui://token-tracker/dashboard.html') {
-      assert.ok(html.length < 225 * 1024, `Expected minified dashboard HTML < 225 KB, got ${(html.length / 1024).toFixed(1)} KB`);
+      assert.ok(html.length < 205 * 1024, `Expected minified dashboard HTML < 205 KB, got ${(html.length / 1024).toFixed(1)} KB`);
     }
     const scripts = [...html.matchAll(/<script>([\s\S]*?)<\/script>/gi)];
     assert.ok(scripts.length >= 1, `Expected inline scripts in ${uri}`);
@@ -886,25 +885,13 @@ console.log(JSON.stringify({ type: 'turn.completed', usage: { input_tokens: 1200
   assert.equal(missingJson.codexAvailable, false);
   assert.ok(missingJson.installHint && missingJson.installHint.includes('@openai/codex'));
 
-  // Test v2.0.0: atomic-fs SemVer/numeric sorting + budget guard + app-server transport & anti-double-exec
+  // Test v2.0.0: atomic-fs SemVer/numeric sorting + app-server transport & anti-double-exec
   const atomicMod = await import('./lib/atomic-fs.mjs');
   assert.deepEqual(['v8.9.4', 'v22.14.0', 'v20.11.0'].sort(atomicMod.compareSemverDesc), ['v22.14.0', 'v20.11.0', 'v8.9.4']);
   assert.deepEqual(
     ['thread_history_10.sqlite', 'thread_history_2.sqlite', 'thread_history_9.sqlite'].sort(atomicMod.compareNumericSuffixAsc),
     ['thread_history_2.sqlite', 'thread_history_9.sqlite', 'thread_history_10.sqlite']
   );
-
-  const budgetMod = await import('./lib/budget.mjs');
-  const savedBudget = budgetMod.saveBudgetConfig(
-    { enabled: true, dailyUsdLimit: 10, window5hUsdLimit: 4, warnAtPct: 80, cacheDropStreakWarn: 2 },
-    { env }
-  );
-  assert.equal(savedBudget.enabled, true);
-  const evalWarn = budgetMod.evaluateBudgetAlerts({ todayCostUsd: 8.5, window5hCostUsd: 4.5, consecutiveCacheDrops: 2, env });
-  assert.equal(evalWarn.status, 'critical');
-  assert.ok(evalWarn.alerts.some((a) => a.kind === 'daily_budget_warning'));
-  assert.ok(evalWarn.alerts.some((a) => a.kind === 'window5h_budget_exceeded'));
-  assert.ok(evalWarn.alerts.some((a) => a.kind === 'cache_drop_streak'));
 
   // Test app-server --stdio native transport & post-init crash anti-double-exec
   const mockAppSrv = join(fakeHome, 'mock-codex-appsrv');
@@ -965,8 +952,8 @@ console.log(JSON.stringify({ type: 'item.completed', item: { type: 'agent_messag
   assert.equal(crashRes.transport, 'app-server');
   assert.ok(!String(crashRes.reply || '').includes('SHOULD_NOT_FALLBACK'));
 
-  // Test /context help, /codex help & /claude 0-LLM hooks
-  for (const helpCmd of ['/context help en', '/codex help zh', '/claude']) {
+  // Test /context help & /codex help 0-LLM hooks
+  for (const helpCmd of ['/context help en', '/codex help zh']) {
     const hOut = JSON.parse(
       execFileSync('node', [join(ROOT, 'scripts/context_hook.mjs')], {
         input: JSON.stringify({ lastUserInput: helpCmd, conversationId: 'conv-main-0001' }),
@@ -995,7 +982,6 @@ console.log(JSON.stringify({ type: 'item.completed', item: { type: 'agent_messag
     'scripts/context_hook.mjs',
     'scripts/statusline.mjs',
     'scripts/lib/atomic-fs.mjs',
-    'scripts/lib/budget.mjs',
     'mcp/server.mjs',
     'mcp/bridge.mjs',
     'mcp/inline-bridge.mjs',

@@ -17,7 +17,6 @@
       </div>
       <div class="topbar-right">
         <button type="button" id="btn-codex-workbench" class="icon-btn text-btn codex-top-btn" title="打开 Codex 双向协同与迁移工作台">Codex 协同</button>
-        <button type="button" id="btn-share-report" class="icon-btn text-btn" title="一键复制自动脱敏的 AI 研发战报（可直接分享）">战报</button>
         <button type="button" id="btn-lang" class="icon-btn text-btn" title="Switch language (EN / 中文)">EN</button>
         <button type="button" id="btn-pricing" class="icon-btn text-btn" title="查看或自定义模型单价 (pricing.json)">定价</button>
         <button type="button" id="btn-copy-md" class="icon-btn text-btn" title="一键复制当前视图 Markdown 复盘">MD</button>
@@ -71,7 +70,6 @@
               <div class="hero-caption-row">
                 <span class="hero-caption" id="kpi-primary-label">今日总消耗（含缓存）</span>
                 <div class="hero-pills-right">
-                  <button type="button" class="burn-5h-pill budget-pill" id="budget-pill" title="点击配置每日预算与烧钱护栏">🎯 预算</button>
                   <span class="burn-5h-pill hidden" id="burn-5h-pill" title="过去 5 小时滚动窗口消耗水位"></span>
                   <span class="role-split-pill hidden" id="role-split-pill"></span>
                 </div>
@@ -182,17 +180,6 @@
           <div id="thinking-models" class="thinking-models"></div>
         </section>
 
-        <section class="surface ghost-card hidden" id="ghost-assets-card">
-          <div class="section-bar" style="margin-bottom:8px">
-            <div class="section-title-group">
-              <h2 class="section-title" id="ghost-title">💡 幽灵 MCP 瘦身建议</h2>
-              <span class="section-badge" id="ghost-savings-badge">—</span>
-            </div>
-            <span class="section-hint" id="ghost-hint">已加载但近期 0 调用</span>
-          </div>
-          <div id="ghost-assets-body" class="ghost-chips"></div>
-        </section>
-
         <section class="surface">
           <div class="section-bar">
             <div class="section-title-group">
@@ -210,15 +197,8 @@
         </section>
       </div>
 
-      <!-- 3B. Workspaces / Projects & Client Sources Panel -->
+      <!-- 3B. Workspaces / Projects Panel -->
       <div id="tab-workspaces" class="tab-panel">
-        <section class="surface" id="sources-card">
-          <div class="section-bar">
-            <h2 class="section-title" id="sources-title">客户端 / 工具来源</h2>
-            <span class="section-hint" id="sources-hint">点击按客户端筛选</span>
-          </div>
-          <div id="source-pills" class="source-pills"></div>
-        </section>
         <section class="surface">
           <div class="section-bar">
             <h2 class="section-title" id="ws-title">工作区 / 项目归因</h2>
@@ -318,11 +298,6 @@
                 <button type="button" role="tab" class="range-pill" data-cx-days="30" aria-selected="false">近 30 天</button>
                 <button type="button" role="tab" class="range-pill" data-cx-days="all" aria-selected="false">全部</button>
               </div>
-              <div class="range-pills codex-range-pills" role="tablist" id="codex-source-group" aria-label="来源筛选">
-                <button type="button" role="tab" class="range-pill active" data-cx-src="all" aria-selected="true">全部</button>
-                <button type="button" role="tab" class="range-pill" data-cx-src="codex" aria-selected="false">Codex</button>
-                <button type="button" role="tab" class="range-pill" data-cx-src="claude" aria-selected="false">Claude</button>
-              </div>
             </div>
             <div id="codex-ws-pills" class="codex-ws-pills hidden"></div>
             <div class="codex-search-row">
@@ -368,12 +343,6 @@
             </div>
             <div id="codex-composer" class="codex-composer">
               <div id="codex-binding-bar" class="codex-cli-hint hidden"></div>
-              <div id="codex-recipes" class="codex-recipes">
-                <button type="button" class="recipe-chip" data-recipe="test">🧪 补单测</button>
-                <button type="button" class="recipe-chip" data-recipe="debug">🔍 查报错</button>
-                <button type="button" class="recipe-chip" data-recipe="refactor">♻️ 重构跑测</button>
-                <button type="button" class="recipe-chip" data-recipe="review">📝 审代码</button>
-              </div>
               <div id="codex-send-result" class="codex-send-result hidden"></div>
               <div class="codex-composer-row">
                 <textarea id="codex-send-input" class="session-search-input" rows="2" placeholder="给 Codex 发指令（Enter 发送 · Shift+Enter 换行，支持粘贴报错与验收标准）…" autocomplete="off" style="resize:vertical;min-height:40px;max-height:140px;line-height:1.4"></textarea>

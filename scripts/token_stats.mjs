@@ -26,9 +26,6 @@ import { homedir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { atomicWriteJson, atomicWriteText } from './lib/atomic-fs.mjs';
-import { evaluateBudgetAlerts, loadBudgetConfig, saveBudgetConfig } from './lib/budget.mjs';
-
-export { evaluateBudgetAlerts, loadBudgetConfig, saveBudgetConfig };
 
 const SETTINGS_MODEL_RE = /Model Selection` from .*? to ([^.\n]+)\./;
 
@@ -2913,60 +2910,6 @@ export async function collectTokenStats(options = {}) {
     }
   }
 
-  // Ghost Assets Audit: cross-reference Turn-0 loaded MCP servers against actual tool calls (60s TTL cache)
-  let ghostAssets = null;
-  if (!lightweight) {
-    try {
-      const stCache = collectTokenStats._staticAuditCache;
-      const audit =
-        stCache && nowMs - stCache.at < 60_000
-          ? stCache.data
-          : (collectTokenStats._staticAuditCache = { at: nowMs, data: auditStaticContext('') }).data;
-      const usedServers = new Set();
-      for (const t of byTool) {
-        if (t.category === 'mcp' && t.tool.startsWith('mcp:')) {
-          const srv = t.tool.slice(4).split('/')[0].toLowerCase();
-          if (srv) usedServers.add(srv);
-        }
-      }
-      const mcpList = Array.isArray(audit?.mcpServers) ? audit.mcpServers : [];
-      const unusedMcp = mcpList
-        .filter((s) => s.name && !usedServers.has(String(s.name).toLowerCase()))
-        .map((s) => {
-          const tok = Number(s.tokens) || 0;
-          const estWeeklyTokens = tok * 35; // ~5 fresh sessions/day × 7d
-          const estWeeklyUsd = Number(((estWeeklyTokens * 2.5) / 1_000_000).toFixed(3));
-          return {
-            name: s.name,
-            toolsCount: s.toolsCount || 0,
-            turn0Tokens: tok,
-            estWeeklyTokens,
-            estWeeklyUsd,
-          };
-        })
-        .sort((a, b) => b.turn0Tokens - a.turn0Tokens);
-      ghostAssets = {
-        totalMcpServers: mcpList.length,
-        unusedMcpCount: unusedMcp.length,
-        totalReclaimableTurn0Tokens: unusedMcp.reduce((acc, x) => acc + x.turn0Tokens, 0),
-        estWeeklyUsdSavings: Number(unusedMcp.reduce((acc, x) => acc + x.estWeeklyUsd, 0).toFixed(2)),
-        unusedMcp: unusedMcp.slice(0, 12),
-      };
-    } catch {}
-  }
-
-  // Budget & Burn-Rate Guard evaluation
-  const todayCalEntry = calendarByDayMap.get(today);
-  const todaySpendUsd = todayCalEntry
-    ? Number(todayCalEntry.total.estCostUsd.toFixed(4))
-    : date === today || days === 1
-      ? totals.estCostUsd
-      : 0;
-  const budget = evaluateBudgetAlerts({
-    todayCostUsd: todaySpendUsd,
-    window5hCostUsd: rolling5h.estCostUsd,
-  });
-
   const etag = `v6:${totalTranscriptFiles}:${Math.floor(latestMtime)}:${Math.floor(pricingState.mtimeMs)}:${totals.totalTokens}:${rolling5h.totalTokens}:${calendarTotalTokens}:${totals.calls}:${totalToolCalls}:${startDate || ''}:${endDate || ''}:${modelFilter || ''}:${workspaceFilter || ''}:${sourceFilter || ''}:${searchFilter || ''}`;
 
   const result = {
@@ -2977,8 +2920,6 @@ export async function collectTokenStats(options = {}) {
     filter: { days, date, startDate, endDate, model, workspace, source, search },
     scannedFiles: totalTranscriptFiles,
     etag,
-    budget,
-    ghostAssets,
     pricing: {
       path: getPricingFilePath(),
       overrideCount: Object.keys(pricingState.models).length,
@@ -4757,7 +4698,6 @@ export function auditCodexSkillsSync() {
 }
 
 const codexJsonlHeaderCache = new Map(); // filePath -> { mtimeMs, size, summary }
-const claudeHeaderCache = new Map(); // filePath -> { mtimeMs, size, summary }
 
 function summarizeCodexJsonlHeader(filePath) {
   try {
@@ -4839,79 +4779,6 @@ function summarizeCodexJsonlHeader(filePath) {
   } catch {
     return null;
   }
-}
-
-export function listClaudeCodeSessions({ limit = 60 } = {}) {
-  const files = collectCrossAgentFiles().filter((f) => f.type === 'claude-code');
-  const out = [];
-  for (const f of files) {
-    try {
-      const st = statSync(f.path);
-      const cached = claudeHeaderCache.get(f.path);
-      if (cached && cached.mtimeMs === st.mtimeMs && cached.size === st.size) {
-        if (cached.summary) out.push(cached.summary);
-        continue;
-      }
-      const raw = readFileSync(f.path, 'utf8');
-      let id = basename(f.path, '.jsonl');
-      let cwd = '';
-      let model = 'claude-sonnet';
-      let firstMsg = '';
-      let tokensUsed = 0;
-      let turnCount = 0;
-      for (const line of raw.split('\n')) {
-        if (!line || line.length < 2) continue;
-        let obj;
-        try { obj = JSON.parse(line); } catch { continue; }
-        if (obj.sessionId && typeof obj.sessionId === 'string') id = obj.sessionId;
-        if (!cwd && typeof obj.cwd === 'string' && obj.cwd.trim()) cwd = obj.cwd.trim();
-        if (obj.type === 'user') {
-          turnCount += 1;
-          if (!firstMsg) {
-            const c = obj.message?.content;
-            const txt = typeof c === 'string' ? c : Array.isArray(c) ? c.find((x) => x?.type === 'text')?.text || '' : '';
-            if (txt.trim()) firstMsg = txt.replace(/\s+/g, ' ').trim();
-          }
-        }
-        const usage = obj.message?.usage || obj.usage;
-        if (usage && typeof usage === 'object') {
-          if (obj.message?.model || obj.model) model = String(obj.message?.model || obj.model);
-          tokensUsed +=
-            (Number(usage.input_tokens) || 0) +
-            (Number(usage.cache_creation_input_tokens) || 0) +
-            (Number(usage.cache_read_input_tokens) || 0) +
-            (Number(usage.output_tokens) || 0);
-        }
-      }
-      if (!firstMsg && tokensUsed === 0) {
-        claudeHeaderCache.set(f.path, { mtimeMs: st.mtimeMs, size: st.size, summary: null });
-        continue;
-      }
-      const normModel = normalizeModelId(model);
-      const summary = {
-        conversationId: `claude:${id}`,
-        rawId: id,
-        source: 'claude',
-        title: (cleanCodexDisplayTitle(firstMsg) || `Claude (${id.slice(0, 8)})`).slice(0, 120),
-        workspacePath: cwd,
-        workspaceName: cwd ? basename(cwd.replace(/[/\\]+$/, '')) : '',
-        model: normModel,
-        modelDisplayName: formatModelDisplayName(normModel),
-        gitBranch: '',
-        tokensUsed,
-        turnCount: Math.max(1, turnCount),
-        contextWindow: getModelContextLimits(normModel).apiWindow,
-        updatedAtMs: Math.floor(st.mtimeMs),
-        updatedAt: new Date(st.mtimeMs).toISOString(),
-        archived: false,
-        rolloutPath: f.path,
-        storage: 'claude-jsonl',
-      };
-      claudeHeaderCache.set(f.path, { mtimeMs: st.mtimeMs, size: st.size, summary });
-      out.push(summary);
-    } catch {}
-  }
-  return out.sort((a, b) => (b.updatedAtMs || 0) - (a.updatedAtMs || 0)).slice(0, limit);
 }
 
 function extractTextFromContentArray(content) {
@@ -5032,95 +4899,24 @@ export async function listCodexSessions({ limit = 25, includeArchived = true } =
 }
 
 async function readCodexSessionDetail(target = '1') {
-  const isExplicitClaude = /^claude:/i.test(String(target || '').trim());
-  const codexSessions = isExplicitClaude ? [] : await listCodexSessions({ limit: 200, includeArchived: true });
-  const claudeSessions = listClaudeCodeSessions({ limit: 200 });
-  const sessions = isExplicitClaude ? claudeSessions : codexSessions;
-  if (sessions.length === 0 && claudeSessions.length === 0) return null;
+  const sessions = await listCodexSessions({ limit: 200, includeArchived: true });
+  if (sessions.length === 0) return null;
 
-  const rawTarget = String(target || '1').trim().replace(/^(?:codex:|claude:|#)/i, '');
-  const findIn = (arr) => {
-    if (!arr.length) return null;
-    if (!rawTarget || rawTarget === 'latest' || rawTarget === 'current') return arr[0];
-    if (/^\d+$/.test(rawTarget)) {
-      const idx = parseInt(rawTarget, 10) - 1;
-      return idx >= 0 && idx < arr.length ? arr[idx] : null;
-    }
+  const rawTarget = String(target || '1').trim().replace(/^(?:codex:|#)/i, '');
+  let meta = null;
+  if (!rawTarget || rawTarget === 'latest' || rawTarget === 'current') {
+    meta = sessions[0];
+  } else if (/^\d+$/.test(rawTarget)) {
+    const idx = parseInt(rawTarget, 10) - 1;
+    if (idx >= 0 && idx < sessions.length) meta = sessions[idx];
+  } else {
     const q = rawTarget.toLowerCase();
-    return (
-      arr.find((s) => s.rawId.toLowerCase() === q) ||
-      arr.find((s) => s.rawId.toLowerCase().startsWith(q)) ||
-      arr.find((s) => s.rawId.toLowerCase().includes(q)) ||
-      null
-    );
-  };
-  let meta = findIn(sessions) || (!isExplicitClaude && !/^\d+$/.test(rawTarget) ? findIn(claudeSessions) : null);
-  if (!meta) return null;
-
-  // Path 0: Claude Code JSONL detail extraction (first-class Workbench & /claude handoff)
-  if (meta.source === 'claude' && meta.rolloutPath && existsSync(meta.rolloutPath)) {
-    const userRequests = [];
-    const qaMilestones = [];
-    const modifiedFiles = new Map();
-    const recentCommands = [];
-    let latestReply = '';
-    let turnCount = 0;
-    let curMilestone = null;
-    try {
-      const raw = readFileSync(meta.rolloutPath, 'utf8');
-      for (const line of raw.split('\n')) {
-        if (!line || line.length < 2) continue;
-        let obj;
-        try { obj = JSON.parse(line); } catch { continue; }
-        if (obj.type === 'user') {
-          const c = obj.message?.content;
-          const txt = typeof c === 'string' ? c : Array.isArray(c) ? c.find((x) => x?.type === 'text')?.text || '' : '';
-          const clean = maskSecrets(String(txt || '').replace(/\s+/g, ' ').trim());
-          if (clean) {
-            turnCount += 1;
-            userRequests.push(clean.slice(0, 420));
-            curMilestone = { user: clean.slice(0, 260), assistant: '' };
-            qaMilestones.push(curMilestone);
-          }
-        } else if (obj.type === 'assistant' && Array.isArray(obj.message?.content)) {
-          const texts = [];
-          for (const blk of obj.message.content) {
-            if (!blk || typeof blk !== 'object') continue;
-            if (blk.type === 'text' && blk.text) texts.push(String(blk.text).trim());
-            else if (blk.type === 'tool_use') {
-              const tn = String(blk.name || '');
-              const inp = blk.input || {};
-              if ((tn === 'Edit' || tn === 'Write' || tn === 'MultiEdit') && inp.file_path) {
-                modifiedFiles.set(String(inp.file_path), tn === 'Write' ? 'A' : 'M');
-              } else if (tn === 'Bash' && inp.command) {
-                const cmd = maskSecrets(String(inp.command).replace(/\s+/g, ' ').trim()).slice(0, 140);
-                if (cmd) recentCommands.push({ cmd, exitCode: 0 });
-              }
-            }
-          }
-          const joined = maskSecrets(texts.join('\n').trim());
-          if (joined) {
-            latestReply = joined.slice(0, 2400);
-            if (curMilestone && !curMilestone.assistant) curMilestone.assistant = joined.slice(0, 320);
-          }
-        }
-      }
-    } catch {}
-    return {
-      meta: { ...meta, turnCount: Math.max(meta.turnCount || 1, turnCount) },
-      turnCount: Math.max(meta.turnCount || 1, turnCount),
-      userRequests: userRequests.slice(-12),
-      qaMilestones: qaMilestones.slice(-8),
-      modifiedFiles: [...modifiedFiles.entries()].map(([path, kind]) => ({ path, kind })).slice(0, 30),
-      recentCommands: recentCommands.slice(-10),
-      recentErrors: [],
-      mcpTools: [],
-      topTools: [],
-      compactionCount: 0,
-      latestReply,
-      breakdown: null,
-    };
+    meta =
+      sessions.find((s) => s.rawId.toLowerCase() === q) ||
+      sessions.find((s) => s.rawId.toLowerCase().startsWith(q)) ||
+      sessions.find((s) => s.rawId.toLowerCase().includes(q));
   }
+  if (!meta) return null;
 
   const histPath = findLatestCodexSqlite('thread_history');
   const detailKey = `${meta.rawId}|${meta.updatedAtMs || 0}|${sqliteFileSig(histPath)}|${meta.rolloutPath ? sqliteFileSig(meta.rolloutPath) : '0'}`;
@@ -5807,15 +5603,12 @@ export async function listCodexSessionsRich({
   workspace = '',
   minTurns = 0,
   includeTmp = false,
-  source = 'all',
   limit = 120,
 } = {}) {
-  const [codexRaw, projMap] = await Promise.all([
-    source === 'claude' ? Promise.resolve([]) : listCodexSessions({ limit: Math.max(limit, 200), includeArchived: true }),
+  const [rawList, projMap] = await Promise.all([
+    listCodexSessions({ limit: Math.max(limit, 200), includeArchived: true }),
     loadAntigravityProjectMap(),
   ]);
-  const claudeRaw = source === 'codex' ? [] : listClaudeCodeSessions({ limit: 80 });
-  const rawList = [...codexRaw, ...claudeRaw].sort((a, b) => (b.updatedAtMs || 0) - (a.updatedAtMs || 0));
   const skillsSync = auditCodexSkillsSync();
   const now = Date.now();
   const q = String(search || '').trim().toLowerCase();

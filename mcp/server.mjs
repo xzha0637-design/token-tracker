@@ -890,7 +890,6 @@ registerAppTool(
       workspace: z.string().optional(),
       minTurns: z.number().int().min(0).max(500).optional(),
       includeTmp: z.boolean().optional(),
-      source: z.enum(['all', 'codex', 'claude']).optional(),
     },
     _meta: { ui: { visibility: ['app'] } },
   },
@@ -902,7 +901,6 @@ registerAppTool(
       workspace: args.workspace || '',
       minTurns: args.minTurns || 0,
       includeTmp: Boolean(args.includeTmp),
-      source: args.source || 'all',
     });
     res.codexCli = await runnerMod.detectCodexCliAsync();
     res.bindings = runnerMod.listWorkspaceCodexBindings();
@@ -997,31 +995,6 @@ registerAppTool(
     return {
       content: [{ type: 'text', text: removed ? 'unbound' : 'not_found' }],
       structuredContent: { ok: true, removed, bindings: runnerMod.listWorkspaceCodexBindings() },
-    };
-  }
-);
-
-registerAppTool(
-  server,
-  'save_budget_config',
-  {
-    title: 'Save Budget & Burn-Rate Guard Configuration',
-    description: 'Internal app-only tool to update daily USD budget, 5-hour burn-rate limit, and cache-drop alert threshold.',
-    inputSchema: {
-      enabled: z.boolean().optional(),
-      dailyUsdLimit: z.number().min(0).optional(),
-      window5hUsdLimit: z.number().min(0).optional(),
-      warnAtPct: z.number().min(10).max(100).optional(),
-      cacheDropStreakWarn: z.number().int().min(1).max(10).optional(),
-    },
-    _meta: { ui: { visibility: ['app'] } },
-  },
-  async (args = {}) => {
-    const statsMod = await getStatsModule();
-    const saved = statsMod.saveBudgetConfig(args || {});
-    return {
-      content: [{ type: 'text', text: `Budget guard ${saved.enabled ? 'enabled' : 'disabled'} ($${saved.dailyUsdLimit}/day)` }],
-      structuredContent: { ok: true, budget: saved },
     };
   }
 );

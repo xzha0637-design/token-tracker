@@ -171,55 +171,6 @@ function parseInstantCommand(input) {
     };
   }
 
-  // 4. `/claude` [list|1..60|<idPrefix>|handoff <target>|help] [zh|en] → 0-LLM Claude Code list / handoff
-  const claudeMatch =
-    /^\/(?:token-tracker[:/])?claude(?:-handoff)?(?:\s+([a-z0-9:-]+))?(?:\s+([a-z0-9:-]+))?(?:\s+([a-z0-9:-]+))?$/i.exec(
-      input
-    );
-  if (claudeMatch) {
-    const tokens = [claudeMatch[1], claudeMatch[2], claudeMatch[3]].filter(Boolean);
-    let subMode = null;
-    let target = null;
-    let explicitLang = null;
-    for (const rawArg of tokens) {
-      const arg = rawArg.toLowerCase();
-      if (arg === 'zh' || arg === 'en') {
-        if (explicitLang) return null;
-        explicitLang = arg;
-        continue;
-      }
-      if (arg === 'list') {
-        if (subMode) return null;
-        subMode = 'claude-list';
-        continue;
-      }
-      if (arg === 'handoff') {
-        if (subMode) return null;
-        subMode = 'claude-handoff';
-        continue;
-      }
-      if (/^\d{1,2}$/.test(arg) && parseInt(arg, 10) >= 1 && parseInt(arg, 10) <= 60) {
-        if (target) return null;
-        target = arg;
-        if (!subMode) subMode = 'claude-handoff';
-        continue;
-      }
-      const cleanId = arg.replace(/^claude:/, '');
-      if (isUuidPrefix(cleanId)) {
-        if (target) return null;
-        target = cleanId;
-        if (!subMode) subMode = 'claude-handoff';
-        continue;
-      }
-      return null;
-    }
-    return {
-      kind: subMode || 'claude-list',
-      claudeTarget: target || '1',
-      explicitLang,
-    };
-  }
-
   return null;
 }
 
@@ -376,19 +327,8 @@ try {
   } else if (parsed.kind === 'codex-help') {
     const zh = statsMod.resolveLang(lang) !== 'en';
     markdown = zh
-      ? `### ⚡ \`/codex\` & \`/claude\` 协同速查表\n**0-LLM 瞬出命令（不消耗 Token）：**\n- \`/codex\` / \`/codex list\` — 列出本地 OpenAI Codex 会话\n- \`/codex 1\` 或 \`/codex <id前缀>\` — 导出该 Codex 会话的脱敏交接包\n- \`/claude\` / \`/claude 1\` — 列出本地 Claude Code 会话或导出交接包\n\n**走模型协同命令：**\n- \`/codex resume 1\` — 让 Antigravity 免复制直接接手该 Codex 任务继续干活\n- \`/codex send <任务说明>\` — 让 Antigravity 指挥本地 Codex CLI 执行并验收\n- \`/codex ui\` / \`/codex migrate\` — 打开跨端迁移与派活工作台`
-      : `### ⚡ \`/codex\` & \`/claude\` Collaboration Cheat Sheet\n**0-LLM Instant Commands (zero tokens):**\n- \`/codex\` / \`/codex list\` — List local OpenAI Codex sessions\n- \`/codex 1\` or \`/codex <idPrefix>\` — Generate redacted handoff brief\n- \`/claude\` / \`/claude 1\` — List local Claude Code sessions or export handoff brief\n\n**LLM-Orchestrated Commands:**\n- \`/codex resume 1\` — Have Antigravity continue that Codex thread directly\n- \`/codex send <task>\` — Delegate task to local Codex CLI and review its diff\n- \`/codex ui\` / \`/codex migrate\` — Open Cross-Agent Workbench`;
-  } else if (parsed.kind === 'claude-list') {
-    const sessions = statsMod.listClaudeCodeSessions({ limit: 10 });
-    markdown = statsMod.renderCodexSessionListMarkdown(sessions, lang);
-  } else if (parsed.kind === 'claude-handoff') {
-    const brief = await statsMod.generateCodexHandoffBrief(`claude:${parsed.claudeTarget || '1'}`, lang);
-    const resolvedLang = statsMod.resolveLang(lang);
-    const header =
-      resolvedLang === 'en'
-        ? '> **0-LLM Claude Code → Antigravity Handoff Brief** — Copy below into a fresh Antigravity chat:\n\n'
-        : '> **0-LLM Claude Code → Antigravity 交接包** — 复制以下内容粘贴到新对话即可无缝接力：\n\n';
-    markdown = brief.found ? header + brief.markdown : brief.markdown;
+      ? `### ⚡ \`/codex\` 协同速查表\n**0-LLM 瞬出命令（不消耗 Token）：**\n- \`/codex\` / \`/codex list\` — 列出本地 OpenAI Codex 会话\n- \`/codex 1\` 或 \`/codex <id前缀>\` — 导出该 Codex 会话的脱敏交接包\n\n**走模型协同命令：**\n- 直接说「跟 Codex 协同工作…」 — 自动按工作流派单给本机 Codex 并审查\n- \`/codex resume 1\` — 让 Antigravity 免复制直接接手该 Codex 任务\n- \`/codex ui\` / \`/codex migrate\` — 打开 Codex 迁移与协同工作台`
+      : `### ⚡ \`/codex\` Collaboration Cheat Sheet\n**0-LLM Instant Commands (zero tokens):**\n- \`/codex\` / \`/codex list\` — List local OpenAI Codex sessions\n- \`/codex 1\` or \`/codex <idPrefix>\` — Generate redacted handoff brief\n\n**LLM-Orchestrated Commands:**\n- Say "collaborate with Codex..." — Auto-delegates & reviews via MCP workflow\n- \`/codex resume 1\` — Have Antigravity continue that Codex thread directly\n- \`/codex ui\` / \`/codex migrate\` — Open Codex Migration & Command Workbench`;
   } else if (parsed.kind === 'codex-handoff') {
     const brief = await statsMod.generateCodexHandoffBrief(parsed.codexTarget || '1', lang);
     const resolvedLang = statsMod.resolveLang(lang);
