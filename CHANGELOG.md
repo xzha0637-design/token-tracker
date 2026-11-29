@@ -2,6 +2,13 @@
 
 All notable changes to **Token Tracker for Antigravity** are documented in this file.
 
+## [2.0.2] - 2026-11-29
+
+### Performance & Visual Polish
+- **Zero-I/O Cross-Agent Skip**: Default Antigravity-only queries now skip walking/stat'ing external Codex & Claude Code `.jsonl` files completely (O(1) directory check only), plus 60s TTL cache on Ghost MCP static audits and 30s TTL cache on `.git/HEAD` branch reads.
+- **60/120fps List Rendering**: Added `content-visibility: auto` on long session, Codex, daily, and context-step lists to skip off-screen layout & paint.
+- **Refined Visual Craft**: Added subtle ambient radial glow on the Hero KPI card, dark-mode metallic gradient KPI numerals, breathing pulse on live indicator dot, crisp focus rings, styled `🔗 Bound` thread bar, red-tinted `■ Stop` button, monospaced Live Run output box with status accent border, and native-like thin scrollbars.
+
 ## [2.0.1] - 2026-11-29
 
 ### Fixed

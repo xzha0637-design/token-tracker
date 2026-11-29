@@ -1956,16 +1956,18 @@ export async function collectTokenStats(options = {}) {
   const nowMs = Date.now();
   const fiveHoursAgoMs = nowMs - 5 * 3600 * 1000;
 
+  const needCrossAgentScan = Boolean(sourceFilter && !sourceFilter.startsWith('antigravity'));
   // Phase 1: Ultra-fast stat scan with 2.5s TTL snapshot for rapid filter/range switches
-  const dirSig = appDirs
-    .map((d) => {
-      try {
-        return `${d}:${Math.floor(statSync(join(d, 'brain')).mtimeMs)}`;
-      } catch {
-        return `${d}:0`;
-      }
-    })
-    .join('|');
+  const dirSig =
+    appDirs
+      .map((d) => {
+        try {
+          return `${d}:${Math.floor(statSync(join(d, 'brain')).mtimeMs)}`;
+        } catch {
+          return `${d}:0`;
+        }
+      })
+      .join('|') + (needCrossAgentScan ? '|xagent' : '|agy');
 
   let scannedEntries;
   let latestMtime = 0;
@@ -2046,53 +2048,55 @@ export async function collectTokenStats(options = {}) {
       }
     }
 
-    // Optional Cross-Agent Read-Only Scan (Claude Code & OpenAI Codex CLI; 0ms if absent).
-    // Note: Default totals count ONLY Antigravity usage; external agents are included only
-    // when explicitly queried via `source: 'codex-cli' | 'claude-code' | 'all'`.
-    for (const item of collectCrossAgentFiles()) {
-      const cachedEntry = fileCache.get(item.path);
-      if (
-        !needFullStatSweep &&
-        cachedEntry &&
-        cachedEntry.compacted &&
-        nowMs - (cachedEntry.mtimeMs || 0) >= FROZEN_ANY_AGE_MS
-      ) {
+    // Optional Cross-Agent Read-Only Scan (Claude Code & OpenAI Codex CLI).
+    // Default Antigravity-only queries skip walking external JSONLs completely (0ms I/O)
+    // and only check directory presence so the source filter stays discoverable.
+    if (needCrossAgentScan) {
+      for (const item of collectCrossAgentFiles()) {
+        const cachedEntry = fileCache.get(item.path);
+        if (
+          !needFullStatSweep &&
+          cachedEntry &&
+          cachedEntry.compacted &&
+          nowMs - (cachedEntry.mtimeMs || 0) >= FROZEN_ANY_AGE_MS
+        ) {
+          totalTranscriptFiles += 1;
+          totalBytes += cachedEntry.size || 0;
+          if (cachedEntry.mtimeMs > latestMtime) latestMtime = cachedEntry.mtimeMs;
+          seenFiles.add(item.path);
+          if (cachedEntry.records.length > 0) {
+            scannedEntries.push({
+              convId: cachedEntry.convId,
+              product: item.type,
+              recs: cachedEntry.records,
+              toolRollups: cachedEntry.toolRollups || null,
+            });
+          }
+          continue;
+        }
+        let st;
+        try {
+          st = statSync(item.path);
+        } catch {
+          continue;
+        }
         totalTranscriptFiles += 1;
-        totalBytes += cachedEntry.size || 0;
-        if (cachedEntry.mtimeMs > latestMtime) latestMtime = cachedEntry.mtimeMs;
+        totalBytes += st.size;
+        if (st.mtimeMs > latestMtime) latestMtime = st.mtimeMs;
         seenFiles.add(item.path);
-        if (cachedEntry.records.length > 0) {
+        const recs =
+          item.type === 'claude-code'
+            ? parseClaudeCodeFile(item.path, st)
+            : parseCodexSessionFile(item.path, st);
+        const updatedEntry = fileCache.get(item.path);
+        if (recs.length > 0) {
           scannedEntries.push({
-            convId: cachedEntry.convId,
+            convId: recs[0].conversationId,
             product: item.type,
-            recs: cachedEntry.records,
-            toolRollups: cachedEntry.toolRollups || null,
+            recs,
+            toolRollups: updatedEntry?.toolRollups || null,
           });
         }
-        continue;
-      }
-      let st;
-      try {
-        st = statSync(item.path);
-      } catch {
-        continue;
-      }
-      totalTranscriptFiles += 1;
-      totalBytes += st.size;
-      if (st.mtimeMs > latestMtime) latestMtime = st.mtimeMs;
-      seenFiles.add(item.path);
-      const recs =
-        item.type === 'claude-code'
-          ? parseClaudeCodeFile(item.path, st)
-          : parseCodexSessionFile(item.path, st);
-      const updatedEntry = fileCache.get(item.path);
-      if (recs.length > 0) {
-        scannedEntries.push({
-          convId: recs[0].conversationId,
-          product: item.type,
-          recs,
-          toolRollups: updatedEntry?.toolRollups || null,
-        });
       }
     }
 
@@ -2102,9 +2106,12 @@ export async function collectTokenStats(options = {}) {
       lastFullStatSweepMs = nowMs;
     }
 
-    // Evict deleted files from cache
-    for (const k of fileCache.keys()) {
+    // Evict deleted files from cache (preserve external agent cache entries when skipped)
+    for (const [k, entry] of fileCache.entries()) {
       if (!seenFiles.has(k)) {
+        if (!needCrossAgentScan && (entry?.product === 'claude-code' || entry?.product === 'codex-cli')) {
+          continue;
+        }
         fileCache.delete(k);
         diskCacheDirty = true;
         cacheMutationSeq += 1;
@@ -2461,21 +2468,32 @@ export async function collectTokenStats(options = {}) {
     }))
     .sort((a, b) => b.totalTokens - a.totalTokens);
 
+  if (!needCrossAgentScan) {
+    const h = homedir();
+    if (existsSync(join(h, '.claude', 'projects'))) allSourcesSet.add('claude-code');
+    if (existsSync(join(h, '.codex', 'sessions'))) allSourcesSet.add('codex-cli');
+  }
+
   const availableSources = [...allSourcesSet]
     .sort()
     .map((srcKey) => ({ source: srcKey, label: formatSourceLabel(srcKey, 'en') }));
 
+  const gitBranchCache = collectTokenStats._gitBranchCache || (collectTokenStats._gitBranchCache = new Map());
   const readWorkspaceGitBranch = (wsPath) => {
     if (!wsPath || wsPath === '__unassigned__') return '';
+    const hit = gitBranchCache.get(wsPath);
+    if (hit && nowMs - hit.at < 30_000) return hit.branch;
+    let branch = '';
     try {
       const headPath = join(wsPath, '.git', 'HEAD');
-      if (!existsSync(headPath)) return '';
-      const raw = readFileSync(headPath, 'utf8').trim();
-      const m = /^ref:\s*refs\/heads\/(.+)$/.exec(raw);
-      return m ? m[1].trim() : raw.slice(0, 10);
-    } catch {
-      return '';
-    }
+      if (existsSync(headPath)) {
+        const raw = readFileSync(headPath, 'utf8').trim();
+        const m = /^ref:\s*refs\/heads\/(.+)$/.exec(raw);
+        branch = m ? m[1].trim() : raw.slice(0, 10);
+      }
+    } catch {}
+    gitBranchCache.set(wsPath, { at: nowMs, branch });
+    return branch;
   };
 
   const byWorkspace = [...byWorkspaceMap.values()]
@@ -2895,11 +2913,15 @@ export async function collectTokenStats(options = {}) {
     }
   }
 
-  // Ghost Assets Audit: cross-reference Turn-0 loaded MCP servers against actual tool calls
+  // Ghost Assets Audit: cross-reference Turn-0 loaded MCP servers against actual tool calls (60s TTL cache)
   let ghostAssets = null;
   if (!lightweight) {
     try {
-      const audit = auditStaticContext('');
+      const stCache = collectTokenStats._staticAuditCache;
+      const audit =
+        stCache && nowMs - stCache.at < 60_000
+          ? stCache.data
+          : (collectTokenStats._staticAuditCache = { at: nowMs, data: auditStaticContext('') }).data;
       const usedServers = new Set();
       for (const t of byTool) {
         if (t.category === 'mcp' && t.tool.startsWith('mcp:')) {

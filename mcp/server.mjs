@@ -421,7 +421,7 @@ function compactStatsPayload(stats, { lightweight = false } = {}) {
 
 const server = new McpServer({
   name: 'token-tracker-dashboard',
-  version: '2.0.1',
+  version: '2.0.2',
 });
 
 // 1A. Full Dashboard UI Resource (`global` + `aux_pane`)
