@@ -814,14 +814,8 @@ try {
     assert.equal(cxDetRes.result.structuredContent.found, true);
     assert.ok(cxDetRes.result.structuredContent.warmupPrompt.includes('Do NOT edit any files'));
     if (hasNodeSqlite && firstId === 'cx-sqlite-11112222') {
-      assert.ok(cxDetRes.result.structuredContent.milestones.length >= 2, 'Expected multi-turn milestones in deep mode');
+      assert.ok(cxDetRes.result.structuredContent.milestones.length >= 2, 'Expected multi-turn milestones');
     }
-    const cxResumeRes = await call('tools/call', {
-      name: 'get_codex_detail',
-      arguments: { id: firstId, lang: 'en', intent: 'resume' },
-    });
-    assert.equal(cxResumeRes.result.structuredContent.found, true);
-    assert.ok(!cxResumeRes.result.structuredContent.warmupPrompt.includes('Do NOT edit any files'), 'Resume intent should not forbid editing');
   }
 
   // Test v1.9.0 Antigravity -> Codex CLI delegation (codex_status + send_to_codex exec & resume via mock codex binary)

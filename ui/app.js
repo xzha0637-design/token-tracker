@@ -56,7 +56,6 @@
     codexTargetAgyConvId: (() => {
       try { return sessionStorage.getItem('tt_codex_agy_conv') || ''; } catch { return ''; }
     })(),
-    codexIntent: 'warmup', // 'warmup' | 'resume'
     codexSyncOpen: false,
     codexData: null,
     codexSelectedId: null,
@@ -3336,7 +3335,6 @@
       const params = new URLSearchParams({
         id: rawId,
         lang: state.lang,
-        intent: state.codexIntent || 'warmup',
       });
       const res = await fetcher(`/api/codex/detail?${params.toString()}`, { method: 'GET' });
       if (!res.ok) {
@@ -3363,8 +3361,7 @@
 
   async function triggerCodexMigration({ ids = null, days = null } = {}) {
     const model = state.codexModel || 'gemini-4-neon-medium';
-    const intent = state.codexIntent || 'warmup';
-    const flags = [`--model ${model}`, `--intent ${intent}`];
+    const flags = [`--model ${model}`];
     if (!ids?.length) {
       if (state.codexWorkspace) flags.push(`--workspace ${state.codexWorkspace}`);
       if (state.codexHideShort) flags.push('--min-turns 3');
@@ -3386,7 +3383,6 @@
           workspace: !ids?.length ? state.codexWorkspace || '' : '',
           minTurns: !ids?.length && state.codexHideShort ? 3 : 0,
           model,
-          intent,
           lang: state.lang,
         });
         const d = res?.data || {};
@@ -3451,7 +3447,7 @@
       if (copied) {
         showCodexToast(
           T(
-            `✓ 已复制指令「${cmd}」— 粘贴到任意 Antigravity 对话框发送即可按工作区自动建窗（${intent === 'warmup' ? '仅熟悉历史、暂不干活' : '直接接手继续做'}）`,
+            `✓ 已复制指令「${cmd}」— 粘贴到任意 Antigravity 对话框发送即可按工作区自动建窗（仅熟悉历史、暂不干活）`,
             `✓ Copied "${cmd}" — paste into any Antigravity chat to auto-create matched workspace conversations!`
           ),
           true
@@ -3569,16 +3565,10 @@
     }
     const subEl = $('codex-wb-sub');
     if (subEl) {
-      subEl.textContent =
-        state.codexIntent === 'resume'
-          ? T(
-              '自动匹配 Antigravity 对应工作区并建窗，发送完整上下文并「直接接手继续推进」',
-              'Matches Antigravity workspaces via ConversationService & sends context to continue work directly'
-            )
-          : T(
-              '自动匹配 Antigravity 对应工作区并建窗，发送「仅熟悉历史对话、暂不开展具体工作」预热消息',
-              'Matches Antigravity workspaces via ConversationService & sends a read-only warm-up prompt (no work started)'
-            );
+      subEl.textContent = T(
+        '自动匹配 Antigravity 对应工作区并建窗，发送「仅熟悉历史对话、暂不开展具体工作」预热消息',
+        'Matches Antigravity workspaces via ConversationService & sends a read-only warm-up prompt (no work started)'
+      );
     }
     const hideLbl = $('codex-hide-tmp-lbl');
     if (hideLbl) hideLbl.textContent = T('隐藏临时会话', 'Hide Temp');
@@ -4283,14 +4273,11 @@
     }
     if (copyBtn) {
       copyBtn.disabled = false;
-      copyBtn.textContent = state.codexIntent === 'resume' ? T('复制续做词', 'Copy Resume') : T('复制预热词', 'Copy Warm-up');
+      copyBtn.textContent = T('复制预热词', 'Copy Warm-up');
     }
     const hintEl = $('codex-detail-hint');
     if (hintEl) {
-      hintEl.textContent =
-        state.codexIntent === 'resume'
-          ? T('直接续做 · 完整历史', 'Continue · Full history')
-          : T('仅熟悉历史 · 暂不干活 · 完整历史', 'Warm-up only · Full history');
+      hintEl.textContent = T('仅熟悉历史 · 暂不干活 · 完整历史', 'Warm-up only · Full history');
     }
     $('codex-detail-tab-group')?.querySelectorAll('.text-tab').forEach((b) => {
       const isAct = b.dataset.cxDtab === state.codexDetailTab;
@@ -4423,12 +4410,6 @@
     fetchCodexSessions({ force: true });
   });
 
-  $('codex-intent-select')?.addEventListener('change', (ev) => {
-    state.codexIntent = ev.target.value === 'resume' ? 'resume' : 'warmup';
-    renderCodexWorkbench();
-    if (state.codexSelectedId) fetchCodexDetail(state.codexSelectedId);
-  });
-
   $('btn-codex-sync-pill')?.addEventListener('click', () => {
     state.codexSyncOpen = !state.codexSyncOpen;
     renderCodexWorkbench();
@@ -4532,9 +4513,7 @@
     const ok = await window.__TOKEN_TRACKER_MCP__.copyText(prompt);
     if (ok) {
       showCodexToast(
-        state.codexIntent === 'resume'
-          ? T('✓ 已复制「直接续做」交接 Prompt，可粘贴到任意新对话！', '✓ Copied resume handoff prompt to clipboard!')
-          : T('✓ 已复制「仅熟悉背景、暂不干活」预热 Prompt，可粘贴到任意新对话！', '✓ Copied read-only warm-up prompt to clipboard!'),
+        T('✓ 已复制「仅熟悉背景、暂不干活」预热 Prompt，可粘贴到任意新对话！', '✓ Copied read-only warm-up prompt to clipboard!'),
         true
       );
     }

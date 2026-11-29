@@ -337,16 +337,13 @@ export async function handleApiRequest(pathname, method, data = {}) {
   if (cleanPath === '/api/codex/detail') {
     const idKey = String(data.id || '1');
     const langKey = String(data.lang || '');
-    const intentKey = data.intent === 'resume' ? 'resume' : 'warmup';
-    const detailKey = `${idKey}|${langKey}|${intentKey}`;
+    const detailKey = `${idKey}|${langKey}`;
     if (!data.force) {
       const hit = lruGet(codexDetailLruCache, detailKey, CODEX_DETAIL_LRU_TTL_MS);
       if (hit) return { status: 200, body: hit };
     }
     const statsMod = await getStatsModule();
-    const res = await statsMod.getCodexSessionPreview(idKey, data.lang || null, {
-      intent: intentKey,
-    });
+    const res = await statsMod.getCodexSessionPreview(idKey, data.lang || null);
     if (res?.found) lruSet(codexDetailLruCache, detailKey, res, CODEX_DETAIL_LRU_MAX);
     return { status: 200, body: res };
   }
@@ -360,7 +357,6 @@ export async function handleApiRequest(pathname, method, data = {}) {
       workspace: data.workspace || '',
       minTurns: Number.isFinite(Number(data.minTurns)) ? Number(data.minTurns) : 0,
       model: data.model || 'gemini-4-neon-medium',
-      intent: data.intent === 'resume' ? 'resume' : 'warmup',
       lang: data.lang || null,
       force: Boolean(data.force),
       dryRun: Boolean(data.dryRun),

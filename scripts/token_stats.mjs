@@ -6353,7 +6353,6 @@ export function writeExternalizedCodexTranscript(detail, langOpt = null) {
 
 export function buildCodexWarmupPrompt(detail, langOpt = null, options = {}) {
   const lang = resolveLang(langOpt);
-  const intent = options.intent === 'resume' ? 'resume' : 'warmup';
   const {
     meta,
     userRequests,
@@ -6551,27 +6550,20 @@ export function buildCodexWarmupPrompt(detail, langOpt = null, options = {}) {
   const lines = [];
   if (lang === 'en') {
     lines.push(
-      intent === 'resume'
-        ? `Please pick up and continue this task migrated from local **Codex** (\`${meta.rawId.slice(0, 8)}\`) in workspace \`${meta.workspacePath || '(global)'}\`.`
-        : `Please read the following session history migrated from local **Codex** (\`${meta.rawId.slice(0, 8)}\`) to familiarize yourself with what was done in workspace \`${meta.workspacePath || '(global)'}\`.`
+      `Please read the following session history migrated from local **Codex** (\`${meta.rawId.slice(0, 8)}\`) to familiarize yourself with what was done in workspace \`${meta.workspacePath || '(global)'}\`.`
     );
     lines.push('');
     lines.push(
-      intent === 'resume'
-        ? [
-            '> **Mode (Direct Continuation — Pre-flight First)**:',
-            '> Verify the current workspace state, then start your reply with a **3-line Pre-flight Alignment** (`Workspace Check` / `Execution Plan (1-2-3)` / `Scope Boundary`), and immediately proceed from where Codex left off.',
-          ].join('\n')
-        : [
-            '> **Mode (Context Warm-Up Only — Do NOT Start Working)**:',
-            '> Read the migrated history below and reply with a **concise structured handoff brief (~150–300 words)** using the exact 6 sections below. **Do NOT edit any files, run commands, call tools, or start concrete work yet** — rely strictly on the provided context (write `None` if a section has no evidence; never fabricate details):',
-            '> 1. **Goal & Requirements**: Original request and any updated scope (1–2 sentences).',
-            '> 2. **Completed Work**: Key progress and technical decisions made in Codex (compact bullets).',
-            '> 3. **Files Modified**: `path` · `action (created/modified/deleted)` · `summary` (group by module if >8 files; write `No code changes` for pure discussion/investigation).',
-            '> 4. **Verification & Workspace State**: Passed/failed tests or commands, unresolved errors, and current Git branch/dirty status.',
-            '> 5. **Rejected Approaches & Guardrails**: Only if explicitly evidenced in context (max 2–3 items), formatted as `Avoid X (reason: Y; revisit if preconditions change) -> use Z` with zero raw failed code; write `None` otherwise.',
-            '> 6. **Current Stopping Point & Next Steps**: Where Codex left off, open questions/risks, and end by confirming you are ready and awaiting the next instruction.',
-          ].join('\n')
+      [
+        '> **Mode (Context Warm-Up Only — Do NOT Start Working)**:',
+        '> Read the migrated history below and reply with a **concise structured handoff brief (~150–300 words)** using the exact 6 sections below. **Do NOT edit any files, run commands, call tools, or start concrete work yet** — rely strictly on the provided context (write `None` if a section has no evidence; never fabricate details):',
+        '> 1. **Goal & Requirements**: Original request and any updated scope (1–2 sentences).',
+        '> 2. **Completed Work**: Key progress and technical decisions made in Codex (compact bullets).',
+        '> 3. **Files Modified**: `path` · `action (created/modified/deleted)` · `summary` (group by module if >8 files; write `No code changes` for pure discussion/investigation).',
+        '> 4. **Verification & Workspace State**: Passed/failed tests or commands, unresolved errors, and current Git branch/dirty status.',
+        '> 5. **Rejected Approaches & Guardrails**: Only if explicitly evidenced in context (max 2–3 items), formatted as `Avoid X (reason: Y; revisit if preconditions change) -> use Z` with zero raw failed code; write `None` otherwise.',
+        '> 6. **Current Stopping Point & Next Steps**: Where Codex left off, open questions/risks, and end by confirming you are ready and awaiting the next instruction.',
+      ].join('\n')
     );
     lines.push(
       '> **Reading Priority**: `[P0 Must-Read]` (goal, live Git state, modified files, errors) > `★ Latest Request` in `[P1]` > earlier `[P1]` turns > `[P2 On-Demand]` (only use `read_file(StartLine, EndLine)` via `[jsonl Lx-Ly]` anchors when you need exact raw tool output).'
@@ -6653,27 +6645,20 @@ export function buildCodexWarmupPrompt(detail, langOpt = null, options = {}) {
     }
   } else {
     lines.push(
-      intent === 'resume'
-        ? `请直接承接以下从本地 **Codex**（\`${meta.rawId.slice(0, 8)}\`）迁移过来的任务，在工作区 \`${meta.workspacePath || '全局'}\` 中继续推进：`
-        : `请先阅读以下从本地 **Codex**（\`${meta.rawId.slice(0, 8)}\`）迁移过来的历史对话记录，熟悉我们在工作区 \`${meta.workspacePath || '全局'}\` 中过去做过什么、改过哪些文件以及当前的断点进展。`
+      `请先阅读以下从本地 **Codex**（\`${meta.rawId.slice(0, 8)}\`）迁移过来的历史对话记录，熟悉我们在工作区 \`${meta.workspacePath || '全局'}\` 中过去做过什么、改过哪些文件以及当前的断点进展。`
     );
     lines.push('');
     lines.push(
-      intent === 'resume'
-        ? [
-            '> **模式（直接接手继续做 · 动手前先对齐）**：',
-            '> 请先核对工作区当前文件状态，回复开头先用 **3 行行动前对齐**（`核对现状` / `执行计划（1-2-3）` / `变更边界`），随后直接从 Codex 断点继续推进。',
-          ].join('\n')
-        : [
-            '> **重要约束（仅熟悉背景，暂不开展具体工作）**：',
-            '> 请仅基于以下迁移上下文，按下面固定的 **6 段结构化交接简报** 回复（总篇幅控制在 **300–500 字** 内）。**请不要修改任何文件、不要运行命令、不要调用工具、不要开始具体工作**；所有事实必须严格来源于下文（无相关内容写「无」，禁止编造）：',
-            '> 1. **需求与目标**：原始需求及中途变更后的最新诉求（1–2 句）。',
-            '> 2. **已完成事项**：Codex 实际推进的核心工作与关键技术决策（精简要点）。',
-            '> 3. **涉及文件**：以 `文件路径` · `动作（新增/修改/删除）` · `改动要点` 列出（超过 8 个文件按模块合并；若为纯排查/讨论写「无代码改动」）。',
-            '> 4. **验证与现状**：已通过/失败的命令与测试、未决报错，以及当前磁盘 Git 分支/未提交改动状态。',
-            '> 5. **已排除方案与红线**：仅在上下文有明确失败/否决证据时列 1–3 条，格式「不采用 X（原因：Y；前提变化可重评）→ 已改用 Z」，不贴错误代码；无明确证据写「无」。',
-            '> 6. **当前断点与待办**：停在哪一步、遗留风险或待确认问题，并在结尾明确声明「已就绪，未修改文件、未执行命令，等待下一步指示」。',
-          ].join('\n')
+      [
+        '> **重要约束（仅熟悉背景，暂不开展具体工作）**：',
+        '> 请仅基于以下迁移上下文，按下面固定的 **6 段结构化交接简报** 回复（总篇幅控制在 **300–500 字** 内）。**请不要修改任何文件、不要运行命令、不要调用工具、不要开始具体工作**；所有事实必须严格来源于下文（无相关内容写「无」，禁止编造）：',
+        '> 1. **需求与目标**：原始需求及中途变更后的最新诉求（1–2 句）。',
+        '> 2. **已完成事项**：Codex 实际推进的核心工作与关键技术决策（精简要点）。',
+        '> 3. **涉及文件**：以 `文件路径` · `动作（新增/修改/删除）` · `改动要点` 列出（超过 8 个文件按模块合并；若为纯排查/讨论写「无代码改动」）。',
+        '> 4. **验证与现状**：已通过/失败的命令与测试、未决报错，以及当前磁盘 Git 分支/未提交改动状态。',
+        '> 5. **已排除方案与红线**：仅在上下文有明确失败/否决证据时列 1–3 条，格式「不采用 X（原因：Y；前提变化可重评）→ 已改用 Z」，不贴错误代码；无明确证据写「无」。',
+        '> 6. **当前断点与待办**：停在哪一步、遗留风险或待确认问题，并在结尾明确声明「已就绪，未修改文件、未执行命令，等待下一步指示」。',
+      ].join('\n')
     );
     lines.push(
       '> **阅读优先级**：`[P0 必看]`（目标 / 磁盘 Git 现场 / 改动文件 / 报错） > `[P1]` 中标 `★ 最新指令` 的轮次 > 其余 `[P1]` 历史对话 > `[P2 按需查阅]`（仅需核实工具完整输出时再用 `read_file(StartLine, EndLine)` 按 `[jsonl Lx-Ly]` 精准读取）。'
@@ -6806,7 +6791,6 @@ export async function migrateCodexSessionsToAntigravity({
   days = 3,
   ids = null,
   model = 'flash',
-  intent = 'warmup',
   workspace = '',
   minTurns = 0,
   includeTmp = false,
@@ -6943,7 +6927,6 @@ export async function migrateCodexSessionsToAntigravity({
       continue;
     }
     const warmupPrompt = buildCodexWarmupPrompt(detail, resolvedLang, {
-      intent,
       archiveFullTranscript: !dryRun,
     });
     const pairId = dryRun ? peekNextPairId() : allocateNextPairId();
@@ -8491,8 +8474,6 @@ async function main() {
       opts.cwd = args[++i];
     } else if (a === '--sandbox' && args[i + 1]) {
       opts.sandbox = args[++i];
-    } else if (a === '--intent' && args[i + 1]) {
-      opts.codexIntent = args[++i];
     } else if (a === '--workspace' && args[i + 1]) {
       opts.codexWorkspace = args[++i];
     } else if (a === '--min-turns' && args[i + 1]) {
@@ -8605,8 +8586,6 @@ Options:
       days: opts.days || 3,
       ids: opts.codexIds || null,
       model: opts.model || 'flash',
-      depth: opts.codexDepth || 'deep',
-      intent: opts.codexIntent || 'warmup',
       workspace: opts.codexWorkspace || '',
       minTurns: opts.codexMinTurns || 0,
       includeTmp: Boolean(opts.includeTmp),
