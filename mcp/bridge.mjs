@@ -180,8 +180,6 @@ async function mcpFetch(urlStr, init = {}) {
     const args = { id };
     const lang = u.searchParams.get('lang');
     if (lang) args.lang = lang;
-    const depth = u.searchParams.get('depth');
-    if (depth === 'compact' || depth === 'deep' || depth === 'full') args.depth = depth;
     const intent = u.searchParams.get('intent');
     if (intent === 'warmup' || intent === 'resume') args.intent = intent;
     const result = await app.callServerTool({

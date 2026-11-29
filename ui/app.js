@@ -53,7 +53,6 @@
     codexHideShort: false,
     codexOnlyUnmigrated: false,
     codexDetailTab: 'summary', // 'summary' | 'prompt'
-    codexDepth: 'full', // 'full' | 'deep' | 'compact'
     codexTargetAgyConvId: (() => {
       try { return sessionStorage.getItem('tt_codex_agy_conv') || ''; } catch { return ''; }
     })(),
@@ -3337,7 +3336,7 @@
       const params = new URLSearchParams({
         id: rawId,
         lang: state.lang,
-        depth: state.codexDepth || 'deep',
+        depth: 'full',
         intent: state.codexIntent || 'warmup',
       });
       const res = await fetcher(`/api/codex/detail?${params.toString()}`, { method: 'GET' });
@@ -3365,9 +3364,8 @@
 
   async function triggerCodexMigration({ ids = null, days = null } = {}) {
     const model = state.codexModel || 'gemini-4-neon-medium';
-    const depth = state.codexDepth || 'deep';
     const intent = state.codexIntent || 'warmup';
-    const flags = [`--model ${model}`, `--depth ${depth}`, `--intent ${intent}`];
+    const flags = [`--model ${model}`, `--intent ${intent}`];
     if (!ids?.length) {
       if (state.codexWorkspace) flags.push(`--workspace ${state.codexWorkspace}`);
       if (state.codexHideShort) flags.push('--min-turns 3');
@@ -3590,15 +3588,6 @@
     if (shortLbl) shortLbl.textContent = T('隐藏短对话', 'Hide Short');
     const unmigLbl = $('codex-only-unmigrated-lbl');
     if (unmigLbl) unmigLbl.textContent = T('仅未迁移', 'Unmigrated');
-    const depthSel = $('codex-depth-select');
-    if (depthSel) {
-      for (const opt of depthSel.options) {
-        if (opt.value === 'full') opt.textContent = T('范围：完整历史', 'Scope: Full History');
-        else if (opt.value === 'deep') opt.textContent = T('范围：多轮摘要', 'Scope: Multi-turn');
-        else if (opt.value === 'compact') opt.textContent = T('范围：精简摘要', 'Scope: Compact');
-      }
-      depthSel.value = state.codexDepth;
-    }
     const syncPill = $('btn-codex-sync-pill');
     const syncDrawer = $('codex-sync-drawer');
     const ss = data?.skillsSync;
@@ -4300,14 +4289,10 @@
     }
     const hintEl = $('codex-detail-hint');
     if (hintEl) {
-      const depthLabelZh =
-        state.codexDepth === 'full' ? '完整历史' : state.codexDepth === 'deep' ? '多轮摘要' : '精简摘要';
-      const depthLabelEn =
-        state.codexDepth === 'full' ? 'Full history' : state.codexDepth === 'deep' ? 'Multi-turn' : 'Compact';
       hintEl.textContent =
         state.codexIntent === 'resume'
-          ? T(`直接续做 · ${depthLabelZh}`, `Continue · ${depthLabelEn}`)
-          : T(`仅熟悉历史 · 暂不干活 · ${depthLabelZh}`, `Warm-up only · ${depthLabelEn}`);
+          ? T('直接续做 · 完整历史', 'Continue · Full history')
+          : T('仅熟悉历史 · 暂不干活 · 完整历史', 'Warm-up only · Full history');
     }
     $('codex-detail-tab-group')?.querySelectorAll('.text-tab').forEach((b) => {
       const isAct = b.dataset.cxDtab === state.codexDetailTab;
@@ -4342,7 +4327,7 @@
 
     const milestonesList = Array.isArray(d.milestones) ? d.milestones : [];
     const replyHtml =
-      state.codexDepth === 'deep' && milestonesList.length >= 2
+      milestonesList.length >= 2
         ? `<div class="codex-detail-sec">
             <h4>${T(`多轮关键进展时间线（近 ${milestonesList.length} 个里程碑）`, `Multi-Turn Timeline (Last ${milestonesList.length} Milestones)`)}</h4>
             <div class="codex-milestone-list">
@@ -4443,12 +4428,6 @@
   $('codex-intent-select')?.addEventListener('change', (ev) => {
     state.codexIntent = ev.target.value === 'resume' ? 'resume' : 'warmup';
     renderCodexWorkbench();
-    if (state.codexSelectedId) fetchCodexDetail(state.codexSelectedId);
-  });
-
-  $('codex-depth-select')?.addEventListener('change', (ev) => {
-    const v = ev.target.value;
-    state.codexDepth = v === 'compact' ? 'compact' : v === 'full' ? 'full' : 'deep';
     if (state.codexSelectedId) fetchCodexDetail(state.codexSelectedId);
   });
 

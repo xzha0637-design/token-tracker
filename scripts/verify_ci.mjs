@@ -804,7 +804,7 @@ try {
     assert.ok(typeof firstSess.turnCount === 'number' && firstSess.turnCount >= 1, 'Expected turnCount on Codex session row');
     const cxDetRes = await call('tools/call', {
       name: 'get_codex_detail',
-      arguments: { id: firstId, lang: 'en', depth: 'deep', intent: 'warmup' },
+      arguments: { id: firstId, lang: 'en', intent: 'warmup' },
     });
     assert.equal(cxDetRes.result.structuredContent.found, true);
     assert.ok(cxDetRes.result.structuredContent.warmupPrompt.includes('Do NOT edit any files'));
@@ -813,7 +813,7 @@ try {
     }
     const cxResumeRes = await call('tools/call', {
       name: 'get_codex_detail',
-      arguments: { id: firstId, lang: 'en', depth: 'compact', intent: 'resume' },
+      arguments: { id: firstId, lang: 'en', intent: 'resume' },
     });
     assert.equal(cxResumeRes.result.structuredContent.found, true);
     assert.ok(!cxResumeRes.result.structuredContent.warmupPrompt.includes('Do NOT edit any files'), 'Resume intent should not forbid editing');

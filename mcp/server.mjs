@@ -1313,7 +1313,6 @@ registerAppTool(
     inputSchema: {
       id: z.string(),
       lang: z.enum(['zh', 'en']).optional(),
-      depth: z.enum(['compact', 'deep', 'full']).optional(),
       intent: z.enum(['warmup', 'resume']).optional(),
     },
     _meta: { ui: { visibility: ['app'] } },
@@ -1321,7 +1320,6 @@ registerAppTool(
   async (args = {}) => {
     const statsMod = await getStatsModule();
     const res = await statsMod.getCodexSessionPreview(args.id || '1', args.lang || null, {
-      depth: args.depth || 'deep',
       intent: args.intent || 'warmup',
     });
     return {

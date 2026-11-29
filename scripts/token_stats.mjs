@@ -6216,12 +6216,10 @@ export function writeExternalizedCodexTranscript(detail, langOpt = null) {
 
 export function buildCodexWarmupPrompt(detail, langOpt = null, options = {}) {
   const lang = resolveLang(langOpt);
-  const depth = options.depth === 'compact' ? 'compact' : options.depth === 'full' ? 'full' : 'deep';
   const intent = options.intent === 'resume' ? 'resume' : 'warmup';
   const {
     meta,
     userRequests,
-    qaMilestones = [],
     fullMessages = [],
     modifiedFiles,
     recentCommands,
@@ -6231,13 +6229,10 @@ export function buildCodexWarmupPrompt(detail, langOpt = null, options = {}) {
     compactionSummaries = [],
   } = detail;
   const firstGoal = userRequests[0] || meta.title;
-  const filesList = depth === 'full' ? modifiedFiles : modifiedFiles.slice(-20);
-  const cmdsList = depth === 'full' ? recentCommands.slice(-20) : recentCommands.slice(-6);
-  const errsList = depth === 'full' ? recentErrors.slice(-8) : recentErrors.slice(-3);
-  const milestones = qaMilestones.filter((m) => m.assistant && m.assistant.length >= 20);
-  const showFullTranscript = depth === 'full' && fullMessages.length > 0;
-  const showMultiTurn = !showFullTranscript && depth === 'deep' && milestones.length >= 2;
-  const pickedMilestones = showMultiTurn ? milestones.slice(-5) : [];
+  const filesList = modifiedFiles;
+  const cmdsList = recentCommands.slice(-20);
+  const errsList = recentErrors.slice(-8);
+  const showFullTranscript = fullMessages.length > 0;
   const gitLive = options.includeGitState !== false && meta.workspacePath ? inspectWorkspaceGitState(meta.workspacePath) : null;
 
   // Pure User Prompts + Codex Direct Visible Replies (`fullMessages`, zero raw tool output):
@@ -6378,17 +6373,6 @@ export function buildCodexWarmupPrompt(detail, langOpt = null, options = {}) {
     if (showFullTranscript) {
       lines.push('');
       lines.push(...buildFullTranscriptSection(true));
-    } else if (showMultiTurn) {
-      lines.push('');
-      lines.push(`## Key Multi-Turn Progress Timeline (Last ${pickedMilestones.length} Milestones)`);
-      pickedMilestones.forEach((m, idx) => {
-        const isLast = idx === pickedMilestones.length - 1;
-        const maxAsst = isLast ? 1400 : 560;
-        const asst = m.assistant.length > maxAsst ? m.assistant.slice(0, maxAsst) + '…' : m.assistant;
-        lines.push(`### Milestone ${idx + 1}`);
-        if (m.user) lines.push(`- **User**: ${m.user}`);
-        lines.push(`- **Codex**: ${asst}`);
-      });
     } else {
       const tailReqs = userRequests.length > 1 ? userRequests.slice(-4) : [];
       if (tailReqs.length > 0) {
@@ -6462,17 +6446,6 @@ export function buildCodexWarmupPrompt(detail, langOpt = null, options = {}) {
     if (showFullTranscript) {
       lines.push('');
       lines.push(...buildFullTranscriptSection(false));
-    } else if (showMultiTurn) {
-      lines.push('');
-      lines.push(`## 多轮关键进展时间线（近 ${pickedMilestones.length} 个里程碑）`);
-      pickedMilestones.forEach((m, idx) => {
-        const isLast = idx === pickedMilestones.length - 1;
-        const maxAsst = isLast ? 1400 : 560;
-        const asst = m.assistant.length > maxAsst ? m.assistant.slice(0, maxAsst) + '…' : m.assistant;
-        lines.push(`### 节点 ${idx + 1}`);
-        if (m.user) lines.push(`- **用户**：${m.user}`);
-        lines.push(`- **Codex**：${asst}`);
-      });
     } else {
       const tailReqs = userRequests.length > 1 ? userRequests.slice(-4) : [];
       if (tailReqs.length > 0) {

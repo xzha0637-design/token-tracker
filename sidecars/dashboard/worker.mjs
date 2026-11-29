@@ -333,7 +333,6 @@ export async function handleApiRequest(pathname, method, data = {}) {
   if (cleanPath === '/api/codex/detail') {
     const statsMod = await getStatsModule();
     const res = await statsMod.getCodexSessionPreview(data.id || '1', data.lang || null, {
-      depth: data.depth === 'compact' || data.depth === 'full' ? data.depth : 'deep',
       intent: data.intent === 'resume' ? 'resume' : 'warmup',
     });
     return { status: 200, body: res };
@@ -348,7 +347,6 @@ export async function handleApiRequest(pathname, method, data = {}) {
       workspace: data.workspace || '',
       minTurns: Number.isFinite(Number(data.minTurns)) ? Number(data.minTurns) : 0,
       model: data.model || 'gemini-4-neon-medium',
-      depth: data.depth === 'compact' || data.depth === 'full' ? data.depth : 'deep',
       intent: data.intent === 'resume' ? 'resume' : 'warmup',
       lang: data.lang || null,
       force: Boolean(data.force),

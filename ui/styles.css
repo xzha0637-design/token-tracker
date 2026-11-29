@@ -2713,43 +2713,11 @@ html, body {
   flex-shrink: 0;
 }
 
-.codex-composer-row {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 6px;
-  flex-wrap: wrap;
-}
-
-.codex-composer-row .session-search-input {
-  flex: 1 1 100%;
-  min-width: 0;
-  height: auto;
-  padding: 8px 10px;
-  font-family: inherit;
-  border-radius: 8px;
-  transition: border-color 0.14s ease, box-shadow 0.14s ease;
-}
-
-.codex-composer-row .session-search-input:focus,
-.codex-comp-sel:focus,
 .icon-btn:focus-visible,
 .primary-btn:focus-visible {
   outline: none;
   border-color: var(--tt-primary);
   box-shadow: 0 0 0 3px var(--tt-focus-ring);
-}
-
-#codex-binding-bar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 4px 9px;
-  border-radius: 8px;
-  background: color-mix(in srgb, var(--tt-primary) 7%, transparent);
-  border: 1px solid color-mix(in srgb, var(--tt-primary) 20%, transparent);
-  color: var(--tt-fg-2);
 }
 
 #btn-codex-stop {
@@ -2760,12 +2728,6 @@ html, body {
 
 :root[data-theme="dark"] #btn-codex-stop {
   color: #f87171;
-}
-
-.codex-comp-sel {
-  height: 30px;
-  font-size: 11.5px;
-  padding: 0 6px;
 }
 
 .codex-cli-hint {
@@ -2828,13 +2790,6 @@ html, body {
 }
 ::-webkit-scrollbar-thumb:hover {
   background: color-mix(in srgb, var(--tt-fg-muted) 48%, transparent);
-}
-
-.codex-result-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  margin-top: 6px;
 }
 
 .codex-collab-switch {
