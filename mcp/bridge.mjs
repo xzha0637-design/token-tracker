@@ -180,6 +180,7 @@ async function mcpFetch(urlStr, init = {}) {
     const args = { id };
     const lang = u.searchParams.get('lang');
     if (lang) args.lang = lang;
+    if (u.searchParams.get('archive') === '1') args.archive = true;
     const result = await app.callServerTool({
       name: 'get_codex_detail',
       arguments: args,

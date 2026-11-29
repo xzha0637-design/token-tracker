@@ -4020,8 +4020,9 @@
                 <span>${T('本对话自动同步', 'Auto-Sync')}</span>
                 <select class="codex-model-sel" data-pair-sync="${escapeHtml(l.codexId)}">${opts}</select>
               </label>
-              <div style="display:flex;gap:6px">
-                <button type="button" class="icon-btn text-btn" data-pair-pull="${escapeHtml(l.codexId)}">↻ ${T('立即同步', 'Sync Now')}</button>
+              <div style="display:flex;gap:6px;flex-wrap:wrap">
+                <button type="button" class="icon-btn text-btn" data-pair-pull-full="${escapeHtml(l.codexId)}" title="${T('将完整 [P0/P1/P2] 交接上下文发到当前 Antigravity 对话窗', 'Send full [P0/P1/P2] handoff context to current Antigravity chat')}">${T('同步历史上下文', 'Sync Full Context')}</button>
+                <button type="button" class="icon-btn text-btn" data-pair-pull="${escapeHtml(l.codexId)}">↻ ${T('增量同步', 'Sync Delta')}</button>
                 <button type="button" class="icon-btn text-btn" data-pair-jump="${escapeHtml(l.codexId)}">${T('在列表中查看', 'Show in List')}</button>
                 <button type="button" class="icon-btn text-btn btn-danger-ghost" data-pair-unbind="${escapeHtml(l.codexId)}">✕ ${T('解绑', 'Unlink')}</button>
               </div>
@@ -4140,6 +4141,47 @@
                 showCodexToast(T(`✓ 已复制 ${d.newMessageCount} 条增量消息，粘贴到对话即可同步！`, `✓ Copied ${d.newMessageCount} delta msgs!`), true);
               }
               fetchCodexSessions({ force: true });
+            }
+          } catch (err) {
+            showCodexToast(String(err?.message || err), false);
+          } finally {
+            b.disabled = false;
+            b.textContent = orig;
+          }
+        });
+      });
+      view.querySelectorAll('[data-pair-pull-full]').forEach((b) => {
+        b.addEventListener('click', async () => {
+          const cid = b.dataset.pairPullFull;
+          const orig = b.textContent;
+          b.disabled = true;
+          b.textContent = T('同步中…', 'Syncing…');
+          try {
+            const fetcher = window.sidecar?.fetch || fetch;
+            const q = new URLSearchParams({ id: cid, lang: state.lang, archive: '1', force: '1' });
+            const r = await fetcher(`/api/codex/detail?${q.toString()}`);
+            const d = await r.json();
+            if (!r.ok || d?.error || !d?.warmupPrompt) {
+              showCodexToast(d?.error || T('未能生成交接上下文', 'Failed to build handoff context'), false);
+            } else {
+              const mcp = window.__TOKEN_TRACKER_MCP__;
+              let sent = false;
+              if (mcp?.canSendMessage?.() && typeof mcp.sendChatMessage === 'function') {
+                const sr = await mcp.sendChatMessage(d.warmupPrompt, { target: 'current' });
+                sent = Boolean(sr?.ok);
+              }
+              if (sent) {
+                showCodexToast(
+                  T('✓ 已将 [P0/P1/P2] 完整历史上下文发到当前对话窗！', '✓ Sent full [P0/P1/P2] context to current chat!'),
+                  true
+                );
+              } else if (mcp?.copyText) {
+                await mcp.copyText(d.warmupPrompt);
+                showCodexToast(
+                  T('✓ 已复制 [P0/P1/P2] 完整历史上下文，粘贴到对话即可同步！', '✓ Copied full [P0/P1/P2] context to clipboard!'),
+                  true
+                );
+              }
             }
           } catch (err) {
             showCodexToast(String(err?.message || err), false);

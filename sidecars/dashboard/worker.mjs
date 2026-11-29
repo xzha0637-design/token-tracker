@@ -337,14 +337,17 @@ export async function handleApiRequest(pathname, method, data = {}) {
   if (cleanPath === '/api/codex/detail') {
     const idKey = String(data.id || '1');
     const langKey = String(data.lang || '');
+    const archiveFlag = data.archive === '1' || data.archive === true;
     const detailKey = `${idKey}|${langKey}`;
-    if (!data.force) {
+    if (!data.force && !archiveFlag) {
       const hit = lruGet(codexDetailLruCache, detailKey, CODEX_DETAIL_LRU_TTL_MS);
       if (hit) return { status: 200, body: hit };
     }
     const statsMod = await getStatsModule();
-    const res = await statsMod.getCodexSessionPreview(idKey, data.lang || null);
-    if (res?.found) lruSet(codexDetailLruCache, detailKey, res, CODEX_DETAIL_LRU_MAX);
+    const res = await statsMod.getCodexSessionPreview(idKey, data.lang || null, {
+      archiveFullTranscript: archiveFlag,
+    });
+    if (res?.found && !archiveFlag) lruSet(codexDetailLruCache, detailKey, res, CODEX_DETAIL_LRU_MAX);
     return { status: 200, body: res };
   }
 

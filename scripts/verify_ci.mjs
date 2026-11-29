@@ -1135,6 +1135,14 @@ console.log(JSON.stringify({ type: 'item.completed', item: { type: 'agent_messag
     assert.ok(Array.isArray(scCodex.body.sessions), 'Sidecar /api/codex/sessions should return sessions array');
     const scMig = await handleApiRequest('/api/codex/migrate', 'POST', { dryRun: true, days: 30 });
     assert.equal(scMig.status, 200, 'Sidecar /api/codex/migrate dryRun must succeed');
+    const scDet = await handleApiRequest('/api/codex/detail', 'GET', { id: '1', lang: 'en', archive: '1' });
+    assert.equal(scDet.status, 200, 'Sidecar /api/codex/detail with archive=1 must succeed');
+    const scRun = await handleApiRequest('/api/codex/run-status', 'GET', {});
+    assert.equal(scRun.status, 200, 'Sidecar /api/codex/run-status must succeed');
+    const scCsv = await handleApiRequest('/api/export/csv', 'GET', { range: '7d' });
+    assert.equal(scCsv.status, 200, 'Sidecar /api/export/csv must succeed');
+    const scMd = await handleApiRequest('/api/export/markdown', 'GET', { mode: 'handoff', lang: 'en' });
+    assert.equal(scMd.status, 200, 'Sidecar /api/export/markdown handoff must succeed');
 
     // Cross-module static export verification: ensure worker.mjs & mcp/server.mjs never call missing exports
     const statsSrc = readFileSync(join(ROOT, 'scripts/token_stats.mjs'), 'utf8');

@@ -1381,12 +1381,15 @@ registerAppTool(
     inputSchema: {
       id: z.string(),
       lang: z.enum(['zh', 'en']).optional(),
+      archive: z.boolean().optional(),
     },
     _meta: { ui: { visibility: ['app'] } },
   },
   async (args = {}) => {
     const statsMod = await getStatsModule();
-    const res = await statsMod.getCodexSessionPreview(args.id || '1', args.lang || null);
+    const res = await statsMod.getCodexSessionPreview(args.id || '1', args.lang || null, {
+      archiveFullTranscript: Boolean(args.archive),
+    });
     return {
       content: [{ type: 'text', text: res.found ? `ok (${res.meta?.rawId?.slice(0, 8)})` : 'not_found' }],
       structuredContent: res,
