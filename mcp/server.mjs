@@ -9,7 +9,7 @@
  *
  * Reuses ../scripts/token_stats.mjs and ../ui/* as the single source of truth.
  */
-import { readFileSync, statSync } from 'node:fs';
+import { existsSync, readFileSync, statSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { z } from 'zod';
@@ -420,7 +420,7 @@ function compactStatsPayload(stats, { lightweight = false } = {}) {
   return out;
 }
 
-const SERVER_VERSION = '2.3.7';
+const SERVER_VERSION = '2.3.8';
 const server = new McpServer({
   name: 'token-tracker-dashboard',
   version: SERVER_VERSION,
