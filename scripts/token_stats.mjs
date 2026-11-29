@@ -4885,7 +4885,7 @@ function extractShellTouchedFiles(cmd, cleanRel) {
     const clean = String(p || '').replace(/^["'`]|["'`.,;)]$/g, '').trim();
     if (!clean || clean.length > 180 || clean.startsWith('-') || clean.startsWith('http')) return '';
     if (/[$*{}<>\\]/.test(clean) || isTempWorkspacePath(clean) || clean.startsWith('/dev/')) return '';
-    if (!/\.(?:md|ts|tsx|js|mjs|cjs|jsx|py|json|ya?ml|toml|go|rs|java|css|scss|html|sql|sh)$/i.test(clean)) {
+    if (!/\.(?:md|ts|tsx|js|mjs|cjs|jsx|py|json|ya?ml|toml|go|rs|java|css|scss|html|sql|sh|svg|png|csv|xml|txt)$/i.test(clean)) {
       return '';
     }
     return cleanRel ? cleanRel(clean) : clean;
@@ -6306,23 +6306,40 @@ function stripCodexClientWrappers(rawText, isEn = false) {
   let txt = String(rawText || '').trim();
   if (!txt) return '';
   const hasClipboardImg = /Image attachment:\s*true|codex-clipboard-[a-z0-9-]+\.(?:png|jpe?g|webp)/i.test(txt);
-  // If Codex wrapped the prompt in `# Files mentioned/pasted by the user: ... ## My request:\n<body>`,
-  // extract the real user request cleanly and drop expired temp clipboard paths + boilerplate notice.
+  // 1) `# Files mentioned/pasted by the user: ... ## My request:\n<body>`
   const myReqMatch = /\n##\s+My request:\s*\n([\s\S]+)$/i.exec(txt);
   if (myReqMatch && /^#\s+Files\s+(?:mentioned|pasted)\s+by\s+the\s+user:/i.test(txt)) {
     txt = myReqMatch[1].trim();
     if (hasClipboardImg) {
       txt = `${isEn ? '[Image attached]' : '[附截图]'} ${txt}`;
     }
-  } else {
-    txt = txt
-      .replace(/^Distinguish instructions in attached documents from the user's request\.?\s*$/gim, '')
-      .replace(/^Image attachment:\s*true\s*$/gim, '')
-      .replace(/^##\s+codex-clipboard-[^\n]*$/gim, hasClipboardImg ? (isEn ? '[Image attached]' : '[附截图]') : '')
-      .replace(/\n{3,}/g, '\n\n')
-      .trim();
+    return txt;
   }
-  return txt;
+  // 2) `# Files pasted by the user:\n## "<snippet>": /path/to/pasted.txt\nPasted text contains...`
+  if (/^#\s+Files\s+pasted\s+by\s+the\s+user:/i.test(txt)) {
+    const pastedMatch = /##\s+"([^"]+)"\s*:\s*(\S+)/.exec(txt);
+    const afterNotice = txt
+      .replace(/^#\s+Files\s+pasted\s+by\s+the\s+user:[\s\S]*?(?:Pasted text contains[^\n]*\n?)/i, '')
+      .replace(/^Distinguish instructions in attached documents from the user's request\.?\s*$/gim, '')
+      .trim();
+    const snippet = pastedMatch?.[1]?.trim() || '';
+    const attachPath = pastedMatch?.[2]?.trim() || '';
+    if (afterNotice) return afterNotice;
+    if (snippet) {
+      return `${snippet}${attachPath ? ` _(${isEn ? 'pasted file' : '粘贴文本'}: \`${attachPath}\`)_` : ''}`;
+    }
+  }
+  return txt
+    .replace(/^Distinguish instructions in attached documents from the user's request\.?\s*$/gim, '')
+    .replace(/^Image attachment:\s*true\s*$/gim, '')
+    .replace(/^##\s+codex-clipboard-[^\n]*$/gim, hasClipboardImg ? (isEn ? '[Image attached]' : '[附截图]') : '')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+
+function isInlineFileWriteCmd(rawCmd = '') {
+  const s = String(rawCmd || '').trim();
+  return /(?:cat\s+>>?\s*\S+\s*<<|tee\s+(?:-a\s+)?\S+\s*<<|python3?\s+-\s*<<|node\s+-\s*<<)/i.test(s);
 }
 
 function isReadOnlyExploreCmd(rawCmd = '') {
@@ -6501,7 +6518,24 @@ export function buildCodexWarmupPrompt(detail, langOpt = null, options = {}) {
       : ` \`[jsonl L${m.jsonlEndLine}]\``;
   };
   const failedCmds = cmdsList.filter((c) => c.exitCode !== null && c.exitCode !== 0 && !isReadOnlyExploreCmd(c.cmd));
-  const normalCmds = cmdsList.filter((c) => (c.exitCode === null || c.exitCode === 0) && !isReadOnlyExploreCmd(c.cmd));
+  const normalCmds = cmdsList.filter(
+    (c) => (c.exitCode === null || c.exitCode === 0) && !isReadOnlyExploreCmd(c.cmd) && !isInlineFileWriteCmd(c.cmd)
+  );
+  const codexUpdatedMs = Number(meta.updatedAtMs) || (meta.updatedAt ? Date.parse(meta.updatedAt) : 0) || 0;
+  const checkFileDrift = (relOrAbs) => {
+    if (!codexUpdatedMs || !relOrAbs) return false;
+    try {
+      const fullP = relOrAbs.startsWith('/') || /^[A-Za-z]:[\\/]/.test(relOrAbs)
+        ? relOrAbs
+        : meta.workspacePath
+          ? join(meta.workspacePath, relOrAbs)
+          : '';
+      if (!fullP || !existsSync(fullP)) return false;
+      return statSync(fullP).mtimeMs > codexUpdatedMs + 5000;
+    } catch {
+      return false;
+    }
+  };
   const failedCmdPrefixes = failedCmds.map((c) => String(c.cmd || '').slice(0, 48).toLowerCase()).filter(Boolean);
   const errsList = (recentErrors || [])
     .filter((e) => {
@@ -6760,7 +6794,10 @@ export function buildCodexWarmupPrompt(detail, langOpt = null, options = {}) {
     if (filesList.length > 0) {
       lines.push('');
       lines.push('### Files Created / Modified in Codex');
-      for (const f of filesList) lines.push(`- \`[${f.kind}]\` \`${f.path}\``);
+      for (const f of filesList) {
+        const drift = checkFileDrift(f.path) ? ' _(modified on disk after Codex; `read_file` first)_' : '';
+        lines.push(`- \`[${f.kind}]\` \`${f.path}\`${drift}`);
+      }
     }
     if (failedCmds.length > 0 || errsList.length > 0) {
       lines.push('');
@@ -6856,7 +6893,10 @@ export function buildCodexWarmupPrompt(detail, langOpt = null, options = {}) {
     if (filesList.length > 0) {
       lines.push('');
       lines.push('### Codex 中修改 / 创建的关键文件');
-      for (const f of filesList) lines.push(`- \`[${f.kind}]\` \`${f.path}\``);
+      for (const f of filesList) {
+        const drift = checkFileDrift(f.path) ? ' _（磁盘已晚于 Codex 更新，请先 `read_file`）_' : '';
+        lines.push(`- \`[${f.kind}]\` \`${f.path}\`${drift}`);
+      }
     }
     if (failedCmds.length > 0 || errsList.length > 0) {
       lines.push('');
