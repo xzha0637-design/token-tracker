@@ -2984,3 +2984,83 @@ select.codex-model-sel {
   gap: 8px;
   background: var(--bg-subtle, rgba(128, 128, 128, 0.03));
 }
+
+.codex-pair-empty-inline {
+  font-size: 12px;
+  color: var(--tt-fg-muted);
+  padding: 8px 12px;
+  border-radius: 8px;
+  background: var(--tt-surface-subtle, rgba(128, 128, 128, 0.06));
+  border: 1px dashed var(--tt-border);
+}
+
+.codex-all-links-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 6px;
+  padding-top: 12px;
+  border-top: 1px solid var(--tt-border);
+}
+
+.codex-all-links-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 12.5px;
+}
+
+.codex-all-link-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 9px 11px;
+  border-radius: 9px;
+  border: 1px solid var(--tt-border);
+  background: var(--tt-surface-subtle, rgba(128, 128, 128, 0.05));
+}
+
+.codex-all-link-row.is-current {
+  border-color: rgba(16, 185, 129, 0.35);
+  background: rgba(16, 185, 129, 0.06);
+}
+
+.codex-all-link-main {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  flex: 1;
+}
+
+.codex-all-link-pair {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  font-size: 12px;
+}
+
+.codex-all-link-sub {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+
+.codex-all-link-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.codex-pill.current-pill {
+  color: var(--green, #10b981);
+  border-color: rgba(16, 185, 129, 0.35);
+  background: rgba(16, 185, 129, 0.1);
+}

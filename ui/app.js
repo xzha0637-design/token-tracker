@@ -3927,6 +3927,7 @@
     const convTitle = data?.currentConvTitle || (convId ? convId.slice(0, 8) : '');
     const agyList = Array.isArray(data?.recentAgyConversations) ? data.recentAgyConversations : [];
     const links = Array.isArray(data?.currentConvLinks) ? data.currentConvLinks : [];
+    const allLinks = Array.isArray(data?.allCodexLinks) ? data.allCodexLinks : [];
     const open = Boolean(state.codexPairViewOpen);
 
     if (grid) grid.classList.toggle('hidden', open);
@@ -3952,15 +3953,24 @@
             : window.__TOKEN_TRACKER_MCP__?.canSendMessage?.()
               ? `<button type="button" class="icon-btn text-btn" id="btn-detect-agy-conv" title="${T('发一条 0-Token 指令自动识别当前所在 Antigravity 窗口', 'Send a 0-token ping to detect this exact chat window')}">🎯 ${T('识别当前窗口', 'Detect Window')}</button>`
               : '';
+        const manageCount = allLinks.length > 0 ? ` (${allLinks.length})` : '';
         if (links.length > 0) {
           const tags = links.map((l) => `[Codex #${l.pairId || '?'}] ${escapeHtml(l.title)}`).join(' · ');
-          bar.innerHTML = `<div style="display:flex;align-items:center;gap:6px;min-width:0;flex:1;flex-wrap:wrap"><span>🔗</span>${agySelHtml}${detectBtnHtml}<span>${T('已绑定', 'linked to')}: <strong style="display:inline-block;max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;vertical-align:bottom" title="${tags}">${tags}</strong></span></div><button type="button" class="icon-btn text-btn" id="btn-open-pair-view">${T('管理绑定与同步 ▸', 'Manage Link ▸')}</button>`;
+          bar.innerHTML = `<div style="display:flex;align-items:center;gap:6px;min-width:0;flex:1;flex-wrap:wrap"><span>🔗</span>${agySelHtml}${detectBtnHtml}<span>${T('已绑定', 'linked to')}: <strong style="display:inline-block;max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;vertical-align:bottom" title="${tags}">${tags}</strong></span></div><button type="button" class="icon-btn text-btn" id="btn-open-pair-view">${T(`管理绑定${manageCount} ▸`, `Manage Links${manageCount} ▸`)}</button>`;
           $('btn-open-pair-view')?.addEventListener('click', () => {
             state.codexPairViewOpen = true;
             renderCodexPairUi(state.codexData);
           });
         } else {
-          bar.innerHTML = `<div style="display:flex;align-items:center;gap:6px;min-width:0;flex:1;flex-wrap:wrap"><span>🔗</span>${agySelHtml}${detectBtnHtml}<span style="color:var(--text-muted)">${T('尚未绑定 Codex 会话', 'not linked to Codex')}</span></div><button type="button" class="icon-btn text-btn" id="btn-bind-selected-codex">${T('+ 绑定当前选中', '+ Link Selected')}</button>`;
+          const allBtnHtml =
+            allLinks.length > 0
+              ? `<button type="button" class="icon-btn text-btn" id="btn-open-pair-view">${T(`全部绑定 (${allLinks.length}) ▸`, `All Links (${allLinks.length}) ▸`)}</button>`
+              : '';
+          bar.innerHTML = `<div style="display:flex;align-items:center;gap:6px;min-width:0;flex:1;flex-wrap:wrap"><span>🔗</span>${agySelHtml}${detectBtnHtml}<span style="color:var(--text-muted)">${T('尚未绑定 Codex 会话', 'not linked to Codex')}</span></div><div style="display:flex;align-items:center;gap:6px;flex-shrink:0">${allBtnHtml}<button type="button" class="icon-btn text-btn" id="btn-bind-selected-codex">${T('+ 绑定当前选中', '+ Link Selected')}</button></div>`;
+          $('btn-open-pair-view')?.addEventListener('click', () => {
+            state.codexPairViewOpen = true;
+            renderCodexPairUi(state.codexData);
+          });
           $('btn-bind-selected-codex')?.addEventListener('click', async () => {
             const checkedCount = state.codexCheckedIds?.size || 0;
             if (checkedCount > 1) {
@@ -4072,15 +4082,62 @@
           </div>`;
         })
         .join('');
+      const canOpenConv = Boolean(window.__TOKEN_TRACKER_MCP__?.openConversationLink);
+      const buildSyncOpts = (autoSyncMinutes) => {
+        const curVal = autoSyncMinutes === null || autoSyncMinutes === undefined ? 'global' : String(autoSyncMinutes);
+        return [
+          ['global', T(`默认 (${globalLbl})`, `Default (${globalLbl})`)],
+          ['0', T('关', 'Off')],
+          ['1', '1m'],
+          ['5', '5m'],
+          ['15', '15m'],
+          ['60', '60m'],
+          ['1440', '24h'],
+        ]
+          .map(([v, txt]) => `<option value="${v}"${curVal === v ? ' selected' : ''}>${txt}</option>`)
+          .join('');
+      };
+      const allRowsHtml = allLinks
+        .map((row) => {
+          const isCur = row.agyConvId === convId;
+          const kindLbl = row.kind === 'migrated' ? T('迁移', 'Migrated') : T('绑定', 'Linked');
+          return `<div class="codex-all-link-row${isCur ? ' is-current' : ''}">
+            <div class="codex-all-link-main">
+              <div class="codex-all-link-pair">
+                <span class="codex-all-agy" title="${escapeHtml(row.agyTitle)} (${escapeHtml(row.agyConvId.slice(0, 8))})">${isCur ? `<span class="codex-pill current-pill">${T('当前', 'Now')}</span> ` : ''}<strong>${escapeHtml(String(row.agyTitle || row.agyConvId.slice(0, 8)).slice(0, 26))}</strong></span>
+                <span style="color:var(--text-muted)">↔</span>
+                <span class="codex-pill migrated">[Codex #${row.pairId || '?'}]</span>
+                <span class="codex-all-cx" title="${escapeHtml(row.title)}">${escapeHtml(String(row.title || '').slice(0, 32))}</span>
+              </div>
+              <div class="codex-all-link-sub">
+                <span class="codex-pill">${kindLbl}</span>
+                ${row.workspaceName ? `<span class="codex-pill">📁 ${escapeHtml(row.workspaceName)}</span>` : ''}
+              </div>
+            </div>
+            <div class="codex-all-link-actions">
+              <select class="codex-model-sel" data-all-sync="${escapeHtml(row.codexId)}" data-all-agy="${escapeHtml(row.agyConvId)}" title="${T('该配对的自动同步频率', 'Auto-sync interval for this pair')}">${buildSyncOpts(row.autoSyncMinutes)}</select>
+              ${canOpenConv && !isCur ? `<button type="button" class="icon-btn text-btn" data-all-open="${escapeHtml(row.agyConvId)}" title="${T('跳转到此 Antigravity 对话窗口', 'Jump to this Antigravity chat')}">↗ ${T('跳转', 'Open')}</button>` : ''}
+              <button type="button" class="icon-btn text-btn btn-danger-ghost" data-all-unbind="${escapeHtml(row.codexId)}" data-all-agy="${escapeHtml(row.agyConvId)}">✕ ${T('解绑', 'Unlink')}</button>
+            </div>
+          </div>`;
+        })
+        .join('');
       view.innerHTML = `
         <div class="codex-pair-head">
           <div style="display:flex;align-items:center;gap:8px">
             <button type="button" class="icon-btn text-btn" id="btn-pair-back">← ${T('返回会话列表', 'Back to Sessions')}</button>
-            <strong>${T('当前对话 Codex 绑定管理', 'Current Chat Codex Links')}</strong>
+            <strong>${T('绑定与迁移管理', 'Codex Link & Migration Manager')}</strong>
           </div>
-          <span style="font-size:11px;color:var(--text-muted)">${T('当前会话', 'Session')}: ${escapeHtml(convTitle.slice(0, 24))} (<code>${escapeHtml(convId.slice(0, 8))}</code>)</span>
+          <span style="font-size:11px;color:var(--text-muted)">${T('当前窗口', 'Active')}: ${escapeHtml(convTitle.slice(0, 22))} (<code>${escapeHtml(convId.slice(0, 8))}</code>)</span>
         </div>
-        ${cards || `<div class="empty-state">${T('当前对话暂无绑定会话', 'No linked Codex sessions')}</div>`}`;
+        ${cards || `<div class="codex-pair-empty-inline">${T('当前 Antigravity 窗口尚未绑定 Codex 会话', 'Current Antigravity chat is not linked to a Codex session')}</div>`}
+        <div class="codex-all-links-section">
+          <div class="codex-all-links-head">
+            <strong>${T(`全部绑定与迁移关系 (${allLinks.length})`, `All Linked & Migrated Pairs (${allLinks.length})`)}</strong>
+            <span style="font-size:11px;color:var(--text-muted)">${T('1:1 配对 · 可直接跳窗、调整同步频率或解绑', '1:1 pairs · jump, tune sync, or unlink')}</span>
+          </div>
+          ${allRowsHtml || `<div class="empty-state">${T('暂无任何绑定或迁移记录', 'No linked or migrated sessions yet')}</div>`}
+        </div>`;
       $('btn-pair-back')?.addEventListener('click', () => {
         state.codexPairViewOpen = false;
         renderCodexPairUi(state.codexData);
@@ -4151,6 +4208,27 @@
           showCodexToast(T('✓ 已解除绑定', '✓ Unlinked'), true);
         });
       });
+      view.querySelectorAll('[data-all-sync]').forEach((sel) => {
+        sel.addEventListener('change', async () => {
+          const cid = sel.dataset.allSync;
+          const aid = sel.dataset.allAgy;
+          const v = sel.value === 'global' ? null : Number(sel.value);
+          await callCodexLinkApi({ action: 'update', agyConvId: aid, codexId: cid, autoSyncMinutes: v });
+          showCodexToast(T('✓ 已更新该配对的自动同步频率', '✓ Updated pair auto-sync interval'), true);
+        });
+      });
+      view.querySelectorAll('[data-all-open]').forEach((b) => {
+        b.addEventListener('click', () => {
+          const aid = b.dataset.allOpen;
+          if (aid) window.__TOKEN_TRACKER_MCP__?.openConversationLink?.(aid);
+        });
+      });
+      view.querySelectorAll('[data-all-unbind]').forEach((b) => {
+        b.addEventListener('click', async () => {
+          await callCodexLinkApi({ action: 'unbind', agyConvId: b.dataset.allAgy, codexId: b.dataset.allUnbind });
+          showCodexToast(T('✓ 已解除该配对绑定', '✓ Unlinked pair'), true);
+        });
+      });
     }
   }
 
@@ -4163,9 +4241,16 @@
         body: JSON.stringify(payload),
       });
       const res = await r.json();
-      if (state.codexData && Array.isArray(res.currentConvLinks)) {
-        state.codexData.currentConvLinks = res.currentConvLinks;
-        if (res.currentConvLinks.length === 0) state.codexPairViewOpen = false;
+      if (state.codexData) {
+        if (Array.isArray(res.allCodexLinks)) {
+          state.codexData.allCodexLinks = res.allCodexLinks;
+        }
+        if (Array.isArray(res.currentConvLinks) && payload?.agyConvId === state.codexData.currentConvId) {
+          state.codexData.currentConvLinks = res.currentConvLinks;
+        }
+        const curLen = (state.codexData.currentConvLinks || []).length;
+        const allLen = (state.codexData.allCodexLinks || []).length;
+        if (curLen === 0 && allLen === 0) state.codexPairViewOpen = false;
         renderCodexPairUi(state.codexData);
       }
       fetchCodexSessions({ force: true });

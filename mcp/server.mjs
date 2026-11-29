@@ -925,6 +925,7 @@ registerAppTool(
     res.currentConvLinks = currentConvId
       ? statsMod.listCodexLinksForConversation(currentConvId, res.sessions || [])
       : [];
+    res.allCodexLinks = statsMod.listAllCodexLinks(res.sessions || [], recentAgyConversations);
     return {
       content: [{ type: 'text', text: `ok (${res.totalMatched} codex sessions)` }],
       structuredContent: res,
@@ -1331,11 +1332,15 @@ registerAppTool(
         }
       }
     }
-    const rich = await statsMod.listCodexSessionsRich({ limit: 80 });
+    const [rich, recentAgy] = await Promise.all([
+      statsMod.listCodexSessionsRich({ limit: 80 }),
+      statsMod.listRecentAntigravityConversations({ limit: 40, ensureConvId: args.agyConvId || '' }).catch(() => []),
+    ]);
     const links = args.agyConvId ? statsMod.listCodexLinksForConversation(args.agyConvId, rich.sessions || []) : [];
+    const allCodexLinks = statsMod.listAllCodexLinks(rich.sessions || [], recentAgy);
     return {
       content: [{ type: 'text', text: `ok (${args.action})` }],
-      structuredContent: { ...result, ...(renamed ? { renamed } : {}), currentConvLinks: links },
+      structuredContent: { ...result, ...(renamed ? { renamed } : {}), currentConvLinks: links, allCodexLinks },
     };
   }
 );

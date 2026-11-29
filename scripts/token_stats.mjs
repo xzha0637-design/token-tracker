@@ -6789,6 +6789,95 @@ export function listCodexLinksForConversation(agyConvId = '', codexSessions = []
 }
 
 /**
+ * List ALL active Antigravity ↔ Codex pairings and migrated links across all conversations
+ * for the global pairings section inside the Manage Links view.
+ */
+export function listAllCodexLinks(codexSessions = [], agyConversations = []) {
+  const data = loadCodexMigrationWatermarks();
+  const byRawId = new Map((codexSessions || []).map((s) => [String(s.rawId || '').toLowerCase(), s]));
+  const agyTitleById = new Map(
+    (agyConversations || []).map((c) => [String(c.conversationId || ''), c.title || ''])
+  );
+  const out = [];
+  const seen = new Set(); // `${agyConvId}::${cid}`
+
+  const pushEntry = ({
+    agyConvId,
+    codexId,
+    pairId,
+    autoSyncMinutes,
+    syncedMessageCount,
+    lastCheckedAtMs,
+    updatedAt,
+    kind,
+  }) => {
+    const aid = String(agyConvId || '').trim();
+    const cid = String(codexId || '').toLowerCase().trim();
+    if (!aid || !cid) return;
+    const key = `${aid}::${cid}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    const s = byRawId.get(cid);
+    out.push({
+      pairId: pairId || s?.pairId || null,
+      agyConvId: aid,
+      agyTitle: agyTitleById.get(aid) || aid.slice(0, 8),
+      codexId: s?.rawId || cid,
+      title: s?.title || cid.slice(0, 12),
+      workspaceName: s?.workspaceName || '',
+      workspacePath: s?.workspacePath || '',
+      autoSyncMinutes: Number.isFinite(autoSyncMinutes) ? autoSyncMinutes : null,
+      syncedMessageCount: Number.isFinite(syncedMessageCount) ? syncedMessageCount : null,
+      lastCheckedAtMs: lastCheckedAtMs || 0,
+      updatedAt: updatedAt || s?.updatedAt || '',
+      kind: kind || 'linked',
+    });
+  };
+
+  for (const link of Object.values(data.links || {})) {
+    if (!link?.agyConvId || !link?.codexId) continue;
+    pushEntry({
+      agyConvId: link.agyConvId,
+      codexId: link.codexId,
+      pairId: link.pairId,
+      autoSyncMinutes: link.autoSyncMinutes,
+      syncedMessageCount: link.syncedMessageCount,
+      lastCheckedAtMs: link.lastCheckedAtMs || link.syncedAtMs || 0,
+      updatedAt: link.updatedAt || '',
+      kind: data.byCodexId?.[String(link.codexId).toLowerCase()]?.antigravityConvId === link.agyConvId ? 'migrated' : 'linked',
+    });
+  }
+  for (const [cidRaw, info] of Object.entries(data.byCodexId || {})) {
+    if (!info?.antigravityConvId) continue;
+    pushEntry({
+      agyConvId: info.antigravityConvId,
+      codexId: cidRaw,
+      pairId: info.pairId,
+      autoSyncMinutes: null,
+      syncedMessageCount: info.syncedMessageCount,
+      lastCheckedAtMs: info.lastCheckedAtMs || info.syncedAtMs || 0,
+      updatedAt: info.updatedAt || '',
+      kind: 'migrated',
+    });
+  }
+  for (const s of codexSessions || []) {
+    if (!s?.migratedConvId || !s?.rawId) continue;
+    pushEntry({
+      agyConvId: s.migratedConvId,
+      codexId: s.rawId,
+      pairId: s.pairId,
+      autoSyncMinutes: null,
+      syncedMessageCount: null,
+      lastCheckedAtMs: 0,
+      updatedAt: s.updatedAt || '',
+      kind: 'migrated',
+    });
+  }
+
+  return out.sort((a, b) => (b.lastCheckedAtMs || 0) - (a.lastCheckedAtMs || 0) || (a.pairId || 9999) - (b.pairId || 9999));
+}
+
+/**
  * Pull-Delta incremental sync: extract only new Codex messages added since the last
  * migration/sync watermark so an already-migrated Antigravity chat can stay in sync
  * without re-sending the entire history. Supports N:M independent watermarks via agyConvId.

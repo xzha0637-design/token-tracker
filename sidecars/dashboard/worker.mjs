@@ -276,6 +276,7 @@ export async function handleApiRequest(pathname, method, data = {}) {
     res.currentConvLinks = currentConvId
       ? statsMod.listCodexLinksForConversation(currentConvId, res.sessions || [])
       : [];
+    res.allCodexLinks = statsMod.listAllCodexLinks(res.sessions || [], recentAgyConversations);
     return { status: 200, body: res };
   }
 
@@ -447,13 +448,17 @@ export async function handleApiRequest(pathname, method, data = {}) {
         }
       }
     }
-    const rich = await statsMod.listCodexSessionsRich({ limit: 80 });
+    const [rich, recentAgy] = await Promise.all([
+      statsMod.listCodexSessionsRich({ limit: 80 }),
+      statsMod.listRecentAntigravityConversations({ limit: 40, ensureConvId: data.agyConvId || '' }).catch(() => []),
+    ]);
     const links = data.agyConvId
       ? statsMod.listCodexLinksForConversation(data.agyConvId, rich.sessions || [])
       : [];
+    const allCodexLinks = statsMod.listAllCodexLinks(rich.sessions || [], recentAgy);
     return {
       status: 200,
-      body: { ...result, ...(renamed ? { renamed } : {}), currentConvLinks: links },
+      body: { ...result, ...(renamed ? { renamed } : {}), currentConvLinks: links, allCodexLinks },
     };
   }
 
