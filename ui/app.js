@@ -3709,10 +3709,12 @@
     if (autoSyncToggle) {
       autoSyncToggle.classList.toggle('on', autoSyncOn);
       autoSyncToggle.setAttribute('aria-checked', autoSyncOn ? 'true' : 'false');
-      autoSyncToggle.title = T(
+      const tipText = T(
         '开启后在你向已绑定对话发送消息时自动检测 Codex 侧新增进展',
         'When enabled, automatically checks for new Codex turns when you send a message in a bound chat'
       );
+      autoSyncToggle.dataset.tip = tipText;
+      autoSyncToggle.setAttribute('aria-label', tipText);
     }
     if (autoSyncLbl) {
       autoSyncLbl.textContent = T('自动同步增量', 'Auto-sync delta');

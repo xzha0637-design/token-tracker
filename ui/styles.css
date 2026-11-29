@@ -2984,6 +2984,37 @@ html, body {
 .codex-collab-switch.on .codex-switch-thumb {
   transform: translateX(11px);
 }
+.has-tip {
+  position: relative;
+}
+.has-tip::after {
+  content: attr(data-tip);
+  position: absolute;
+  top: calc(100% + 7px);
+  left: 0;
+  z-index: 60;
+  width: max-content;
+  max-width: 260px;
+  padding: 6px 9px;
+  border-radius: 7px;
+  background: var(--tt-fg);
+  color: var(--tt-card);
+  font-size: 11.5px;
+  font-weight: 450;
+  line-height: 1.45;
+  white-space: normal;
+  text-align: left;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.18);
+  pointer-events: none;
+  opacity: 0;
+  transform: translateY(-2px);
+  transition: opacity 150ms var(--tt-ease), transform 150ms var(--tt-ease);
+}
+.has-tip:hover::after,
+.has-tip:focus-visible::after {
+  opacity: 1;
+  transform: translateY(0);
+}
 .codex-collab-off-note {
   margin-top: 8px;
   padding: 8px 11px;
