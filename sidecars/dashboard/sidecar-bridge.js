@@ -5,8 +5,10 @@
  * and exposes the unified `window.__TOKEN_TRACKER_MCP__` interface expected by `ui/app.js`.
  */
 (function initTokenTrackerSidecarBridge() {
-  const nativeSidecar = window.sidecar || null;
-  const fetcher = nativeSidecar?.fetch ? nativeSidecar.fetch.bind(nativeSidecar) : window.fetch.bind(window);
+  function fetcher(url, init) {
+    const f = window.sidecar?.fetch ? window.sidecar.fetch.bind(window.sidecar) : window.fetch.bind(window);
+    return f(url, init);
+  }
 
   function getNativeConversationId() {
     try {
@@ -194,7 +196,14 @@
     onInitialArgs(fn) {
       if (typeof fn === 'function' && !initialArgsDelivered && Object.keys(initialArgs).length > 0) {
         initialArgsDelivered = true;
-        fn(initialArgs);
+        // Deliver asynchronously via microtask so app.js finishes top-level initialization first
+        Promise.resolve().then(() => {
+          const freshConv = getNativeConversationId();
+          const argsToSend = freshConv && !initialArgs.conversationId
+            ? { ...initialArgs, conversationId: freshConv }
+            : initialArgs;
+          fn(argsToSend);
+        });
       }
     },
   };

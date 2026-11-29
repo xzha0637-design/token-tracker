@@ -3184,6 +3184,10 @@
     a.remove();
   });
 
+  // Hoisted state flags for Codex Workbench (safe even if onInitialArgs runs synchronously)
+  let codexFetchInFlight = false;
+  let codexToastTimer = null;
+
   window.__TOKEN_TRACKER_MCP__?.onInitialArgs?.((args) => {
     if (args.range && ['today', '7d', '30d', 'all'].includes(args.range)) {
       state.range = args.range;
@@ -3226,8 +3230,6 @@
   // -------------------------------------------------------------------------
   // 3E. Dedicated Codex Migration Workbench
   // -------------------------------------------------------------------------
-  let codexFetchInFlight = false;
-  let codexToastTimer = null;
 
   function showCodexToast(msg, isOk = false) {
     const el = $('codex-action-toast');
@@ -4685,9 +4687,10 @@
     }
   });
 
-  // Instant 0ms initial fetch in Native Sidecar mode; brief defer in MCP App mode so Codex Migrate skips overview
+  // Instant 0ms initial fetch in Native Sidecar mode; skip overview fetch when launched directly to ?tab=codex
   if (window.__TOKEN_TRACKER_MCP__?.isSidecar) {
-    if (state.tab !== 'codex' && !state.stats) fetchStats({ force: true });
+    const isCodexLaunch = /[?&]tab=codex(?:&|$)/.test(window.location.search || '');
+    if (!isCodexLaunch && state.tab !== 'codex' && !state.stats) fetchStats({ force: true });
   } else if (window.__TOKEN_TRACKER_MCP__?.ready) {
     Promise.race([window.__TOKEN_TRACKER_MCP__.ready, new Promise((r) => setTimeout(r, 80))]).then(() => {
       setTimeout(() => {
