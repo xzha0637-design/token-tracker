@@ -18,7 +18,7 @@
  * (including `terminationBehavior: "terminate"`) when `systemMessage.metadata`
  * is populated due to an upstream protobuf reflection type mismatch.
  */
-import { closeSync, mkdirSync, openSync, readFileSync, readSync, statSync, writeFileSync } from 'node:fs';
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
