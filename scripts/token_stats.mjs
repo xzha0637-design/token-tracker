@@ -6181,11 +6181,11 @@ export function buildCodexWarmupPrompt(detail, langOpt = null, options = {}) {
   const pickedMilestones = showMultiTurn ? milestones.slice(-5) : [];
   const gitLive = options.includeGitState !== false && meta.workspacePath ? inspectWorkspaceGitState(meta.workspacePath) : null;
 
-  // Progressive Disclosure for `full`:
-  // - Small/medium chats (<= 24K chars, ~6-8K tok): inline 100% unclipped (zero extra tool calls)
-  // - Large chats (> 24K chars): archive 100% unclipped clean `.md` to PLUGIN_DATA and inline
-  //   Opening Goal + Codex native compaction summaries + latest 8 messages (saves ~80% Turn-0 context!)
-  const INLINE_PROGRESSIVE_CAP = 24_000;
+  // Pure User Prompts + Codex Direct Visible Replies (`fullMessages`, zero raw tool output):
+  // - Deliver 100% inline up to a generous 240K-char safety cap (~75-95K tok);
+  //   tool calls/outputs stay strictly progressive (structured file/cmd/error summary + rolloutPath pointer).
+  // - Only extreme >240K-char marathons archive to clean `.md` + First Goal + Compaction Summary + Latest 8 turns.
+  const INLINE_PROGRESSIVE_CAP = 240_000;
   const buildFullTranscriptSection = (isEn) => {
     const out = [];
     const total = fullMessages.length;

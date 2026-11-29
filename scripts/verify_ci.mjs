@@ -993,25 +993,47 @@ console.log(JSON.stringify({ type: 'item.completed', item: { type: 'agent_messag
   assert.equal(formatAntigravityPairTitle('Auth refactor', 7), '[Codex #7] Auth refactor');
   assert.equal(formatAntigravityPairTitle('[Codex #3] Auth refactor', 7), '[Codex #7] Auth refactor');
   assert.equal(formatAntigravityPairTitle('[Codex #7] Auth refactor', null), 'Auth refactor');
-  // Verify hash anchor determinism & progressive externalized `.md` archival on >24K-char transcripts
+  // Verify pure user+assistant dialogue (<240K chars) stays 100% inline, while extreme (>240K) archives to clean `.md`
   const h1 = computeCodexMessageHash({ role: 'user', text: 'hello world' });
   const h2 = computeCodexMessageHash({ role: 'user', text: 'hello world' });
   assert.equal(h1.length, 12);
   assert.equal(h1, h2);
-  const longMsgs = Array.from({ length: 14 }, (_, i) => ({
+  const mediumMsgs = Array.from({ length: 14 }, (_, i) => ({
     role: i % 2 === 0 ? 'user' : 'assistant',
     text: `Turn ${i + 1}: ` + 'x'.repeat(2400),
+  }));
+  const extremeMsgs = Array.from({ length: 14 }, (_, i) => ({
+    role: i % 2 === 0 ? 'user' : 'assistant',
+    text: `Extreme ${i + 1}: ` + 'y'.repeat(20_000),
   }));
   const prevDataForArchive = process.env.TOKEN_TRACKER_DATA_DIR;
   try {
     process.env.TOKEN_TRACKER_DATA_DIR = join(fakeHome, '.gemini', 'antigravity', 'plugin_data', 'token-tracker');
+    const inlinePrompt = buildCodexWarmupPrompt(
+      {
+        meta: { rawId: 'codex-med-test-1234', title: 'Medium Task', workspacePath: '', modelDisplayName: 'GPT-5', tokensUsed: 30000 },
+        turnCount: 14,
+        userRequests: ['Build feature M'],
+        qaMilestones: [],
+        fullMessages: mediumMsgs,
+        modifiedFiles: [],
+        recentCommands: [],
+        recentErrors: [],
+        latestReply: 'Done',
+        compactionCount: 0,
+        compactionSummaries: [],
+      },
+      'en',
+      { depth: 'full', intent: 'warmup', includeGitState: false }
+    );
+    assert.ok(inlinePrompt.includes('Turn 1:') && inlinePrompt.includes('Turn 7:') && inlinePrompt.includes('Turn 14:'), 'Expected all pure user/assistant dialogue (<240K) to be delivered 100% inline');
     const progPrompt = buildCodexWarmupPrompt(
       {
         meta: { rawId: 'codex-long-test-1234', title: 'Long Task', workspacePath: '', modelDisplayName: 'GPT-5', tokensUsed: 50000 },
         turnCount: 14,
         userRequests: ['Build feature X'],
         qaMilestones: [],
-        fullMessages: longMsgs,
+        fullMessages: extremeMsgs,
         modifiedFiles: [],
         recentCommands: [],
         recentErrors: [],
@@ -1022,9 +1044,9 @@ console.log(JSON.stringify({ type: 'item.completed', item: { type: 'agent_messag
       'en',
       { depth: 'full', intent: 'warmup', includeGitState: false }
     );
-    assert.ok(progPrompt.includes('migrated-transcripts/codex-long-test-1234.md'), 'Expected externalized clean .md archive path');
+    assert.ok(progPrompt.includes('migrated-transcripts/codex-long-test-1234.md'), 'Expected externalized clean .md archive path for >240K extreme transcripts');
     assert.ok(progPrompt.includes('Earlier compaction summary: finalized schema and auth.'), 'Expected native Codex compaction summary');
-    assert.ok(readFileSync(join(process.env.TOKEN_TRACKER_DATA_DIR, 'migrated-transcripts', 'codex-long-test-1234.md'), 'utf8').includes('Turn 1:'));
+    assert.ok(readFileSync(join(process.env.TOKEN_TRACKER_DATA_DIR, 'migrated-transcripts', 'codex-long-test-1234.md'), 'utf8').includes('Extreme 1:'));
   } finally {
     if (prevDataForArchive === undefined) delete process.env.TOKEN_TRACKER_DATA_DIR;
     else process.env.TOKEN_TRACKER_DATA_DIR = prevDataForArchive;
