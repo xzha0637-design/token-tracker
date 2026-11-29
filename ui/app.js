@@ -3697,13 +3697,17 @@
     }
     const sendTarget = $('codex-send-target');
     if (sendTarget) {
-      sendTarget.options[0].textContent = T('续聊此会话', 'Resume chat');
-      sendTarget.options[1].textContent = T('同目录新任务', 'New task');
+      sendTarget.options[0].textContent = T('发到当前 Codex 会话', 'Send to this chat');
+      sendTarget.options[1].textContent = T('新开 Codex 会话', 'New Codex chat');
     }
     const sendSandbox = $('codex-send-sandbox');
     if (sendSandbox) {
-      sendSandbox.options[0].textContent = T('只读', 'Read-only');
-      sendSandbox.options[1].textContent = T('可改文件', 'Write files');
+      sendSandbox.options[0].textContent = T('仅查看（不改文件）', 'Read-only (no edits)');
+      sendSandbox.options[1].textContent = T('允许改代码', 'Allow file edits');
+    }
+    const revBtn = $('btn-codex-review');
+    if (revBtn && revBtn.dataset.busy !== '1') {
+      revBtn.textContent = T('🔍 审当前改动', '🔍 Review Diff');
     }
     const cliHint = $('codex-cli-hint');
     const topCodexBtn = $('btn-codex-workbench');
@@ -4206,8 +4210,14 @@
         : T('请先在左侧选择一个带工作区路径的会话', 'Select a session with a workspace path first');
     }
     if (deltaBtn) {
-      deltaBtn.disabled = false;
-      deltaBtn.textContent = T('↻ 增量同步', '↻ Pull Delta');
+      const listItem = (state.codexData?.sessions || []).find((s) => s.rawId === m.rawId);
+      const links = Array.isArray(state.codexData?.currentConvLinks) ? state.codexData.currentConvLinks : [];
+      const isLinkedOrMigrated = Boolean(
+        listItem?.migratedConvId || listItem?.pairId || links.some((l) => l.codexId === m.rawId)
+      );
+      deltaBtn.classList.toggle('hidden', !isLinkedOrMigrated);
+      deltaBtn.disabled = !isLinkedOrMigrated;
+      deltaBtn.textContent = T('↻ 同步新增对话', '↻ Pull New Msgs');
     }
     if (copyBtn) {
       copyBtn.disabled = false;
@@ -4493,16 +4503,16 @@
         if (data.ok) {
           resBox.classList.add('ok');
           const replyText = String(data.reply || '');
-          resBox.innerHTML = `<div class="codex-send-ok"><div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px"><strong>${T('🔍 Codex 独立 Review 报告（只读）', '🔍 Codex Second-Opinion Review (Read-Only)')}</strong><button type="button" class="icon-btn text-btn" id="btn-copy-review-report" style="font-size:11px">📋 ${T('复制报告', 'Copy Report')}</button></div><pre class="codex-send-reply">${escapeHtml(replyText)}</pre></div>`;
+          resBox.innerHTML = `<div class="codex-send-ok"><div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px"><strong>${T('🔍 Codex 代码改动审查报告（仅查看）', '🔍 Codex Git Diff Review (Read-Only)')}</strong><button type="button" class="icon-btn text-btn" id="btn-copy-review-report" style="font-size:11px">📋 ${T('复制报告', 'Copy Report')}</button></div><pre class="codex-send-reply">${escapeHtml(replyText)}</pre></div>`;
           $('btn-copy-review-report')?.addEventListener('click', async () => {
             if (window.__TOKEN_TRACKER_MCP__?.copyText) {
               const ok = await window.__TOKEN_TRACKER_MCP__.copyText(replyText);
-              if (ok) showCodexToast(T('✓ 已复制独立 Review 报告', '✓ Copied review report'), true);
+              if (ok) showCodexToast(T('✓ 已复制代码审查报告', '✓ Copied review report'), true);
             }
           });
         } else {
           resBox.classList.add('err');
-          resBox.innerHTML = `<div class="codex-send-err">${escapeHtml(data.error || T('独立 Review 失败', 'Review failed'))}</div>`;
+          resBox.innerHTML = `<div class="codex-send-err">${escapeHtml(data.error || T('代码审查失败', 'Review failed'))}</div>`;
         }
       }
     } catch (err) {
