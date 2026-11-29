@@ -54,7 +54,9 @@
     codexOnlyUnmigrated: false,
     codexDetailTab: 'summary', // 'summary' | 'prompt'
     codexDepth: 'full', // 'full' | 'deep' | 'compact'
-    codexTargetAgyConvId: '',
+    codexTargetAgyConvId: (() => {
+      try { return sessionStorage.getItem('tt_codex_agy_conv') || ''; } catch { return ''; }
+    })(),
     codexIntent: 'warmup', // 'warmup' | 'resume'
     codexSyncOpen: false,
     codexData: null,
@@ -3193,7 +3195,13 @@
       state.codexUserPickedWindow = true;
     }
     if (args.workspace) state.codexWorkspace = String(args.workspace);
-    if (args.conversationId) {
+    if (args.tab === 'codex') {
+      if (args.conversationId) {
+        state.codexTargetAgyConvId = String(args.conversationId);
+        try { sessionStorage.setItem('tt_codex_agy_conv', state.codexTargetAgyConvId); } catch {}
+      }
+      switchTab('codex');
+    } else if (args.conversationId) {
       inspectConversation(args.conversationId);
     } else if (args.tab && ['overview', 'context', 'tools', 'workspaces', 'daily', 'sessions', 'codex'].includes(args.tab)) {
       switchTab(args.tab);
@@ -3686,7 +3694,7 @@
     }
     const gHint = $('codex-global-hint');
     if (gHint && data) {
-      const uiVer = '2.3.2';
+      const uiVer = '2.3.3';
       if (data.serverVersion !== uiVer) {
         gHint.classList.remove('hidden');
         gHint.textContent = T(
@@ -3870,6 +3878,10 @@
         }
         $('codex-agy-conv-select')?.addEventListener('change', (ev) => {
           state.codexTargetAgyConvId = ev.target.value || '';
+          try {
+            if (state.codexTargetAgyConvId) sessionStorage.setItem('tt_codex_agy_conv', state.codexTargetAgyConvId);
+            else sessionStorage.removeItem('tt_codex_agy_conv');
+          } catch {}
           fetchCodexSessions({ force: true });
         });
       }

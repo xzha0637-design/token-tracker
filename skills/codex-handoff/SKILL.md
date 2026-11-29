@@ -33,6 +33,6 @@ Supports both **Codex → Antigravity migration** (read-only `~/.codex` SQLite +
      ```
    - Report the resulting clickable `[<title>](conversation://<id>)` links concisely! If 0 sessions matched the 3-day window, immediately report the available counts for 7d / 14d / 30d so the user can choose a wider window.
 4. **Open Dedicated Codex Migration & Command Workbench UI (`/codex ui`)**:
-   - Call `open_codex_workbench` (opens directly in the Chat side panel `aux_pane` with zero-copy one-click migration + Send-to-Codex composer enabled)! Fall back to `open_token_tracker` with `{"tab": "codex"}` if needed.
+   - Call `open_codex_workbench({ conversationId: "<current_conversation_id>" })` (opens directly in the Chat side panel `aux_pane` locked to the current conversation, with zero-copy one-click migration + Send-to-Codex composer enabled)! Fall back to `open_token_tracker` with `{"tab": "codex"}` if needed.
 5. **Direct Continuation in Current Chat (`/codex resume [1|<id>]`)**:
    - Run `node ~/.gemini/config/plugins/token-tracker/scripts/token_stats.mjs --codex-handoff <1-or-id>` and summarize in 3–5 concise bullets before proceeding.

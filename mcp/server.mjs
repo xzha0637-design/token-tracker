@@ -420,7 +420,7 @@ function compactStatsPayload(stats, { lightweight = false } = {}) {
   return out;
 }
 
-const SERVER_VERSION = '2.3.2';
+const SERVER_VERSION = '2.3.3';
 const server = new McpServer({
   name: 'token-tracker-dashboard',
   version: SERVER_VERSION,
@@ -582,6 +582,10 @@ registerAppTool(
         .string()
         .optional()
         .describe('Optional workspace name filter.'),
+      conversationId: z
+        .string()
+        .optional()
+        .describe('Optional current Antigravity conversation ID to lock the side pane link bar to this exact chat.'),
     },
     _meta: {
       ui: { resourceUri: DASHBOARD_URI },
@@ -612,6 +616,7 @@ registerAppTool(
           tab: 'codex',
           days: args.days || null,
           workspace: args.workspace || null,
+          conversationId: args.conversationId || null,
         },
       },
     };

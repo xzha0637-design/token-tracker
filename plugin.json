@@ -1,7 +1,7 @@
 {
   "name": "token-tracker",
   "displayName": "Token Tracker",
-  "version": "2.3.2",
+  "version": "2.3.3",
   "description": "Local zero-config Antigravity analytics & Codex Migration Workbench: dedicated Codex tab with 1-click workspace migration (warm-up only), 0-LLM /context, /token-usage & /codex hooks, live Context Monitor with Cache TTL countdown, Turn-0 audit, v5 10x rollups, ~25ms CLI statusLine, and bilingual EN/ZH UI.",
   "logo": "assets/logo.svg",
   "repository": "https://github.com/xzha0637-design/token-tracker",
