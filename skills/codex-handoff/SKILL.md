@@ -13,10 +13,13 @@ Supports both **Codex → Antigravity migration** (read-only `~/.codex` SQLite +
    - `/codex` or `/codex list` → lists the latest 10 Codex sessions (`#1..#10`).
    - `/codex 1` or `/codex <idPrefix>` → prints a secret-masked handoff brief right in chat.
 2. **Antigravity Orchestrates → Codex Executes (`/codex run` & `/codex send`, or natural language like "让 Codex 去写/改/测...")**:
-   - Use the `send_to_codex` MCP tool directly (and `codex_status` first if unsure whether `codex` CLI is installed):
-     - **New Codex task**: `send_to_codex({ prompt: "<clear self-contained task>", cwd: "<workspace_path>", sandbox: "workspace-write" })` (use `"read-only"` for pure code analysis/review).
-     - **Continue an existing Codex thread**: `send_to_codex({ sessionId: "<id-or-#index>", prompt: "<next instruction>", sandbox: "workspace-write" })` (auto-inherits that session's workspace).
-   - **Orchestrator → Worker → Review Loop**: Break the user's goal into a crisp, verifiable task → delegate to `send_to_codex` → inspect Codex's returned `modifiedFiles`, `commands`, `reply`, and `sessionId` → if tests fail or edge cases remain, send a focused follow-up to the **same `sessionId`** until clean, then summarize the verified result to the user!
+   - Use the `send_to_codex` MCP tool directly (and `codex_status` first if unsure whether `codex` CLI is installed/authenticated):
+     - **Seamless workspace auto-binding**: `send_to_codex({ prompt: "<clear task + verification command>", cwd: "<workspace_path>", sandbox: "workspace-write" })` automatically reuses the active Codex Desktop thread bound to `cwd` (survives compaction!). Pass `newSession: true` only when the user explicitly wants a brand-new Codex thread.
+     - **Target a specific Codex thread**: `send_to_codex({ sessionId: "<id-or-#index>", prompt: "<next instruction>", sandbox: "workspace-write" })` (auto-inherits that session's workspace, and seamlessly queues live into Codex Desktop if the thread is currently open there).
+   - **3-Step Review Guardrail**:
+     1. Always include explicit acceptance criteria + the exact test/check command in `prompt`.
+     2. Inspect Codex's returned `modifiedFiles`, `commands` exit codes, and `reply` — never blindly trust "done".
+     3. If checks fail or edge cases remain, follow up on the same `sessionId` for **at most 2 automatic retry rounds**, then report current state to the user to avoid runaway token burn.
 3. **One-Click Batch Migration into Matching Antigravity Workspaces (`/codex migrate ...`)**:
    - Automatically matches each Codex session's `cwd` to its Antigravity `projectId`, deduplicates already-migrated sessions (`tags: ["codex-migrated"]`), and creates an Antigravity conversation via the official `ConversationService/CreateConversation` API with a warm-up prompt asking the agent to **familiarize itself with past Codex history and NOT execute concrete work yet**.
    - Run directly in shell (which receives `ANTIGRAVITY_LS_ADDRESS` & `ANTIGRAVITY_CSRF_TOKEN`):

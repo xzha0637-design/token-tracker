@@ -3979,6 +3979,8 @@
     };
     if (targetMode === 'resume' && state.codexSelectedId) {
       payload.sessionId = state.codexSelectedId;
+    } else if (targetMode === 'new') {
+      payload.newSession = true;
     }
     if (curMeta?.workspacePath) {
       payload.cwd = curMeta.workspacePath;

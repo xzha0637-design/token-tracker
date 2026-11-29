@@ -2,6 +2,18 @@
 
 All notable changes to **Token Tracker for Antigravity** are documented in this file.
 
+## [1.9.1] - 2026-11-29
+
+### Fixed & Improved
+- **Native Codex Desktop Visibility & Live Queue Handoff**:
+  - Upgraded `scripts/codex_runner.mjs` to a 3-tier self-healing transport chain: official `codex app-server --stdio` (native Desktop-visible `source = 'vscode'`) → automatic `codex queue` live streaming with 3s SQLite WAL flush retry when Codex Desktop holds an active writer lock on the open thread → automatic `codex exec` fallback on older CLIs.
+- **Seamless Workspace Session Binding & Concurrency Safety**:
+  - Persisted workspace → active Codex `sessionId` bindings in `${PLUGIN_DATA}/codex-bindings.json` so follow-up delegations stay in the same Codex thread even across Antigravity compactions (pass `newSession: true` to force a fresh thread).
+  - Added per-session promise serialization locks (`withSessionLock`) to prevent concurrent write collisions, plus max-2-retry review guardrails in `skills/codex-handoff/SKILL.md`.
+- **Portable Cross-Platform CLI Discovery & Auth Check**:
+  - Expanded `detectCodexCli()` to auto-discover `codex` across `nvm`, `fnm`, `asdf`, `mise`, `volta`, `pnpm`, `yarn`, `~/.npm-global`, Homebrew, `Codex.app`, and Windows `%APPDATA%\npm`, plus read-only `~/.codex/auth.json` login detection in `codex_status`.
+  - Defaulted `skipGitRepoCheck = true` for multi-repo parent directories (e.g. `~/Desktop/code`).
+
 ## [1.9.0] - 2026-11-29
 
 ### Added

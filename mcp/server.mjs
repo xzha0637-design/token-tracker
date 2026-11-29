@@ -421,7 +421,7 @@ function compactStatsPayload(stats, { lightweight = false } = {}) {
 
 const server = new McpServer({
   name: 'token-tracker-dashboard',
-  version: '1.9.0',
+  version: '1.9.1',
 });
 
 // 1A. Full Dashboard UI Resource (`global` + `aux_pane`)
@@ -923,8 +923,9 @@ registerAppTool(
   async () => {
     const runnerMod = await getCodexRunnerModule();
     const st = runnerMod.detectCodexCli({ force: true });
+    const authTag = st.authenticated ? 'auth ok' : 'not logged in — run `codex login`';
     const text = st.available
-      ? `OpenAI Codex CLI ready: ${st.binPath}${st.version ? ` (${st.version})` : ''}`
+      ? `OpenAI Codex CLI ready: ${st.binPath}${st.version ? ` (${st.version})` : ''} [${authTag}]`
       : `OpenAI Codex CLI not found. ${st.installHint}`;
     return {
       content: [{ type: 'text', text }],
@@ -948,7 +949,11 @@ registerAppTool(
       sessionId: z
         .string()
         .optional()
-        .describe('Optional existing Codex session ID, ID prefix, or #1..#60 index to resume. Omit to start a new Codex session.'),
+        .describe('Optional existing Codex session ID, ID prefix, or #1..#60 index to resume. When omitted, automatically reuses the active Codex session bound to `cwd` unless `newSession: true`.'),
+      newSession: z
+        .boolean()
+        .optional()
+        .describe('Set true to force creating a brand-new Codex thread instead of reusing the workspace-bound thread.'),
       cwd: z
         .string()
         .optional()
@@ -999,6 +1004,7 @@ registerAppTool(
       prompt: args.prompt,
       cwd: resolvedCwd,
       sessionId: resolvedSessionId,
+      newSession: Boolean(args.newSession),
       sandbox: args.sandbox || 'read-only',
       model: args.model || '',
       timeoutMs: (args.timeoutSec || 180) * 1000,

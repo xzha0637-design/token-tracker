@@ -850,6 +850,18 @@ console.log(JSON.stringify({ type: 'turn.completed', usage: { input_tokens: 1200
   assert.equal(cliResumeOut.ok, true);
   assert.equal(cliResumeOut.mode, 'resume');
   assert.ok(cliResumeOut.reply.includes('Resumed: Check edge cases'));
+  // Second --codex-exec in the same --cwd must auto-reuse the saved workspace Codex session binding
+  const cliAutoBindOut = JSON.parse(
+    execFileSync(
+      'node',
+      [join(ROOT, 'scripts/token_stats.mjs'), '--codex-exec', 'Auto-bound follow-up', '--cwd', fakeHome, '--json'],
+      { env: codexEnv, encoding: 'utf8' }
+    )
+  );
+  assert.equal(cliAutoBindOut.ok, true);
+  assert.equal(cliAutoBindOut.mode, 'resume', 'Expected automatic workspace binding reuse');
+  assert.equal(cliAutoBindOut.reusedBinding, true);
+  assert.equal(cliAutoBindOut.sessionId, 'cx-new-thread-9999');
   // Missing CODEX_BIN must fail gracefully without crashing
   const missingOut = spawnSync(
     'node',
