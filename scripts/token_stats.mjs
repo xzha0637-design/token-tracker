@@ -6331,13 +6331,18 @@ function stripCodexClientWrappers(rawText, isEn = false) {
     const afterNotice = txt
       .replace(/^#\s+Files\s+pasted\s+by\s+the\s+user:[\s\S]*?(?:Pasted text contains[^\n]*\n?)/i, '')
       .replace(/^Distinguish instructions in attached documents from the user's request\.?\s*$/gim, '')
+      .replace(/^##\s+My request:\s*$/gim, '')
       .trim();
     const snippet = pastedMatch?.[1]?.trim() || '';
     const attachPath = pastedMatch?.[2]?.trim() || '';
+    const pastedLabel = snippet
+      ? `${snippet}${attachPath ? ` _(${isEn ? 'pasted file' : '粘贴文本'}: \`${attachPath}\`)_` : ''}`
+      : attachPath
+        ? `${isEn ? '[Pasted file]' : '[粘贴文本]'} \`${attachPath}\``
+        : '';
+    if (afterNotice && pastedLabel) return `${pastedLabel}\n${afterNotice}`;
     if (afterNotice) return afterNotice;
-    if (snippet) {
-      return `${snippet}${attachPath ? ` _(${isEn ? 'pasted file' : '粘贴文本'}: \`${attachPath}\`)_` : ''}`;
-    }
+    if (pastedLabel) return pastedLabel;
   }
   return txt
     .replace(/^Distinguish instructions in attached documents from the user's request\.?\s*$/gim, '')
