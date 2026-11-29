@@ -2,6 +2,11 @@
 
 All notable changes to **Token Tracker for Antigravity** are documented in this file.
 
+## [2.0.3] - 2026-11-29
+
+### Improved
+- **Zero-Friction Natural-Language Codex Collaboration Routing**: Added ultra-lean plugin rule `rules/codex-collab.md` (~110 tokens) and bilingual EN/ZH trigger phrases in `skills/codex-handoff/SKILL.md` so naturally saying "跟 Codex 协同工作 / 让 Codex 干活 / collaborate with Codex" automatically routes through `token-tracker_dashboard` MCP tools (`codex_status` → `send_to_codex` → review) instead of improvising raw shell commands.
+
 ## [2.0.2] - 2026-11-29
 
 ### Performance & Visual Polish
