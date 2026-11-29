@@ -1,55 +1,56 @@
 :root {
   color-scheme: light;
-  --tt-bg: var(--background, #f6f7f9);
+  --tt-bg: var(--background, #f5f5f7);
   --tt-card: var(--card, #ffffff);
-  --tt-fg: var(--foreground, #111827);
-  --tt-fg-2: var(--secondary-foreground, #374151);
-  --tt-fg-muted: var(--muted-foreground, #6b7280);
-  --tt-border: var(--border, rgba(15, 23, 42, 0.07));
-  --tt-divider: rgba(15, 23, 42, 0.06);
-  --tt-primary: var(--primary, #2563eb);
-  --tt-subtle: rgba(15, 23, 42, 0.04);
-  --tt-hover: rgba(15, 23, 42, 0.045);
-  --tt-shadow: 0 1px 3px rgba(15, 23, 42, 0.04), 0 1px 2px rgba(15, 23, 42, 0.02);
-  --tt-shadow-hover: 0 4px 14px rgba(15, 23, 42, 0.06), 0 1px 3px rgba(15, 23, 42, 0.03);
-  --tt-focus-ring: color-mix(in srgb, var(--tt-primary) 22%, transparent);
-  --tt-hero-glow: radial-gradient(640px circle at 12% -10%, rgba(37, 99, 235, 0.06), transparent 62%);
-  --tt-success: #10b981;
+  --tt-fg: var(--foreground, #1d1d1f);
+  --tt-fg-2: var(--secondary-foreground, #424245);
+  --tt-fg-muted: var(--muted-foreground, #6e6e73);
+  --tt-border: var(--border, rgba(0, 0, 0, 0.065));
+  --tt-divider: rgba(0, 0, 0, 0.06);
+  --tt-primary: var(--primary, #007aff);
+  --tt-subtle: rgba(0, 0, 0, 0.04);
+  --tt-hover: rgba(0, 0, 0, 0.055);
+  --tt-shadow: 0 1px 2px rgba(0, 0, 0, 0.04), 0 4px 12px rgba(0, 0, 0, 0.025);
+  --tt-shadow-hover: 0 4px 16px rgba(0, 0, 0, 0.07), 0 1px 3px rgba(0, 0, 0, 0.03);
+  --tt-focus-ring: color-mix(in srgb, var(--tt-primary) 26%, transparent);
+  --tt-hero-glow: radial-gradient(620px circle at 10% -15%, rgba(0, 122, 255, 0.065), transparent 62%);
+  --tt-success: #34c759;
 
-  /* Codex Blue Heatmap Ramp (Light) */
-  --tt-hm-0: #ebedf0;
-  --tt-hm-1: #bfdfff;
-  --tt-hm-2: #7cc0ff;
-  --tt-hm-3: #1d7dfa;
-  --tt-hm-4: #003eb3;
+  /* Apple Blue Heatmap Ramp (Light) */
+  --tt-hm-0: rgba(0, 0, 0, 0.055);
+  --tt-hm-1: #cce5ff;
+  --tt-hm-2: #66b2ff;
+  --tt-hm-3: #007aff;
+  --tt-hm-4: #004ea8;
 
-  --tt-font: var(--font-family, "Google Sans Flex", -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", sans-serif);
-  --tt-mono: var(--editor-font-family, "Google Sans Code", "SF Mono", ui-monospace, Menlo, monospace);
+  --tt-font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", "PingFang SC", "Helvetica Neue", sans-serif;
+  --tt-mono: "SF Mono", ui-monospace, Menlo, Monaco, monospace;
 }
 
 :root[data-theme="dark"] {
   color-scheme: dark;
-  --tt-bg: var(--background, #0f1115);
-  --tt-card: var(--card, #161920);
-  --tt-fg: var(--foreground, #f3f4f6);
-  --tt-fg-2: var(--secondary-foreground, #d1d5db);
-  --tt-fg-muted: var(--muted-foreground, #8b949e);
-  --tt-border: var(--border, rgba(255, 255, 255, 0.075));
-  --tt-divider: rgba(255, 255, 255, 0.065);
-  --tt-subtle: rgba(255, 255, 255, 0.05);
-  --tt-hover: rgba(255, 255, 255, 0.06);
-  --tt-shadow: 0 1px 2px rgba(0, 0, 0, 0.24);
-  --tt-shadow-hover: 0 6px 20px rgba(0, 0, 0, 0.34);
-  --tt-focus-ring: color-mix(in srgb, var(--tt-primary) 30%, transparent);
-  --tt-hero-glow: radial-gradient(680px circle at 12% -12%, rgba(59, 130, 246, 0.11), transparent 60%);
-  --tt-success: #34d399;
+  --tt-bg: var(--background, #141416);
+  --tt-card: var(--card, #1e1e21);
+  --tt-fg: var(--foreground, #f5f5f7);
+  --tt-fg-2: var(--secondary-foreground, #d1d1d6);
+  --tt-fg-muted: var(--muted-foreground, #8e8e93);
+  --tt-border: var(--border, rgba(255, 255, 255, 0.085));
+  --tt-divider: rgba(255, 255, 255, 0.07);
+  --tt-primary: var(--primary, #0a84ff);
+  --tt-subtle: rgba(255, 255, 255, 0.06);
+  --tt-hover: rgba(255, 255, 255, 0.085);
+  --tt-shadow: 0 1px 2px rgba(0, 0, 0, 0.3), inset 0 0.5px 0 rgba(255, 255, 255, 0.07);
+  --tt-shadow-hover: 0 8px 24px rgba(0, 0, 0, 0.4), inset 0 0.5px 0 rgba(255, 255, 255, 0.1);
+  --tt-focus-ring: color-mix(in srgb, var(--tt-primary) 34%, transparent);
+  --tt-hero-glow: radial-gradient(660px circle at 10% -15%, rgba(10, 132, 255, 0.11), transparent 60%);
+  --tt-success: #30d158;
 
-  /* Codex Blue Heatmap Ramp (Dark) */
+  /* Apple Blue Heatmap Ramp (Dark) */
   --tt-hm-0: rgba(255, 255, 255, 0.075);
-  --tt-hm-1: #133761;
-  --tt-hm-2: #1b579c;
-  --tt-hm-3: #2b84f3;
-  --tt-hm-4: #80c6ff;
+  --tt-hm-1: #0c335e;
+  --tt-hm-2: #0a58b5;
+  --tt-hm-3: #0a84ff;
+  --tt-hm-4: #64b5ff;
 }
 
 * {
@@ -3063,4 +3064,102 @@ select.codex-model-sel {
   color: var(--green, #10b981);
   border-color: rgba(16, 185, 129, 0.35);
   background: rgba(16, 185, 129, 0.1);
+}
+
+/* =========================================================================
+   Apple macOS HIG Refinements (Vibrancy, Segmented Controls, Squircle Cards)
+   ========================================================================= */
+.topbar {
+  background: color-mix(in srgb, var(--tt-bg) 78%, transparent);
+  backdrop-filter: saturate(180%) blur(20px);
+  -webkit-backdrop-filter: saturate(180%) blur(20px);
+  padding: 9px 16px;
+}
+
+.brand-title {
+  letter-spacing: -0.02em;
+  font-weight: 600;
+}
+
+.surface {
+  border-radius: 14px;
+  border: 1px solid var(--tt-border);
+  box-shadow: var(--tt-shadow);
+  transition: box-shadow 0.2s cubic-bezier(0.25, 0.1, 0.25, 1), border-color 0.2s ease;
+}
+
+.hero-number,
+.metric-val,
+.ctx-kpi-val,
+.table-num {
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.025em;
+}
+
+/* macOS Segmented Controls */
+.range-pills,
+.text-tabs {
+  background: var(--tt-subtle);
+  padding: 2.5px;
+  border-radius: 9px;
+  gap: 2px;
+}
+
+.range-pill,
+.text-tab {
+  border-radius: 7px;
+  font-weight: 500;
+  transition: background 0.16s ease, color 0.16s ease, box-shadow 0.16s ease;
+}
+
+.range-pill.active,
+.text-tab.active {
+  background: var(--tt-card);
+  color: var(--tt-fg);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.1), 0 0.5px 1px rgba(0, 0, 0, 0.06);
+}
+
+/* Crisp Apple Controls */
+.icon-btn,
+.primary-btn,
+.codex-model-sel,
+.session-search-input {
+  border-radius: 8px;
+  transition: background 0.15s ease, border-color 0.15s ease, transform 0.1s ease, box-shadow 0.15s ease;
+}
+
+.primary-btn {
+  background: var(--tt-primary);
+  box-shadow: 0 1px 2px color-mix(in srgb, var(--tt-primary) 35%, transparent);
+}
+
+.primary-btn:active,
+.icon-btn:active {
+  transform: scale(0.98);
+}
+
+/* Smooth 60fps list rendering for long session lists */
+.codex-session-list,
+.session-list {
+  content-visibility: auto;
+  contain-intrinsic-size: 360px;
+}
+
+/* Subtle macOS Hairline Scrollbars */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: color-mix(in srgb, var(--tt-fg-muted) 28%, transparent);
+  border-radius: 999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: color-mix(in srgb, var(--tt-fg-muted) 48%, transparent);
 }

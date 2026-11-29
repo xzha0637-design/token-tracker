@@ -2004,15 +2004,15 @@ export async function renameCodexThread({ threadId, name, cwd = '', env = proces
   let keepAlive = true;
   try {
     if (!conn.initialized) {
-      await conn.sendRpc(
+      await conn.callRpc(
         'initialize',
-        { clientInfo: { name: 'token-tracker', title: 'Token Tracker', version: '2.3.6' } },
+        { clientInfo: { name: 'token-tracker', title: 'Token Tracker', version: '2.6.0' } },
         8_000
       );
       conn.child.stdin.write(JSON.stringify({ jsonrpc: '2.0', method: 'initialized', params: {} }) + '\n');
       conn.initialized = true;
     }
-    await conn.sendRpc('thread/name/set', { threadId: tid, name: cleanName }, 8_000);
+    await conn.callRpc('thread/name/set', { threadId: tid, name: cleanName }, 8_000);
     return { ok: true, threadId: tid, name: cleanName };
   } catch (err) {
     keepAlive = false;
