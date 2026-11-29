@@ -2,6 +2,11 @@
 
 All notable changes to **Token Tracker for Antigravity** are documented in this file.
 
+## [2.1.5] - 2026-11-29
+
+### Improved
+- **Prominent ON/OFF Switch for Codex Collaboration**: Upgraded the small checkbox to a larger pill toggle switch (`协同工作 ON · 可与 Codex 一起工作` / `协同工作 OFF · 开启后才可与 Codex 一起工作`) with an inline status notice when OFF.
+
 ## [2.1.4] - 2026-11-29
 
 ### Added

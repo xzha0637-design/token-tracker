@@ -2813,3 +2813,68 @@ html, body {
   gap: 6px;
   margin-top: 6px;
 }
+
+.codex-collab-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 30px;
+  padding: 0 12px 0 8px;
+  border-radius: 999px;
+  border: 1px solid var(--tt-divider);
+  background: var(--tt-subtle);
+  color: var(--tt-fg-muted);
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.16s ease;
+  white-space: nowrap;
+}
+.codex-collab-switch:hover {
+  border-color: var(--tt-primary);
+}
+.codex-collab-switch.on {
+  border-color: rgba(16, 185, 129, 0.42);
+  background: rgba(16, 185, 129, 0.12);
+  color: #059669;
+}
+:root[data-theme="dark"] .codex-collab-switch.on {
+  color: #34d399;
+}
+.codex-switch-track {
+  position: relative;
+  width: 28px;
+  height: 16px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--tt-fg-muted) 35%, transparent);
+  transition: background 0.16s ease;
+  flex-shrink: 0;
+}
+.codex-collab-switch.on .codex-switch-track {
+  background: #10b981;
+}
+.codex-switch-thumb {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.25);
+  transition: transform 0.16s ease;
+}
+.codex-collab-switch.on .codex-switch-thumb {
+  transform: translateX(12px);
+}
+.codex-collab-off-note {
+  margin-top: 8px;
+  padding: 8px 11px;
+  border-radius: 8px;
+  border: 1px dashed var(--tt-divider);
+  background: var(--tt-subtle);
+  color: var(--tt-fg-muted);
+  font-size: 11.5px;
+  text-align: center;
+}

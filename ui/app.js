@@ -3609,9 +3609,24 @@
     const collabToggle = $('codex-collab-toggle');
     const collabLbl = $('codex-collab-toggle-lbl');
     const composerEl = $('codex-composer');
-    if (collabToggle) collabToggle.checked = collabEnabled;
-    if (collabLbl) collabLbl.textContent = T('协同派单', 'Codex Dispatch');
+    const offNoteEl = $('codex-collab-off-note');
+    if (collabToggle) {
+      collabToggle.classList.toggle('on', collabEnabled);
+      collabToggle.setAttribute('aria-checked', collabEnabled ? 'true' : 'false');
+    }
+    if (collabLbl) {
+      collabLbl.textContent = collabEnabled
+        ? T('协同工作 ON · 可与 Codex 一起工作', 'Codex Collab ON · Ready')
+        : T('协同工作 OFF · 开启后才可与 Codex 一起工作', 'Codex Collab OFF · Turn ON to collaborate');
+    }
     if (composerEl) composerEl.classList.toggle('hidden', !collabEnabled);
+    if (offNoteEl) {
+      offNoteEl.classList.toggle('hidden', collabEnabled);
+      offNoteEl.textContent = T(
+        '🔒 协同工作已关闭 — 打开上方「协同工作 ON」开关后才可与 Codex 一起工作',
+        '🔒 Codex Collaboration is OFF — turn ON the switch above to work with Codex'
+      );
+    }
     if (cliHint) {
       const cli = data?.codexCli;
       if (topCodexBtn) {
@@ -4154,10 +4169,11 @@
     } catch {}
   });
 
-  $('codex-collab-toggle')?.addEventListener('change', async (ev) => {
-    const enabled = Boolean(ev.target.checked);
-    $('codex-composer')?.classList.toggle('hidden', !enabled);
+  $('codex-collab-toggle')?.addEventListener('click', async () => {
+    const cur = state.codexData?.codexCollabEnabled !== false;
+    const enabled = !cur;
     if (state.codexData) state.codexData.codexCollabEnabled = enabled;
+    renderCodexWorkbench();
     try {
       const fetcher = window.sidecar?.fetch || fetch;
       await fetcher('/api/prefs', {
@@ -4165,7 +4181,6 @@
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ codexCollabEnabled: enabled }),
       });
-      renderCodexWorkbench();
     } catch {}
   });
 
