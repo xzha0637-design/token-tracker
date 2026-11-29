@@ -27,12 +27,20 @@ function readPluginVersion() {
 
 const SERVER_VERSION = readPluginVersion();
 
+const MODULE_MTIME_CHECK_TTL_MS = 2000;
 let cachedStatsMod = null;
 let cachedStatsMtime = 0;
+let cachedStatsCheckedAt = 0;
 let cachedRunnerMod = null;
 let cachedRunnerMtime = 0;
+let cachedRunnerCheckedAt = 0;
 
 async function getStatsModule() {
+  const now = Date.now();
+  if (cachedStatsMod && now - cachedStatsCheckedAt < MODULE_MTIME_CHECK_TTL_MS) {
+    return cachedStatsMod;
+  }
+  cachedStatsCheckedAt = now;
   try {
     const mtime = statSync(STATS_SCRIPT_PATH).mtimeMs;
     if (!cachedStatsMod || mtime !== cachedStatsMtime) {
@@ -48,6 +56,11 @@ async function getStatsModule() {
 }
 
 async function getCodexRunnerModule() {
+  const now = Date.now();
+  if (cachedRunnerMod && now - cachedRunnerCheckedAt < MODULE_MTIME_CHECK_TTL_MS) {
+    return cachedRunnerMod;
+  }
+  cachedRunnerCheckedAt = now;
   try {
     const mtime = statSync(CODEX_RUNNER_PATH).mtimeMs;
     if (!cachedRunnerMod || mtime !== cachedRunnerMtime) {

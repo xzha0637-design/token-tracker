@@ -3289,8 +3289,11 @@
     return T(`${days} 天前`, `${days}d ago`);
   }
 
+  let codexSessionsSeq = 0;
+
   async function fetchCodexSessions({ force = false } = {}) {
     if (!force && codexFetchInFlight) return;
+    const reqSeq = ++codexSessionsSeq;
     codexFetchInFlight = true;
     try {
       const fetcher = window.sidecar?.fetch || fetch;
@@ -3304,6 +3307,7 @@
       const res = await fetcher(`/api/codex/sessions?${params.toString()}`, { method: 'GET' });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data = await res.json();
+      if (reqSeq !== codexSessionsSeq) return;
       // On first open, if 3d window is empty, auto-switch to the nearest non-empty window so users never hit a blank page
       if (
         !state.codexUserPickedWindow &&
@@ -3322,19 +3326,26 @@
       state.codexData = data;
       // Auto-select first visible session if current selection isn't visible
       const list = (data.sessions || []).filter((s) => !state.codexOnlyUnmigrated || !s.migratedConvId);
+      let detailRefreshed = false;
       if (list.length > 0 && !list.some((s) => s.rawId === state.codexSelectedId)) {
         state.codexSelectedId = list[0].rawId;
         fetchCodexDetail(state.codexSelectedId);
+        detailRefreshed = true;
       } else if (list.length === 0) {
         state.codexSelectedId = null;
         state.codexDetail = null;
       }
       renderCodexWorkbench();
+      // Keep Inspector Header buttons (Link / Sync Full / Pull New) in sync after link/chat changes
+      if (!detailRefreshed && state.codexDetail?.found && state.codexDetail.meta?.rawId === state.codexSelectedId) {
+        renderCodexDetail();
+      }
     } catch (err) {
+      if (reqSeq !== codexSessionsSeq) return;
       const listEl = $('codex-session-list');
       if (listEl) listEl.innerHTML = `<div class="empty-state">${escapeHtml(String(err?.message || err))}</div>`;
     } finally {
-      codexFetchInFlight = false;
+      if (reqSeq === codexSessionsSeq) codexFetchInFlight = false;
     }
   }
 
@@ -4596,8 +4607,8 @@
 
   $('codex-search')?.addEventListener('input', (ev) => {
     state.codexSearch = ev.target.value || '';
-    clearTimeout(state.searchDebounce);
-    state.searchDebounce = setTimeout(() => fetchCodexSessions({ force: true }), 180);
+    clearTimeout(state.codexSearchDebounce);
+    state.codexSearchDebounce = setTimeout(() => fetchCodexSessions({ force: true }), 180);
   });
 
   $('codex-hide-tmp')?.addEventListener('change', (ev) => {
@@ -4757,11 +4768,13 @@
   });
 
   // Lightweight live monitor for Codex runs dispatched from Antigravity chat
+  let codexLivePollInFlight = false;
   async function pollCodexLiveRun() {
-    if (document.hidden || state.tab !== 'codex') return;
+    if (document.hidden || state.tab !== 'codex' || state.codexPairViewOpen || codexLivePollInFlight) return;
     const bar = $('codex-live-run-bar');
     const txt = $('codex-live-run-text');
     if (!bar || !txt) return;
+    codexLivePollInFlight = true;
     try {
       const fetcher = window.sidecar?.fetch || fetch;
       const sr = await fetcher('/api/codex/run-status');
@@ -4775,7 +4788,9 @@
       } else {
         bar.classList.add('hidden');
       }
-    } catch {}
+    } catch {} finally {
+      codexLivePollInFlight = false;
+    }
   }
   setInterval(pollCodexLiveRun, 3000);
 
