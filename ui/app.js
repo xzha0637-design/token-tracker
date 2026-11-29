@@ -3694,7 +3694,7 @@
     }
     const gHint = $('codex-global-hint');
     if (gHint && data) {
-      const uiVer = '2.3.8';
+      const uiVer = '2.3.9';
       if (data.serverVersion !== uiVer) {
         gHint.classList.remove('hidden');
         gHint.textContent = T(
@@ -3869,8 +3869,25 @@
         } else {
           bar.innerHTML = `<div style="display:flex;align-items:center;gap:6px;min-width:0;flex:1;flex-wrap:wrap"><span>🔗</span>${agySelHtml}${detectBtnHtml}<span style="color:var(--text-muted)">${T('尚未绑定 Codex 会话', 'not linked to Codex')}</span></div><button type="button" class="icon-btn text-btn" id="btn-bind-selected-codex">${T('+ 绑定当前选中', '+ Link Selected')}</button>`;
           $('btn-bind-selected-codex')?.addEventListener('click', async () => {
-            const targetCid = state.codexSelectedId || data?.sessions?.[0]?.rawId;
-            if (!targetCid) return;
+            const checkedCount = state.codexCheckedIds?.size || 0;
+            if (checkedCount > 1) {
+              showCodexToast(
+                T(
+                  `⚠️ 当前勾选了 ${checkedCount} 个会话 — 一个 Antigravity 对话窗口只能绑定一个 Codex 窗口，请取消多选后重试。`,
+                  `⚠️ ${checkedCount} sessions checked — each Antigravity chat can only link to 1 Codex thread.`
+                ),
+                false
+              );
+              return;
+            }
+            const targetCid =
+              checkedCount === 1
+                ? [...state.codexCheckedIds][0]
+                : state.codexSelectedId || data?.sessions?.[0]?.rawId;
+            if (!targetCid) {
+              showCodexToast(T('请先在左侧选中 1 个 Codex 会话', 'Please select 1 Codex session first'), false);
+              return;
+            }
             await callCodexLinkApi({ action: 'bind', agyConvId: convId, codexId: targetCid });
             state.codexPairViewOpen = true;
             renderCodexPairUi(state.codexData);

@@ -420,7 +420,7 @@ function compactStatsPayload(stats, { lightweight = false } = {}) {
   return out;
 }
 
-const SERVER_VERSION = '2.3.8';
+const SERVER_VERSION = '2.3.9';
 const server = new McpServer({
   name: 'token-tracker-dashboard',
   version: SERVER_VERSION,
