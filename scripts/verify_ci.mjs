@@ -443,7 +443,7 @@ try {
       assert.equal(sqPayload.projectId, 'proj-codex-demo-1', 'Expected matched Antigravity projectId from conversation_summaries.db');
       assert.ok(
         sqPayload.prompt?.[0]?.text?.includes('Do NOT edit any files') &&
-          sqPayload.prompt?.[0]?.text?.includes('Goal & Requirements') &&
+          sqPayload.prompt?.[0]?.text?.includes('Goal & Current Focus') &&
           sqPayload.prompt?.[0]?.text?.includes('Files Modified') &&
           sqPayload.prompt?.[0]?.text?.includes('Rejected Approaches & Guardrails') &&
           sqPayload.prompt?.[0]?.text?.includes('[P0 Must-Read]') &&
@@ -1073,7 +1073,10 @@ console.log(JSON.stringify({ type: 'item.completed', item: { type: 'agent_messag
       'en',
       { intent: 'warmup', includeGitState: false }
     );
-    assert.ok(foldedPrompt.includes('**Latest Request (#3)**: Latest post-compaction goal U3'), 'Expected Latest Request in [P0] for multi-turn session');
+    assert.ok(
+      foldedPrompt.includes('Recent Request Trajectory') && foldedPrompt.includes('`#3`: Latest post-compaction goal U3'),
+      'Expected Recent Request Trajectory in [P0] for multi-turn session'
+    );
     assert.ok(foldedPrompt.includes('Original user goal U1') && foldedPrompt.includes('Mid-course correction U2') && foldedPrompt.includes('Latest post-compaction goal U3'), 'All user queries must be preserved verbatim');
     assert.ok(foldedPrompt.includes('Native summary of A1 and A2 decisions.'), 'Pre-compaction Codex replies should be replaced by native compaction summary');
     assert.ok(!foldedPrompt.includes('Pre-compaction verbose Codex reply A1'), 'Pre-compaction Codex reply A1 should be folded out of inline prompt');

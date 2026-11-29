@@ -4689,11 +4689,15 @@ export async function generateSessionHandoffBrief(targetConvId = null, langOpt =
         lines.push(`- **Latest Commits on Disk**: ${gitLive.recentCommits.map((cm) => `\`${cm}\``).join(' · ')}`);
       }
     }
-    lines.push(`- **Original Goal**: ${firstGoal}`);
+    lines.push(`- **Session Start (#1)**: ${firstGoal}`);
     if (userRequests.length > 1) {
-      const lastReq = userRequests[userRequests.length - 1];
-      const lastReqText = typeof lastReq === 'string' ? lastReq : lastReq?.text || '';
-      if (lastReqText) lines.push(`- **Latest Request (#${userRequests.length})**: ${lastReqText}`);
+      const startIdx = Math.max(1, userRequests.length - 3);
+      lines.push('- **Recent Request Trajectory**:');
+      for (let i = startIdx; i < userRequests.length; i++) {
+        const req = userRequests[i];
+        const reqText = typeof req === 'string' ? req : req?.text || '';
+        if (reqText) lines.push(`  - \`#${i + 1}\`: ${reqText}`);
+      }
     }
     if (filesList.length > 0) {
       lines.push('');
@@ -4754,11 +4758,15 @@ export async function generateSessionHandoffBrief(targetConvId = null, langOpt =
         lines.push(`- **磁盘最新提交**：${gitLive.recentCommits.map((cm) => `\`${cm}\``).join(' · ')}`);
       }
     }
-    lines.push(`- **初始目标**：${firstGoal}`);
+    lines.push(`- **会话起点（#1）**：${firstGoal}`);
     if (userRequests.length > 1) {
-      const lastReq = userRequests[userRequests.length - 1];
-      const lastReqText = typeof lastReq === 'string' ? lastReq : lastReq?.text || '';
-      if (lastReqText) lines.push(`- **最新诉求（#${userRequests.length}）**：${lastReqText}`);
+      const startIdx = Math.max(1, userRequests.length - 3);
+      lines.push('- **近期诉求轨迹**：');
+      for (let i = startIdx; i < userRequests.length; i++) {
+        const req = userRequests[i];
+        const reqText = typeof req === 'string' ? req : req?.text || '';
+        if (reqText) lines.push(`  - \`#${i + 1}\`：${reqText}`);
+      }
     }
     if (filesList.length > 0) {
       lines.push('');
@@ -5856,11 +5864,15 @@ export async function generateCodexHandoffBrief(target = '1', langOpt = null) {
         lines.push(`- **Latest Commits on Disk**: ${gitLive.recentCommits.map((c) => `\`${c}\``).join(' · ')}`);
       }
     }
-    lines.push(`- **Original Goal**: ${firstGoal}`);
+    lines.push(`- **Session Start (#1)**: ${firstGoal}`);
     if (userRequests.length > 1) {
-      const lastReq = userRequests[userRequests.length - 1];
-      const lastReqText = typeof lastReq === 'string' ? lastReq : lastReq?.text || '';
-      if (lastReqText) lines.push(`- **Latest Request (#${userRequests.length})**: ${lastReqText}`);
+      const startIdx = Math.max(1, userRequests.length - 3);
+      lines.push('- **Recent Request Trajectory**:');
+      for (let i = startIdx; i < userRequests.length; i++) {
+        const req = userRequests[i];
+        const reqText = typeof req === 'string' ? req : req?.text || '';
+        if (reqText) lines.push(`  - \`#${i + 1}\`: ${reqText}`);
+      }
     }
     if (tailReqs.length > 0) {
       lines.push('');
@@ -5928,11 +5940,15 @@ export async function generateCodexHandoffBrief(target = '1', langOpt = null) {
         lines.push(`- **磁盘最新提交**：${gitLive.recentCommits.map((c) => `\`${c}\``).join(' · ')}`);
       }
     }
-    lines.push(`- **初始目标**：${firstGoal}`);
+    lines.push(`- **会话起点（#1）**：${firstGoal}`);
     if (userRequests.length > 1) {
-      const lastReq = userRequests[userRequests.length - 1];
-      const lastReqText = typeof lastReq === 'string' ? lastReq : lastReq?.text || '';
-      if (lastReqText) lines.push(`- **最新诉求（#${userRequests.length}）**：${lastReqText}`);
+      const startIdx = Math.max(1, userRequests.length - 3);
+      lines.push('- **近期诉求轨迹**：');
+      for (let i = startIdx; i < userRequests.length; i++) {
+        const req = userRequests[i];
+        const reqText = typeof req === 'string' ? req : req?.text || '';
+        if (reqText) lines.push(`  - \`#${i + 1}\`：${reqText}`);
+      }
     }
     if (tailReqs.length > 0) {
       lines.push('');
@@ -6557,7 +6573,7 @@ export function buildCodexWarmupPrompt(detail, langOpt = null, options = {}) {
       [
         '> **Mode (Context Warm-Up Only — Do NOT Start Working)**:',
         '> Read the migrated history below and reply with a **concise structured handoff brief (~150–300 words)** using the exact 6 sections below. **Do NOT edit any files, run commands, call tools, or start concrete work yet** — rely strictly on the provided context (write `None` if a section has no evidence; never fabricate details):',
-        '> 1. **Goal & Requirements**: Original request and any updated scope (1–2 sentences).',
+        '> 1. **Goal & Current Focus**: If the session spanned multiple completed tasks, briefly note completed themes and highlight the **current active focus** (1–2 sentences).',
         '> 2. **Completed Work**: Key progress and technical decisions made in Codex (compact bullets).',
         '> 3. **Files Modified**: `path` · `action (created/modified/deleted)` · `summary` (group by module if >8 files; write `No code changes` for pure discussion/investigation).',
         '> 4. **Verification & Workspace State**: Passed/failed tests or commands, unresolved errors, and current Git branch/dirty status.',
@@ -6570,11 +6586,15 @@ export function buildCodexWarmupPrompt(detail, langOpt = null, options = {}) {
     );
     lines.push('');
     lines.push('## [P0 Must-Read] Session Snapshot & Critical Signals');
-    lines.push(`- **Original Goal**: ${firstGoal}`);
+    lines.push(`- **Session Start (#1)**: ${firstGoal}`);
     if (userRequests.length > 1) {
-      const lastReq = userRequests[userRequests.length - 1];
-      const lastReqText = typeof lastReq === 'string' ? lastReq : lastReq?.text || '';
-      if (lastReqText) lines.push(`- **Latest Request (#${userRequests.length})**: ${lastReqText}`);
+      const startIdx = Math.max(1, userRequests.length - 3);
+      lines.push('- **Recent Request Trajectory**:');
+      for (let i = startIdx; i < userRequests.length; i++) {
+        const req = userRequests[i];
+        const reqText = typeof req === 'string' ? req : req?.text || '';
+        if (reqText) lines.push(`  - \`#${i + 1}\`: ${reqText}`);
+      }
     }
     lines.push(
       `- **Workspace**: \`${meta.workspacePath || '(global)'}\`${meta.gitBranch ? ` (branch: \`${meta.gitBranch}\`)` : ''}`
@@ -6649,7 +6669,7 @@ export function buildCodexWarmupPrompt(detail, langOpt = null, options = {}) {
       [
         '> **重要约束（仅熟悉背景，暂不开展具体工作）**：',
         '> 请仅基于以下迁移上下文，按下面固定的 **6 段结构化交接简报** 回复（总篇幅控制在 **300–500 字** 内）。**请不要修改任何文件、不要运行命令、不要调用工具、不要开始具体工作**；所有事实必须严格来源于下文（无相关内容写「无」，禁止编造）：',
-        '> 1. **需求与目标**：原始需求及中途变更后的最新诉求（1–2 句）。',
+        '> 1. **需求与当前焦点**：若本会话跨越多个阶段性需求，简述已闭环主题并重点标出**当前最新进行中的焦点需求**（1–2 句）。',
         '> 2. **已完成事项**：Codex 实际推进的核心工作与关键技术决策（精简要点）。',
         '> 3. **涉及文件**：以 `文件路径` · `动作（新增/修改/删除）` · `改动要点` 列出（超过 8 个文件按模块合并；若为纯排查/讨论写「无代码改动」）。',
         '> 4. **验证与现状**：已通过/失败的命令与测试、未决报错，以及当前磁盘 Git 分支/未提交改动状态。',
@@ -6662,11 +6682,15 @@ export function buildCodexWarmupPrompt(detail, langOpt = null, options = {}) {
     );
     lines.push('');
     lines.push('## [P0 必看] 会话快照与关键信号');
-    lines.push(`- **初始目标**：${firstGoal}`);
+    lines.push(`- **会话起点（#1）**：${firstGoal}`);
     if (userRequests.length > 1) {
-      const lastReq = userRequests[userRequests.length - 1];
-      const lastReqText = typeof lastReq === 'string' ? lastReq : lastReq?.text || '';
-      if (lastReqText) lines.push(`- **最新诉求（#${userRequests.length}）**：${lastReqText}`);
+      const startIdx = Math.max(1, userRequests.length - 3);
+      lines.push('- **近期诉求轨迹**：');
+      for (let i = startIdx; i < userRequests.length; i++) {
+        const req = userRequests[i];
+        const reqText = typeof req === 'string' ? req : req?.text || '';
+        if (reqText) lines.push(`  - \`#${i + 1}\`：${reqText}`);
+      }
     }
     lines.push(
       `- **工作目录**：\`${meta.workspacePath || '全局'}\`${meta.gitBranch ? `（分支：\`${meta.gitBranch}\`）` : ''}`
