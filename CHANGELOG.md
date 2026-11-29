@@ -2,6 +2,11 @@
 
 All notable changes to **Token Tracker for Antigravity** are documented in this file.
 
+## [2.0.1] - 2026-11-29
+
+### Fixed
+- **Antigravity-Only Default Totals**: Default token totals, rolling 5h window, daily trends, models, workspaces, and budget alerts now strictly count **Antigravity** usage (`antigravity`, `antigravity-ide`, `antigravity-cli`), excluding external GPT/Codex CLI (`codex-cli`) and Claude Code (`claude-code`) usage unless explicitly filtered via `--source codex-cli | claude-code | all`.
+
 ## [2.0.0] - 2026-11-29
 
 ### Security & Reliability Hardening

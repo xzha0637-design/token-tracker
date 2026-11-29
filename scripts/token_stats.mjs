@@ -2046,8 +2046,9 @@ export async function collectTokenStats(options = {}) {
       }
     }
 
-    // Optional Cross-Agent Read-Only Scan (Claude Code & OpenAI Codex CLI; 0ms if absent)
-    const seenCodexConvIds = new Set();
+    // Optional Cross-Agent Read-Only Scan (Claude Code & OpenAI Codex CLI; 0ms if absent).
+    // Note: Default totals count ONLY Antigravity usage; external agents are included only
+    // when explicitly queried via `source: 'codex-cli' | 'claude-code' | 'all'`.
     for (const item of collectCrossAgentFiles()) {
       const cachedEntry = fileCache.get(item.path);
       if (
@@ -2060,7 +2061,6 @@ export async function collectTokenStats(options = {}) {
         totalBytes += cachedEntry.size || 0;
         if (cachedEntry.mtimeMs > latestMtime) latestMtime = cachedEntry.mtimeMs;
         seenFiles.add(item.path);
-        if (item.type === 'codex-cli' && cachedEntry.convId) seenCodexConvIds.add(cachedEntry.convId);
         if (cachedEntry.records.length > 0) {
           scannedEntries.push({
             convId: cachedEntry.convId,
@@ -2086,9 +2086,6 @@ export async function collectTokenStats(options = {}) {
           ? parseClaudeCodeFile(item.path, st)
           : parseCodexSessionFile(item.path, st);
       const updatedEntry = fileCache.get(item.path);
-      if (item.type === 'codex-cli' && (recs[0]?.conversationId || updatedEntry?.convId)) {
-        seenCodexConvIds.add(recs[0]?.conversationId || updatedEntry?.convId);
-      }
       if (recs.length > 0) {
         scannedEntries.push({
           convId: recs[0].conversationId,
@@ -2098,68 +2095,6 @@ export async function collectTokenStats(options = {}) {
         });
       }
     }
-
-    // Supplement with modern Codex Desktop `state_*.sqlite` sessions absent from JSONL rollouts
-    try {
-      const stateDbPath = findLatestCodexSqlite('state');
-      const DatabaseSync = stateDbPath ? await getNodeSqliteSync() : null;
-      if (DatabaseSync && stateDbPath) {
-        let sdb = null;
-        try {
-          sdb = new DatabaseSync(stateDbPath, { readOnly: true });
-          const rows = sdb
-            .prepare(
-              `SELECT id, created_at, updated_at, updated_at_ms, cwd, title, tokens_used, model, git_branch
-               FROM threads WHERE COALESCE(tokens_used, 0) > 0 ORDER BY COALESCE(updated_at_ms, updated_at * 1000, created_at * 1000) DESC LIMIT 400`
-            )
-            .all();
-          for (const r of rows) {
-            const rawId = String(r.id || '').trim();
-            if (!rawId) continue;
-            const convId = `codex:${rawId}`;
-            if (seenCodexConvIds.has(convId)) continue;
-            const tok = Number(r.tokens_used) || 0;
-            if (tok <= 0) continue;
-            const tsMs = Number(r.updated_at_ms) || (Number(r.updated_at) || Number(r.created_at) || 0) * 1000;
-            const tsIso = tsMs > 0 ? new Date(tsMs).toISOString() : new Date().toISOString();
-            const dateKey = toLocalDateKey(tsIso);
-            if (!dateKey) continue;
-            // Approximate input/cache/output split from aggregate SQLite tokens_used when JSONL is unavailable
-            const estOut = Math.round(tok * 0.12);
-            const estCache = Math.round(tok * 0.68);
-            const estInp = Math.max(0, tok - estOut - estCache);
-            scannedEntries.push({
-              convId,
-              product: 'codex-cli',
-              recs: [
-                {
-                  conversationId: convId,
-                  product: 'codex-cli',
-                  workspacePath: String(r.cwd || '').trim(),
-                  gitBranch: String(r.git_branch || '').trim(),
-                  createdAt: tsIso,
-                  tsMs: tsMs || nowMs,
-                  date: dateKey,
-                  hour: toLocalHour(tsIso),
-                  model: normalizeModelId(r.model || 'gpt-5-codex'),
-                  inputTokens: estInp,
-                  cacheReadTokens: estCache,
-                  outputTokens: estOut,
-                  thinkingTokens: 0,
-                  toolCallTokens: 0,
-                  replyTokens: estOut,
-                  tools: [],
-                  firstUserSnippet: String(r.title || '').slice(0, 80),
-                },
-              ],
-              toolRollups: null,
-            });
-          }
-        } catch {} finally {
-          try { sdb?.close(); } catch {}
-        }
-      }
-    } catch {}
 
     if (needFullStatSweep) {
       lastFullStatSweepMs = nowMs;
@@ -2220,7 +2155,12 @@ export async function collectTokenStats(options = {}) {
   for (const { convId, product, recs, toolRollups } of scannedEntries) {
     const srcKey = String(product || 'antigravity').toLowerCase();
     allSourcesSet.add(srcKey);
-    if (sourceFilter && srcKey !== sourceFilter) continue;
+    // Default (no explicit source filter) counts ONLY Antigravity usage (excludes external Codex/GPT & Claude Code).
+    if (!sourceFilter) {
+      if (!srcKey.startsWith('antigravity')) continue;
+    } else if (sourceFilter !== 'all' && srcKey !== sourceFilter) {
+      continue;
+    }
 
     const lineage = getLineage(convId, recs[0]?.workspacePath || '');
     if (workspaceFilter) {

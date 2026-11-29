@@ -327,7 +327,18 @@ try {
   const statsJson = JSON.parse(
     execFileSync('node', [join(ROOT, 'scripts/token_stats.mjs'), '--today', '--json'], { env, encoding: 'utf8' })
   );
-  assert.equal(statsJson.bySource.length, 3, 'Expected 3 cross-agent sources (antigravity, claude-code, codex-cli)');
+  assert.ok(
+    statsJson.bySource.every((s) => s.source.startsWith('antigravity')),
+    `Expected default stats to count Antigravity-only quota, got ${JSON.stringify(statsJson.bySource)}`
+  );
+  assert.ok(
+    !statsJson.byModel.some((m) => /gpt|codex/i.test(m.model)),
+    'Default Antigravity totals must not include external GPT/Codex models'
+  );
+  const allSrcStatsJson = JSON.parse(
+    execFileSync('node', [join(ROOT, 'scripts/token_stats.mjs'), '--today', '--source', 'all', '--json'], { env, encoding: 'utf8' })
+  );
+  assert.equal(allSrcStatsJson.bySource.length, 3, 'Expected 3 cross-agent sources when --source all is passed');
   assert.ok(statsJson.byTool.some((t) => t.name === 'mcp:notion/search'), 'Expected normalized MCP tool call');
   assert.ok(statsJson.totals.thinkingTokens > 0, 'Expected positive thinking tokens');
 
