@@ -4605,6 +4605,7 @@ export async function generateSessionHandoffBrief(targetConvId = null, langOpt =
   const recentCommands = [];
   const recentErrors = [];
   let latestReply = '';
+  let latestReplyLine = 0;
   let latestCheckpoint = '';
   const wsPrefix = ctx.workspacePath ? ctx.workspacePath.replace(/[/\\]+$/, '') + '/' : '';
 
@@ -4614,24 +4615,27 @@ export async function generateSessionHandoffBrief(targetConvId = null, langOpt =
     return wsPrefix && u.startsWith(wsPrefix) ? u.slice(wsPrefix.length) : u;
   };
 
-  for (const obj of parsed) {
+  for (let i = 0; i < parsed.length; i++) {
+    const obj = parsed[i];
+    const lineNo = i + 1;
     if (obj.type === 'USER_INPUT' && typeof obj.content === 'string') {
       const m = /<USER_REQUEST>([\s\S]*?)<\/USER_REQUEST>/i.exec(obj.content);
       const text = (m ? m[1] : obj.content).replace(/\s+/g, ' ').trim();
       if (text && !/^\/(?:context|ctx|compact)\b/i.test(text)) {
-        userRequests.push(maskSecrets(text).slice(0, 220));
+        userRequests.push({ text: maskSecrets(text).slice(0, 240), lineNo });
       }
     } else if (obj.type === 'CHECKPOINT' && typeof obj.content === 'string') {
-      latestCheckpoint = maskSecrets(obj.content.trim()).slice(0, 600);
+      latestCheckpoint = maskSecrets(obj.content.trim()).slice(0, 800);
     } else if (obj.type === 'ERROR_MESSAGE') {
       const errRaw =
         (typeof obj.error === 'string' ? obj.error : obj.error?.message || '') ||
         (typeof obj.content === 'string' ? obj.content : '');
       const clean = maskSecrets(errRaw.replace(/\s+/g, ' ').trim()).slice(0, 180);
-      if (clean) recentErrors.push(clean);
+      if (clean) recentErrors.push({ text: clean, lineNo });
     } else if (obj.type === 'PLANNER_RESPONSE') {
       if (typeof obj.content === 'string' && obj.content.trim()) {
         latestReply = maskSecrets(obj.content.trim());
+        latestReplyLine = lineNo;
       }
       if (Array.isArray(obj.tool_calls)) {
         for (const tc of obj.tool_calls) {
@@ -4649,18 +4653,19 @@ export async function generateSessionHandoffBrief(targetConvId = null, langOpt =
             }
           } else if (name === 'run_command') {
             const cmd = maskSecrets(unquoteArg(args.CommandLine || args.command || '').replace(/\s+/g, ' ').trim());
-            if (cmd) recentCommands.push(cmd.slice(0, 140));
+            if (cmd) recentCommands.push({ cmd: cmd.slice(0, 140), lineNo });
           }
         }
       }
     }
   }
 
-  const firstGoal = userRequests[0] || ctx.title;
-  const tailReqs = userRequests.length > 1 ? userRequests.slice(-3) : [];
+  const firstGoal = userRequests[0]?.text || ctx.title;
+  const tailReqs = userRequests.length > 1 ? userRequests.slice(-4) : [];
   const filesList = [...modifiedFiles].slice(-20);
-  const cmdsList = recentCommands.slice(-6);
-  const errsList = recentErrors.slice(-3);
+  const cmdsList = recentCommands.slice(-8);
+  const errsList = recentErrors.slice(-4);
+  const gitLive = ctx.workspacePath ? inspectWorkspaceGitState(ctx.workspacePath) : null;
   const c = ctx.context;
   const pct = (c.usedRatio * 100).toFixed(1);
 
@@ -4668,81 +4673,123 @@ export async function generateSessionHandoffBrief(targetConvId = null, langOpt =
   if (lang === 'en') {
     lines.push(`Please continue our work from previous session \`${ctx.conversationId.slice(0, 8)}\` (${ctx.title}).`);
     lines.push('');
-    lines.push('## Session Snapshot');
+    lines.push(
+      '> **Pre-flight & Reading Priority**: Read `[P0 Must-Read]` > `★ Latest Request` in `[P1]` > `[P2 On-Demand]` (only use `read_file(StartLine, EndLine)` via `[jsonl Lx]` anchors when you need exact raw details). Start your first reply with a **3-line Pre-flight Alignment** (`Workspace Check` / `Execution Plan (1-2-3)` / `Guardrails & Rejected Approaches (if any; write None otherwise)`), then proceed cleanly.'
+    );
+    lines.push('');
+    lines.push('## [P0 Must-Read] Session Snapshot & Critical Signals');
     lines.push(
       `- **Project**: ${ctx.workspaceName || '(global)'} · **Model**: ${ctx.modelDisplayName} · **Context**: ${fmtShort(c.currentTokens)} / ${fmtShort(c.effectiveLimit)} (${pct}%)`
     );
-    lines.push(`- **Original Goal**: ${firstGoal}`);
-    if (tailReqs.length > 0) {
-      lines.push('');
-      lines.push('## Most Recent Requests');
-      for (const r of tailReqs) lines.push(`- ${r}`);
+    if (gitLive) {
+      lines.push(
+        `- **Current Disk Git State**: branch \`${gitLive.branch}\` · ${gitLive.dirtyCount > 0 ? `${gitLive.dirtyCount} uncommitted change(s)` : 'clean working tree'}`
+      );
+      if (gitLive.recentCommits.length > 0) {
+        lines.push(`- **Latest Commits on Disk**: ${gitLive.recentCommits.map((cm) => `\`${cm}\``).join(' · ')}`);
+      }
     }
+    lines.push(`- **Original Goal**: ${firstGoal}`);
     if (filesList.length > 0) {
       lines.push('');
-      lines.push('## Files Created / Modified');
+      lines.push('### Files Created / Modified');
       for (const f of filesList) lines.push(`- \`${f}\``);
-    }
-    if (cmdsList.length > 0) {
-      lines.push('');
-      lines.push('## Recent Commands Run');
-      for (const cmd of cmdsList) lines.push(`- \`${cmd}\``);
     }
     if (errsList.length > 0) {
       lines.push('');
-      lines.push('## Recent Errors to Watch');
-      for (const e of errsList) lines.push(`- ${e}`);
+      lines.push('### ⚠️ Recent Errors to Watch');
+      for (const e of errsList) lines.push(`- ⚠️ ${e.text} \`[jsonl L${e.lineNo}]\``);
     }
-    if (latestReply) {
+    if (tailReqs.length > 0 || latestReply || latestCheckpoint) {
       lines.push('');
-      lines.push('## Latest Completed Progress');
-      lines.push(latestReply.length > 700 ? latestReply.slice(0, 700) + '…' : latestReply);
-    } else if (latestCheckpoint) {
-      lines.push('');
-      lines.push('## Last Compaction Summary');
-      lines.push(latestCheckpoint);
+      lines.push('## [P1] Recent Requests & Latest Progress');
+      if (tailReqs.length > 0) {
+        for (let idx = 0; idx < tailReqs.length; idx++) {
+          const r = tailReqs[idx];
+          const star = idx === tailReqs.length - 1 ? ' **★ Latest Request** · ' : '';
+          lines.push(`- ${star}${r.text} \`[jsonl L${r.lineNo}]\``);
+        }
+      }
+      if (latestReply) {
+        lines.push('');
+        lines.push(`### Latest Completed Progress${latestReplyLine ? ` \`[jsonl L${latestReplyLine}]\`` : ''}`);
+        lines.push(latestReply.length > 900 ? latestReply.slice(0, 900) + '…' : latestReply);
+      } else if (latestCheckpoint) {
+        lines.push('');
+        lines.push('### Last Compaction Summary');
+        lines.push(latestCheckpoint);
+      }
     }
-    lines.push('');
-    lines.push('Please review the current workspace state and confirm next steps before making further edits.');
+    if (readPath || cmdsList.length > 0) {
+      lines.push('');
+      lines.push('## [P2 On-Demand] Raw Transcript & Command Index');
+      if (readPath) {
+        lines.push(
+          `- **Raw Transcript**: \`${readPath}\` _(use \`read_file(StartLine, EndLine)\` with the \`[jsonl Lx]\` anchors above instead of scanning the full file)_`
+        );
+      }
+      for (const cmd of cmdsList) lines.push(`- \`${cmd.cmd}\` \`[jsonl L${cmd.lineNo}]\``);
+    }
   } else {
     lines.push(`请承接上一个会话 \`${ctx.conversationId.slice(0, 8)}\`（${ctx.title}）的进度继续推进：`);
     lines.push('');
-    lines.push('## 会话快照');
+    lines.push(
+      '> **阅读优先级与行动前对齐**：请按 `[P0 必看]` > `[P1]` 中标 `★ 最新指令` > `[P2 按需查阅]`（仅需核实细节时配合 `[jsonl Lx]` 行号锚点 `read_file` 读取）阅读。回复开头请先输出 **3 行行动前对齐**（`核对现状` / `执行计划（1-2-3）` / `已排除方案与红线（仅上下文有明确证据时写，否则写「无」）`），随后再推进下一步。'
+    );
+    lines.push('');
+    lines.push('## [P0 必看] 会话快照与关键信号');
     lines.push(
       `- **项目**：${ctx.workspaceName || '全局'} · **模型**：${ctx.modelDisplayName} · **原上下文水位**：${fmtShort(c.currentTokens)} / ${fmtShort(c.effectiveLimit)}（${pct}%）`
     );
-    lines.push(`- **初始目标**：${firstGoal}`);
-    if (tailReqs.length > 0) {
-      lines.push('');
-      lines.push('## 最近指令');
-      for (const r of tailReqs) lines.push(`- ${r}`);
+    if (gitLive) {
+      lines.push(
+        `- **当前磁盘 Git 现场**：分支 \`${gitLive.branch}\` · ${gitLive.dirtyCount > 0 ? `${gitLive.dirtyCount} 个未提交改动` : '工作区干净'}`
+      );
+      if (gitLive.recentCommits.length > 0) {
+        lines.push(`- **磁盘最新提交**：${gitLive.recentCommits.map((cm) => `\`${cm}\``).join(' · ')}`);
+      }
     }
+    lines.push(`- **初始目标**：${firstGoal}`);
     if (filesList.length > 0) {
       lines.push('');
-      lines.push('## 已修改 / 创建的关键文件');
+      lines.push('### 已修改 / 创建的关键文件');
       for (const f of filesList) lines.push(`- \`${f}\``);
-    }
-    if (cmdsList.length > 0) {
-      lines.push('');
-      lines.push('## 最近执行的命令');
-      for (const cmd of cmdsList) lines.push(`- \`${cmd}\``);
     }
     if (errsList.length > 0) {
       lines.push('');
-      lines.push('## 近期需关注的报错');
-      for (const e of errsList) lines.push(`- ${e}`);
+      lines.push('### ⚠️ 近期需关注的报错');
+      for (const e of errsList) lines.push(`- ⚠️ ${e.text} \`[jsonl L${e.lineNo}]\``);
     }
-    if (latestReply) {
+    if (tailReqs.length > 0 || latestReply || latestCheckpoint) {
       lines.push('');
-      lines.push('## 上一轮最新进展');
-      lines.push(latestReply.length > 700 ? latestReply.slice(0, 700) + '…' : latestReply);
-    } else if (latestCheckpoint) {
-      lines.push('');
-      lines.push('## 最近压缩摘要');
-      lines.push(latestCheckpoint);
+      lines.push('## [P1] 最近指令与最新进展');
+      if (tailReqs.length > 0) {
+        for (let idx = 0; idx < tailReqs.length; idx++) {
+          const r = tailReqs[idx];
+          const star = idx === tailReqs.length - 1 ? ' **★ 最新指令** · ' : '';
+          lines.push(`- ${star}${r.text} \`[jsonl L${r.lineNo}]\``);
+        }
+      }
+      if (latestReply) {
+        lines.push('');
+        lines.push(`### 上一轮最新进展${latestReplyLine ? ` \`[jsonl L${latestReplyLine}]\`` : ''}`);
+        lines.push(latestReply.length > 900 ? latestReply.slice(0, 900) + '…' : latestReply);
+      } else if (latestCheckpoint) {
+        lines.push('');
+        lines.push('### 最近压缩摘要');
+        lines.push(latestCheckpoint);
+      }
     }
-    lines.push('');
-    lines.push('请先核对当前工作区文件状态，再继续下一步。');
+    if (readPath || cmdsList.length > 0) {
+      lines.push('');
+      lines.push('## [P2 按需查阅] 原始轨迹与命令索引');
+      if (readPath) {
+        lines.push(
+          `- **原始对话日志**：\`${readPath}\` _（按需配合上方 \`[jsonl Lx]\` 行号锚点直接 \`read_file(StartLine, EndLine)\` 精准读取，无需扫描整份文件）_`
+        );
+      }
+      for (const cmd of cmdsList) lines.push(`- \`${cmd.cmd}\` \`[jsonl L${cmd.lineNo}]\``);
+    }
   }
 
   return {
@@ -6246,6 +6293,18 @@ export function buildCodexWarmupPrompt(detail, langOpt = null, options = {}) {
       ? ` \`[jsonl L${m.jsonlStartLine}-L${m.jsonlEndLine}]\``
       : ` \`[jsonl L${m.jsonlEndLine}]\``;
   };
+  const failedCmds = cmdsList.filter((c) => c.exitCode !== null && c.exitCode !== 0);
+  const normalCmds = cmdsList.filter((c) => c.exitCode === null || c.exitCode === 0);
+  let lastUserIdx = -1;
+  let userTurnCount = 0;
+  for (let i = 0; i < fullMessages.length; i++) {
+    if (fullMessages[i].role === 'user') {
+      lastUserIdx = i;
+      userTurnCount++;
+    }
+  }
+  const latestUserTag = (idx, isEn) =>
+    userTurnCount > 1 && idx === lastUserIdx ? (isEn ? ' · ★ Latest Request' : ' · ★ 最新指令') : '';
   const buildFullTranscriptSection = (isEn) => {
     const out = [];
     const total = fullMessages.length;
@@ -6255,13 +6314,13 @@ export function buildCodexWarmupPrompt(detail, langOpt = null, options = {}) {
     if (totalChars <= INLINE_PROGRESSIVE_CAP) {
       out.push(
         isEn
-          ? `## Full Conversation History (${total} messages, unclipped)`
-          : `## 完整历史对话原文（共 ${total} 条消息，未压缩）`
+          ? `## [P1] Full Conversation History (${total} messages, unclipped)`
+          : `## [P1] 完整历史对话原文（共 ${total} 条消息，未压缩）`
       );
       for (let i = 0; i < total; i++) {
         const m = fullMessages[i];
         const roleLabel = m.role === 'user' ? (isEn ? 'User' : '用户') : 'Codex';
-        out.push(`### #${i + 1} · ${roleLabel}${fmtLineAnchor(m)}`);
+        out.push(`### #${i + 1} · ${roleLabel}${latestUserTag(i, isEn)}${fmtLineAnchor(m)}`);
         out.push(m.text);
         out.push('');
       }
@@ -6283,8 +6342,8 @@ export function buildCodexWarmupPrompt(detail, langOpt = null, options = {}) {
     const omittedCount = Math.max(0, total - 1 - tailPicked.length);
     out.push(
       isEn
-        ? `## Progressive Full History (First + Latest ${tailPicked.length} of ${total} messages inline)`
-        : `## 渐进式完整历史（首条 + 最新 ${tailPicked.length} 条内联，共 ${total} 条）`
+        ? `## [P1] Progressive Full History (First + Latest ${tailPicked.length} of ${total} messages inline)`
+        : `## [P1] 渐进式完整历史（首条 + 最新 ${tailPicked.length} 条内联，共 ${total} 条）`
     );
     if (archivePath) {
       out.push(
@@ -6296,7 +6355,7 @@ export function buildCodexWarmupPrompt(detail, langOpt = null, options = {}) {
     }
     if (headMsg) {
       const roleLabel = headMsg.role === 'user' ? (isEn ? 'User' : '用户') : 'Codex';
-      out.push(`### #1 · ${roleLabel}${fmtLineAnchor(headMsg)}`);
+      out.push(`### #1 · ${roleLabel}${latestUserTag(0, isEn)}${fmtLineAnchor(headMsg)}`);
       out.push(headMsg.text.length > 3000 ? headMsg.text.slice(0, 3000) + '…' : headMsg.text);
       out.push('');
     }
@@ -6318,7 +6377,7 @@ export function buildCodexWarmupPrompt(detail, langOpt = null, options = {}) {
     }
     for (const { idx, msg } of tailPicked) {
       const roleLabel = msg.role === 'user' ? (isEn ? 'User' : '用户') : 'Codex';
-      out.push(`### #${idx + 1} · ${roleLabel}${fmtLineAnchor(msg)}`);
+      out.push(`### #${idx + 1} · ${roleLabel}${latestUserTag(idx, isEn)}${fmtLineAnchor(msg)}`);
       out.push(msg.text);
       out.push('');
     }
@@ -6335,19 +6394,26 @@ export function buildCodexWarmupPrompt(detail, langOpt = null, options = {}) {
     lines.push('');
     lines.push(
       intent === 'resume'
-        ? '> **Mode (Direct Continuation)**: Review the historical context below, verify the current workspace files, summarize the next action briefly, and proceed cleanly from where Codex left off.'
+        ? [
+            '> **Mode (Direct Continuation — Pre-flight First)**:',
+            '> Verify the current workspace state, then start your reply with a **3-line Pre-flight Alignment** (`Workspace Check` / `Execution Plan (1-2-3)` / `Scope Boundary`), and immediately proceed from where Codex left off.',
+          ].join('\n')
         : [
             '> **Mode (Context Warm-Up Only — Do NOT Start Working)**:',
-            '> Read the migrated history below and reply with a **concise structured handoff brief (~150–300 words)** using the exact 5 sections below. **Do NOT edit any files, run commands, call tools, or start concrete work yet** — rely strictly on the provided context (write `None` if a section has no evidence; never fabricate details):',
+            '> Read the migrated history below and reply with a **concise structured handoff brief (~150–300 words)** using the exact 6 sections below. **Do NOT edit any files, run commands, call tools, or start concrete work yet** — rely strictly on the provided context (write `None` if a section has no evidence; never fabricate details):',
             '> 1. **Goal & Requirements**: Original request and any updated scope (1–2 sentences).',
             '> 2. **Completed Work**: Key progress and technical decisions made in Codex (compact bullets).',
             '> 3. **Files Modified**: `path` · `action (created/modified/deleted)` · `summary` (group by module if >8 files; write `No code changes` for pure discussion/investigation).',
             '> 4. **Verification & Workspace State**: Passed/failed tests or commands, unresolved errors, and current Git branch/dirty status.',
-            '> 5. **Current Stopping Point & Next Steps**: Where Codex left off, open questions/risks, and end by confirming you are ready and awaiting the next instruction.',
+            '> 5. **Rejected Approaches & Guardrails**: Only if explicitly evidenced in context (max 2–3 items), formatted as `Avoid X (reason: Y; revisit if preconditions change) -> use Z` with zero raw failed code; write `None` otherwise.',
+            '> 6. **Current Stopping Point & Next Steps**: Where Codex left off, open questions/risks, and end by confirming you are ready and awaiting the next instruction.',
           ].join('\n')
     );
+    lines.push(
+      '> **Reading Priority**: `[P0 Must-Read]` (goal, live Git state, modified files, errors) > `★ Latest Request` in `[P1]` > earlier `[P1]` turns > `[P2 On-Demand]` (only use `read_file(StartLine, EndLine)` via `[jsonl Lx-Ly]` anchors when you need exact raw tool output).'
+    );
     lines.push('');
-    lines.push('## Codex Session Snapshot');
+    lines.push('## [P0 Must-Read] Session Snapshot & Critical Signals');
     lines.push(`- **Title**: ${meta.title}`);
     lines.push(
       `- **Workspace**: \`${meta.workspacePath || '(global)'}\`${meta.gitBranch ? ` (branch: \`${meta.gitBranch}\`)` : ''}`
@@ -6355,11 +6421,6 @@ export function buildCodexWarmupPrompt(detail, langOpt = null, options = {}) {
     lines.push(
       `- **Source Model**: ${meta.modelDisplayName} · **Cumulative Tokens**: ${fmtShort(meta.tokensUsed)} · **Turns**: ${detail.turnCount}${compactionCount ? ` · **Compactions**: ${compactionCount}` : ''}`
     );
-    if (meta.rolloutPath) {
-      lines.push(
-        `- **Raw Codex Transcript**: \`${meta.rolloutPath}\` _(use \`read_file(StartLine, EndLine)\` with the \`[jsonl Lx-Ly]\` anchors below for O(1) lookup without scanning the whole file)_`
-      );
-    }
     if (gitLive) {
       const driftWarn =
         meta.gitBranch && gitLive.branch !== meta.gitBranch
@@ -6375,8 +6436,17 @@ export function buildCodexWarmupPrompt(detail, langOpt = null, options = {}) {
     lines.push(`- **Original Goal**: ${firstGoal}`);
     if (filesList.length > 0) {
       lines.push('');
-      lines.push('## Files Created / Modified in Codex');
+      lines.push('### Files Created / Modified in Codex');
       for (const f of filesList) lines.push(`- \`[${f.kind}]\` \`${f.path}\``);
+    }
+    if (failedCmds.length > 0 || errsList.length > 0) {
+      lines.push('');
+      lines.push('### ⚠️ Failed Commands & Unresolved Errors');
+      for (const c of failedCmds) {
+        const ln = c.jsonlLine ? ` \`[jsonl L${c.jsonlLine}]\`` : '';
+        lines.push(`- ❌ \`${c.cmd}\` _(exit ${c.exitCode})_${ln}`);
+      }
+      for (const e of errsList) lines.push(`- ⚠️ ${e}`);
     }
     if (showFullTranscript) {
       lines.push('');
@@ -6385,27 +6455,27 @@ export function buildCodexWarmupPrompt(detail, langOpt = null, options = {}) {
       const tailReqs = userRequests.length > 1 ? userRequests.slice(-4) : [];
       if (tailReqs.length > 0) {
         lines.push('');
-        lines.push('## Recent User Requests in Codex');
+        lines.push('## [P1] Recent User Requests in Codex');
         for (const r of tailReqs) lines.push(`- ${r}`);
       }
       if (latestReply) {
         lines.push('');
-        lines.push('## Latest Progress Recorded in Codex');
+        lines.push('## [P1] Latest Progress Recorded in Codex');
         lines.push(latestReply.length > 1000 ? latestReply.slice(0, 1000) + '…' : latestReply);
       }
     }
-    if (cmdsList.length > 0) {
+    if (meta.rolloutPath || normalCmds.length > 0) {
       lines.push('');
-      lines.push('## Recent Commands Run in Codex');
-      for (const c of cmdsList) {
-        const ec = c.exitCode !== null && c.exitCode !== 0 ? ` _(exit ${c.exitCode})_` : '';
-        lines.push(`- \`${c.cmd}\`${ec}`);
+      lines.push('## [P2 On-Demand] Raw Transcript & Command Index');
+      if (meta.rolloutPath) {
+        lines.push(
+          `- **Raw Codex Transcript**: \`${meta.rolloutPath}\` _(use \`read_file(StartLine, EndLine)\` with the \`[jsonl Lx-Ly]\` anchors for O(1) lookup without scanning the whole file)_`
+        );
       }
-    }
-    if (errsList.length > 0) {
-      lines.push('');
-      lines.push('## Recent Errors / Watchpoints');
-      for (const e of errsList) lines.push(`- ${e}`);
+      for (const c of normalCmds) {
+        const ln = c.jsonlLine ? ` \`[jsonl L${c.jsonlLine}]\`` : '';
+        lines.push(`- \`${c.cmd}\`${ln}`);
+      }
     }
   } else {
     lines.push(
@@ -6416,19 +6486,26 @@ export function buildCodexWarmupPrompt(detail, langOpt = null, options = {}) {
     lines.push('');
     lines.push(
       intent === 'resume'
-        ? '> **模式（直接接手继续做）**：请快速核对工作区当前文件状态与以下历史进度，简明说明下一步计划后直接继续推进。'
+        ? [
+            '> **模式（直接接手继续做 · 动手前先对齐）**：',
+            '> 请先核对工作区当前文件状态，回复开头先用 **3 行行动前对齐**（`核对现状` / `执行计划（1-2-3）` / `变更边界`），随后直接从 Codex 断点继续推进。',
+          ].join('\n')
         : [
             '> **重要约束（仅熟悉背景，暂不开展具体工作）**：',
-            '> 请仅基于以下迁移上下文，按下面固定的 **5 段结构化交接简报** 回复（总篇幅控制在 **300–500 字** 内）。**请不要修改任何文件、不要运行命令、不要调用工具、不要开始具体工作**；所有事实必须严格来源于下文（无相关内容写「无」，禁止编造）：',
+            '> 请仅基于以下迁移上下文，按下面固定的 **6 段结构化交接简报** 回复（总篇幅控制在 **300–500 字** 内）。**请不要修改任何文件、不要运行命令、不要调用工具、不要开始具体工作**；所有事实必须严格来源于下文（无相关内容写「无」，禁止编造）：',
             '> 1. **需求与目标**：原始需求及中途变更后的最新诉求（1–2 句）。',
             '> 2. **已完成事项**：Codex 实际推进的核心工作与关键技术决策（精简要点）。',
             '> 3. **涉及文件**：以 `文件路径` · `动作（新增/修改/删除）` · `改动要点` 列出（超过 8 个文件按模块合并；若为纯排查/讨论写「无代码改动」）。',
             '> 4. **验证与现状**：已通过/失败的命令与测试、未决报错，以及当前磁盘 Git 分支/未提交改动状态。',
-            '> 5. **当前断点与待办**：停在哪一步、遗留风险或待确认问题，并在结尾明确声明「已就绪，未修改文件、未执行命令，等待下一步指示」。',
+            '> 5. **已排除方案与红线**：仅在上下文有明确失败/否决证据时列 1–3 条，格式「不采用 X（原因：Y；前提变化可重评）→ 已改用 Z」，不贴错误代码；无明确证据写「无」。',
+            '> 6. **当前断点与待办**：停在哪一步、遗留风险或待确认问题，并在结尾明确声明「已就绪，未修改文件、未执行命令，等待下一步指示」。',
           ].join('\n')
     );
+    lines.push(
+      '> **阅读优先级**：`[P0 必看]`（目标 / 磁盘 Git 现场 / 改动文件 / 报错） > `[P1]` 中标 `★ 最新指令` 的轮次 > 其余 `[P1]` 历史对话 > `[P2 按需查阅]`（仅需核实工具完整输出时再用 `read_file(StartLine, EndLine)` 按 `[jsonl Lx-Ly]` 精准读取）。'
+    );
     lines.push('');
-    lines.push('## Codex 会话快照');
+    lines.push('## [P0 必看] 会话快照与关键信号');
     lines.push(`- **原标题**：${meta.title}`);
     lines.push(
       `- **工作目录**：\`${meta.workspacePath || '全局'}\`${meta.gitBranch ? `（分支：\`${meta.gitBranch}\`）` : ''}`
@@ -6436,11 +6513,6 @@ export function buildCodexWarmupPrompt(detail, langOpt = null, options = {}) {
     lines.push(
       `- **原模型**：${meta.modelDisplayName} · **累计 Token**：${fmtShort(meta.tokensUsed)} · **轮次**：${detail.turnCount}${compactionCount ? ` · **压缩**：${compactionCount} 次` : ''}`
     );
-    if (meta.rolloutPath) {
-      lines.push(
-        `- **Codex 原始轨迹文件**：\`${meta.rolloutPath}\` _（按需配合下方 \`[jsonl Lx-Ly]\` 行号锚点直接 \`read_file(StartLine, EndLine)\` 精准读取，无需扫描整份文件）_`
-      );
-    }
     if (gitLive) {
       const driftWarn =
         meta.gitBranch && gitLive.branch !== meta.gitBranch
@@ -6456,8 +6528,17 @@ export function buildCodexWarmupPrompt(detail, langOpt = null, options = {}) {
     lines.push(`- **初始目标**：${firstGoal}`);
     if (filesList.length > 0) {
       lines.push('');
-      lines.push('## Codex 中修改 / 创建的关键文件');
+      lines.push('### Codex 中修改 / 创建的关键文件');
       for (const f of filesList) lines.push(`- \`[${f.kind}]\` \`${f.path}\``);
+    }
+    if (failedCmds.length > 0 || errsList.length > 0) {
+      lines.push('');
+      lines.push('### ⚠️ 失败命令与未决报错');
+      for (const c of failedCmds) {
+        const ln = c.jsonlLine ? ` \`[jsonl L${c.jsonlLine}]\`` : '';
+        lines.push(`- ❌ \`${c.cmd}\` _（退出码 ${c.exitCode}）_${ln}`);
+      }
+      for (const e of errsList) lines.push(`- ⚠️ ${e}`);
     }
     if (showFullTranscript) {
       lines.push('');
@@ -6466,28 +6547,27 @@ export function buildCodexWarmupPrompt(detail, langOpt = null, options = {}) {
       const tailReqs = userRequests.length > 1 ? userRequests.slice(-4) : [];
       if (tailReqs.length > 0) {
         lines.push('');
-        lines.push('## Codex 中最近的指令');
+        lines.push('## [P1] Codex 中最近的指令');
         for (const r of tailReqs) lines.push(`- ${r}`);
       }
       if (latestReply) {
         lines.push('');
-        lines.push('## Codex 上一轮最新进展');
+        lines.push('## [P1] Codex 上一轮最新进展');
         lines.push(latestReply.length > 1000 ? latestReply.slice(0, 1000) + '…' : latestReply);
       }
     }
-    if (cmdsList.length > 0) {
+    if (meta.rolloutPath || normalCmds.length > 0) {
       lines.push('');
-      lines.push('## Codex 中最近执行的命令');
-      for (const c of cmdsList) {
-        const ec = c.exitCode !== null && c.exitCode !== 0 ? ` _（退出码 ${c.exitCode}）_` : '';
-        const ln = c.jsonlLine ? ` \`[jsonl L${c.jsonlLine}]\`` : '';
-        lines.push(`- \`${c.cmd}\`${ec}${ln}`);
+      lines.push('## [P2 按需查阅] 原始轨迹与命令索引');
+      if (meta.rolloutPath) {
+        lines.push(
+          `- **Codex 原始轨迹文件**：\`${meta.rolloutPath}\` _（按需配合 \`[jsonl Lx-Ly]\` 行号锚点直接 \`read_file(StartLine, EndLine)\` 精准读取，无需扫描整份文件）_`
+        );
       }
-    }
-    if (errsList.length > 0) {
-      lines.push('');
-      lines.push('## 近期需关注的报错');
-      for (const e of errsList) lines.push(`- ${e}`);
+      for (const c of normalCmds) {
+        const ln = c.jsonlLine ? ` \`[jsonl L${c.jsonlLine}]\`` : '';
+        lines.push(`- \`${c.cmd}\`${ln}`);
+      }
     }
   }
   return lines.join('\n');

@@ -1728,10 +1728,13 @@ export function renderCodexRunMarkdown(res, lang = 'zh') {
   }
   const lines = [];
   const sec = (res.durationMs / 1000).toFixed(1);
+  const failedCmds = (res.commands || []).filter((c) => c.exitCode !== null && c.exitCode !== undefined && c.exitCode !== 0);
   if (zh) {
     lines.push(
-      `### ✓ Codex ${res.mode === 'resume' ? '续聊执行' : '新任务'}完成（${sec}s · \`${res.sandbox}\`${res.transport ? ` · ${res.transport}` : ''}）`
+      `### ${failedCmds.length > 0 ? '⚠️' : '✓'} Codex ${res.mode === 'resume' ? '续聊执行' : '新任务'}完成（${sec}s · \`${res.sandbox}\`${res.transport ? ` · ${res.transport}` : ''}）`
     );
+    lines.push('');
+    lines.push('#### [P0 验收摘要]');
     if (res.sessionId) lines.push(`- **Codex 会话 ID**：\`${res.sessionId}\``);
     if (res.cwd) lines.push(`- **工作目录**：\`${res.cwd}\``);
     if (res.usage) {
@@ -1742,6 +1745,13 @@ export function renderCodexRunMarkdown(res, lang = 'zh') {
     if (res.modifiedFiles?.length > 0) {
       lines.push(
         `- **改动文件 (${res.modifiedFiles.length})**：${res.modifiedFiles.map((f) => `\`[${f.kind}] ${f.path}\``).join(' · ')}`
+      );
+    } else {
+      lines.push('- **改动文件**：无代码改动');
+    }
+    if (failedCmds.length > 0) {
+      lines.push(
+        `- **❌ 失败命令 (${failedCmds.length})**：${failedCmds.slice(-4).map((c) => `\`${c.cmd}\` _(exit ${c.exitCode})_`).join(' · ')}`
       );
     }
     if (res.commands?.length > 0) {
@@ -1780,8 +1790,10 @@ export function renderCodexRunMarkdown(res, lang = 'zh') {
     }
   } else {
     lines.push(
-      `### ✓ Codex ${res.mode === 'resume' ? 'Resume' : 'Task'} Completed (${sec}s · \`${res.sandbox}\`${res.transport ? ` · ${res.transport}` : ''})`
+      `### ${failedCmds.length > 0 ? '⚠️' : '✓'} Codex ${res.mode === 'resume' ? 'Resume' : 'Task'} Completed (${sec}s · \`${res.sandbox}\`${res.transport ? ` · ${res.transport}` : ''})`
     );
+    lines.push('');
+    lines.push('#### [P0 Acceptance Summary]');
     if (res.sessionId) lines.push(`- **Codex Session ID**: \`${res.sessionId}\``);
     if (res.cwd) lines.push(`- **Workspace**: \`${res.cwd}\``);
     if (res.usage) {
@@ -1792,6 +1804,13 @@ export function renderCodexRunMarkdown(res, lang = 'zh') {
     if (res.modifiedFiles?.length > 0) {
       lines.push(
         `- **Modified Files (${res.modifiedFiles.length})**: ${res.modifiedFiles.map((f) => `\`[${f.kind}] ${f.path}\``).join(' · ')}`
+      );
+    } else {
+      lines.push('- **Modified Files**: No code changes');
+    }
+    if (failedCmds.length > 0) {
+      lines.push(
+        `- **❌ Failed Commands (${failedCmds.length})**: ${failedCmds.slice(-4).map((c) => `\`${c.cmd}\` _(exit ${c.exitCode})_`).join(' · ')}`
       );
     }
     if (res.commands?.length > 0) {

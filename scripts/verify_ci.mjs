@@ -445,8 +445,10 @@ try {
         sqPayload.prompt?.[0]?.text?.includes('Do NOT edit any files') &&
           sqPayload.prompt?.[0]?.text?.includes('Goal & Requirements') &&
           sqPayload.prompt?.[0]?.text?.includes('Files Modified') &&
+          sqPayload.prompt?.[0]?.text?.includes('Rejected Approaches & Guardrails') &&
+          sqPayload.prompt?.[0]?.text?.includes('[P0 Must-Read]') &&
           sqPayload.prompt?.[0]?.text?.includes('Current Stopping Point & Next Steps'),
-        'Warm-up prompt must explicitly instruct agent NOT to perform concrete work and emit structured 5-section brief'
+        'Warm-up prompt must explicitly instruct agent NOT to perform concrete work, route attention via [P0], and emit structured 6-section brief'
       );
       // Second run must deduplicate cleanly via ListConversations
       const { stdout: mig2Out } = await execFileAsync(

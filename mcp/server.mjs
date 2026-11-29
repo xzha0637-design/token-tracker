@@ -1036,6 +1036,18 @@ registerAppTool(
         .string()
         .min(1)
         .describe('Clear, actionable task or follow-up instruction for Codex to execute.'),
+      constraints: z
+        .string()
+        .optional()
+        .describe('Optional scope guardrails / red lines (e.g., files not to touch, rejected approaches with reasons).'),
+      acceptanceCriteria: z
+        .string()
+        .optional()
+        .describe('Optional verification commands or acceptance checks Codex must run before finishing.'),
+      structuredReceipt: z
+        .boolean()
+        .optional()
+        .describe('Append a compact 3-line structured delivery receipt instruction to Codex (default true).'),
       sessionId: z
         .string()
         .optional()
@@ -1167,8 +1179,30 @@ registerAppTool(
       }
     }
 
+    const dispatchParts = [String(args.prompt || '').trim()];
+    if (args.constraints && String(args.constraints).trim()) {
+      dispatchParts.push(
+        zh
+          ? `\n\n### 约束与边界\n${String(args.constraints).trim()}`
+          : `\n\n### Scope Constraints & Guardrails\n${String(args.constraints).trim()}`
+      );
+    }
+    if (args.acceptanceCriteria && String(args.acceptanceCriteria).trim()) {
+      dispatchParts.push(
+        zh
+          ? `\n\n### 验收标准\n${String(args.acceptanceCriteria).trim()}`
+          : `\n\n### Acceptance Criteria\n${String(args.acceptanceCriteria).trim()}`
+      );
+    }
+    if (args.structuredReceipt !== false) {
+      dispatchParts.push(
+        zh
+          ? '\n\n> **交付回执要求**：完成后请在回复末尾附 3 行结构化回执（无内容写「无」，禁止编造）：\n> - **改动文件**：`路径 · 动作 · 要点`\n> - **验证结果**：实际运行的命令与通过/失败状态\n> - **未决风险 / 已排除方案**：仅写有明确证据的项（格式「不采用 X（原因：Y）」；无则写「无」）'
+          : '\n\n> **Delivery Receipt**: End your final reply with a 3-line structured receipt (write "None" if N/A; never fabricate):\n> - **Files Changed**: `path · action · summary`\n> - **Verification**: Exact commands run and pass/fail status\n> - **Open Risks / Rejected Approaches**: Evidence-backed items only (`Avoid X (reason: Y)`; otherwise "None")'
+      );
+    }
     const taskOpts = {
-      prompt: args.prompt,
+      prompt: dispatchParts.join(''),
       cwd: resolvedCwd,
       sessionId: createNewAndBind ? '' : resolvedSessionId,
       conversationId: effectiveConvId,
