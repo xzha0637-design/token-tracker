@@ -260,6 +260,41 @@ function buildDetectResult({ binPath, version, authenticated }) {
   };
 }
 
+function readCachedCodexVersion(binPath, env = process.env) {
+  try {
+    const st = statSync(binPath);
+    const cachePath = join(getDataDir(env), 'codex-cli-cache.json');
+    if (!existsSync(cachePath)) return null;
+    const raw = JSON.parse(readFileSync(cachePath, 'utf8'));
+    if (
+      raw &&
+      raw.binPath === binPath &&
+      raw.mtimeMs === Math.floor(st.mtimeMs) &&
+      raw.size === st.size &&
+      typeof raw.version === 'string' &&
+      raw.version.length > 0
+    ) {
+      return raw.version;
+    }
+  } catch {}
+  return null;
+}
+
+function writeCachedCodexVersion(binPath, version, env = process.env) {
+  if (!binPath || !version) return;
+  try {
+    const st = statSync(binPath);
+    const cachePath = join(getDataDir(env), 'codex-cli-cache.json');
+    atomicWriteJson(cachePath, {
+      binPath,
+      mtimeMs: Math.floor(st.mtimeMs),
+      size: st.size,
+      version,
+      updatedAt: new Date().toISOString(),
+    });
+  } catch {}
+}
+
 /**
  * Synchronous Codex CLI discovery (kept for CLI & backward compatibility).
  */
@@ -286,19 +321,22 @@ export function detectCodexCli({ env = process.env, force = false } = {}) {
     return res;
   }
 
-  let version = null;
-  try {
-    const target = resolveSpawnTarget(binPath);
-    const out = execFileSync(target.command, [...target.prefixArgs, '--version'], {
-      env,
-      encoding: 'utf8',
-      timeout: 5_000,
-      stdio: ['ignore', 'pipe', 'pipe'],
-      shell: target.shell,
-    });
-    version = String(out || '').trim().split(/\r?\n/)[0]?.slice(0, 80) || null;
-  } catch {
-    version = null;
+  let version = !force ? readCachedCodexVersion(binPath, env) : null;
+  if (!version) {
+    try {
+      const target = resolveSpawnTarget(binPath);
+      const out = execFileSync(target.command, [...target.prefixArgs, '--version'], {
+        env,
+        encoding: 'utf8',
+        timeout: 5_000,
+        stdio: ['ignore', 'pipe', 'pipe'],
+        shell: target.shell,
+      });
+      version = String(out || '').trim().split(/\r?\n/)[0]?.slice(0, 80) || null;
+      if (version) writeCachedCodexVersion(binPath, version, env);
+    } catch {
+      version = null;
+    }
   }
 
   const res = buildDetectResult({ binPath, version, authenticated });
@@ -332,18 +370,21 @@ export async function detectCodexCliAsync({ env = process.env, force = false } =
     return res;
   }
 
-  let version = null;
-  try {
-    const target = resolveSpawnTarget(binPath);
-    const { stdout } = await execFileAsync(target.command, [...target.prefixArgs, '--version'], {
-      env,
-      encoding: 'utf8',
-      timeout: 5_000,
-      shell: target.shell,
-    });
-    version = String(stdout || '').trim().split(/\r?\n/)[0]?.slice(0, 80) || null;
-  } catch {
-    version = null;
+  let version = !force ? readCachedCodexVersion(binPath, env) : null;
+  if (!version) {
+    try {
+      const target = resolveSpawnTarget(binPath);
+      const { stdout } = await execFileAsync(target.command, [...target.prefixArgs, '--version'], {
+        env,
+        encoding: 'utf8',
+        timeout: 5_000,
+        shell: target.shell,
+      });
+      version = String(stdout || '').trim().split(/\r?\n/)[0]?.slice(0, 80) || null;
+      if (version) writeCachedCodexVersion(binPath, version, env);
+    } catch {
+      version = null;
+    }
   }
 
   const res = buildDetectResult({ binPath, version, authenticated });

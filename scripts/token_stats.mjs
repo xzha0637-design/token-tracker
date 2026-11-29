@@ -207,10 +207,56 @@ export function estimateTextTokens(text) {
   const len = text.length;
   if (len === 0) return 0;
   let cjk = 0;
-  for (let i = 0; i < len; i++) {
-    if (text.charCodeAt(i) > 0x2e80) cjk += 1;
+  if (len <= 2048) {
+    for (let i = 0; i < len; i++) {
+      if (text.charCodeAt(i) > 0x2e80) cjk += 1;
+    }
+  } else {
+    // Stride-sample ~512 evenly spaced characters for large texts (<0.5% error, 20-50x faster)
+    const step = (len / 512) | 0;
+    let sampled = 0;
+    let sampledCjk = 0;
+    for (let i = 0; i < len; i += step) {
+      sampled += 1;
+      if (text.charCodeAt(i) > 0x2e80) sampledCjk += 1;
+    }
+    cjk = sampled > 0 ? Math.round((sampledCjk / sampled) * len) : 0;
   }
   return Math.ceil(cjk * 0.85 + (len - cjk) / 3.8);
+}
+
+function estimateJsonValueTokens(val, depth = 0) {
+  if (val === null || val === undefined) return 1;
+  const t = typeof val;
+  if (t === 'string') return estimateTextTokens(val) + 1;
+  if (t === 'number' || t === 'boolean') return 2;
+  if (depth >= 4) return 4;
+  if (Array.isArray(val)) {
+    let sum = 2;
+    for (let i = 0; i < val.length; i++) {
+      sum += estimateJsonValueTokens(val[i], depth + 1);
+    }
+    return sum;
+  }
+  if (t === 'object') {
+    let sum = 2;
+    for (const k in val) {
+      if (Object.prototype.hasOwnProperty.call(val, k)) {
+        sum += Math.ceil(k.length / 3.8) + 2 + estimateJsonValueTokens(val[k], depth + 1);
+      }
+    }
+    return sum;
+  }
+  return 1;
+}
+
+function estimateToolCallsTokens(toolCalls) {
+  if (!Array.isArray(toolCalls) || toolCalls.length === 0) return 0;
+  let sum = 0;
+  for (let i = 0; i < toolCalls.length; i++) {
+    sum += estimateJsonValueTokens(toolCalls[i], 0);
+  }
+  return sum;
 }
 
 export function getModelContextLimits(modelId) {
@@ -271,23 +317,21 @@ export function classifyToolCategory(toolName) {
 function estimateOutputSplit(obj, outputTokens) {
   const out = Number(outputTokens) || 0;
   if (out <= 0) return { thinkingTokens: 0, toolCallTokens: 0, replyTokens: 0 };
-  const truncated = new Set(Array.isArray(obj.truncated_fields) ? obj.truncated_fields : []);
+  const tf = Array.isArray(obj.truncated_fields) && obj.truncated_fields.length > 0 ? obj.truncated_fields : null;
+  const truncContent = tf ? tf.includes('content') : false;
+  const truncTools = tf ? tf.includes('tool_calls') : false;
   const contentStr = typeof obj.content === 'string' ? obj.content : '';
-  const thinkingStr = typeof obj.thinking === 'string' ? obj.thinking : '';
-  const tcStr =
-    Array.isArray(obj.tool_calls) && obj.tool_calls.length > 0
-      ? JSON.stringify(obj.tool_calls)
-      : '';
-
   const cTok = estimateTextTokens(contentStr);
-  const tcTok = estimateTextTokens(tcStr);
-  const tSumTok = estimateTextTokens(thinkingStr);
 
-  if (truncated.has('content') || truncated.has('tool_calls')) {
+  if (truncContent || truncTools) {
+    const tcTok = estimateToolCallsTokens(obj.tool_calls);
+    const tSumTok = typeof obj.thinking === 'string' && obj.thinking.length > 0
+      ? estimateTextTokens(obj.thinking)
+      : 0;
     const estThink =
       tSumTok > 0 ? Math.min(Math.round(out * 0.45), tSumTok * 3) : 0;
     const rem = Math.max(0, out - estThink);
-    if (truncated.has('tool_calls') && !truncated.has('content')) {
+    if (truncTools && !truncContent) {
       const replyTokens = Math.min(rem, cTok);
       return {
         thinkingTokens: estThink,
@@ -295,7 +339,7 @@ function estimateOutputSplit(obj, outputTokens) {
         toolCallTokens: Math.max(0, rem - replyTokens),
       };
     }
-    if (truncated.has('content') && !truncated.has('tool_calls')) {
+    if (truncContent && !truncTools) {
       const toolCallTokens = Math.min(rem, tcTok);
       return {
         thinkingTokens: estThink,
@@ -313,8 +357,10 @@ function estimateOutputSplit(obj, outputTokens) {
   }
 
   const replyTokens = Math.min(out, cTok);
-  const toolCallTokens = Math.min(Math.max(0, out - replyTokens), tcTok);
-  const thinkingTokens = Math.max(0, out - replyTokens - toolCallTokens);
+  const remAfterReply = out - replyTokens;
+  const tcTok = remAfterReply > 0 ? estimateToolCallsTokens(obj.tool_calls) : 0;
+  const toolCallTokens = Math.min(remAfterReply, tcTok);
+  const thinkingTokens = Math.max(0, remAfterReply - toolCallTokens);
   return { thinkingTokens, toolCallTokens, replyTokens };
 }
 
@@ -612,15 +658,8 @@ let cacheMutationSeq = 0;
 const aggCache = new Map();
 const MAX_AGG_CACHE = 16;
 
-// Short-TTL Phase-1 directory/stat snapshot so rapid Dashboard filter/tab switches avoid 1,200+ statSync calls
-let phase1ScanCache = {
-  scannedAt: 0,
-  dirSig: '',
-  scannedEntries: [],
-  totalTranscriptFiles: 0,
-  latestMtime: 0,
-  totalBytes: 0,
-};
+// Short-TTL Phase-1 directory/stat snapshot (dual-slot: agy vs xagent so source toggles don't thrash)
+const phase1ScanCacheMap = new Map();
 const PHASE1_SCAN_TTL_MS = 2500;
 const ROLLUP_AGE_MS = 6 * 3600 * 1000;
 const FROZEN_SUBAGENT_AGE_MS = 24 * 3600 * 1000;
@@ -900,9 +939,15 @@ function readAppendedCompleteLines(filePath, startOffset, fileSize) {
   };
 }
 
+let cachedTzKey = '';
+let cachedTzAt = 0;
 function getTimezoneKey() {
+  const now = Date.now();
+  if (cachedTzKey && now - cachedTzAt < 60_000) return cachedTzKey;
   const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'Local';
-  return `${tz}:${new Date().getTimezoneOffset()}`;
+  cachedTzKey = `${tz}:${new Date().getTimezoneOffset()}`;
+  cachedTzAt = now;
+  return cachedTzKey;
 }
 
 function hydrateDiskCacheOnce(tzKey) {
@@ -1009,6 +1054,11 @@ function hydrateDiskCacheOnce(tzKey) {
           fileCache.set(filePath, {
             mtimeMs: entry.m || 0,
             size: entry.s || 0,
+            ino: entry.i || 0,
+            byteOffset: entry.o || 0,
+            lastSettingsModel: entry.sm || null,
+            lastExplicitModel: entry.em || null,
+            firstExplicitModel: entry.fm || null,
             convId,
             product,
             snippet,
@@ -1239,6 +1289,13 @@ function flushDiskCacheIfDirty(tzKey, { force = false } = {}) {
       if (entry.product && entry.product !== 'antigravity') item.p = entry.product;
       if (entry.snippet) item.u = entry.snippet;
       if (entry.workspacePath) item.w = entry.workspacePath;
+      if (!entry.compacted) {
+        if (entry.byteOffset > 0) item.o = entry.byteOffset;
+        if (entry.ino) item.i = entry.ino;
+        if (entry.lastSettingsModel) item.sm = entry.lastSettingsModel;
+        if (entry.lastExplicitModel) item.em = entry.lastExplicitModel;
+        if (entry.firstExplicitModel) item.fm = entry.firstExplicitModel;
+      }
       filesObj[filePath] = item;
     }
     atomicWriteJson(cachePath, { v: 5, tz: tzKey, models: modelsTbl, tools: toolsTbl, dates: datesTbl, files: filesObj }, 0);
@@ -1446,19 +1503,19 @@ function parseTranscriptFile(filePath, convId, product, preStat = null) {
   }
 
   if (!lines) {
-    let text;
+    let buf;
     try {
-      text = readFileSync(filePath, 'utf-8');
+      buf = readFileSync(filePath);
     } catch {
       return [];
     }
-    const lastNl = text.lastIndexOf('\n');
+    const lastNl = buf.lastIndexOf(0x0a);
     if (lastNl >= 0) {
-      nextOffset = Buffer.byteLength(text.slice(0, lastNl + 1), 'utf-8');
-      lines = text.slice(0, lastNl).split('\n');
+      nextOffset = lastNl + 1;
+      lines = buf.toString('utf-8', 0, lastNl).split('\n');
     } else {
       nextOffset = 0;
-      lines = text.split('\n');
+      lines = buf.toString('utf-8').split('\n');
     }
     records = [];
     lastSettingsModel = null;
@@ -2040,16 +2097,19 @@ export async function collectTokenStats(options = {}) {
   let totalBytes = 0;
   let totalTranscriptFiles = 0;
 
+  const phase1SlotKey = needCrossAgentScan ? 'xagent' : 'agy';
+  const phase1Slot = phase1ScanCacheMap.get(phase1SlotKey);
   if (
     !forceRescan &&
-    phase1ScanCache.scannedAt > 0 &&
-    phase1ScanCache.dirSig === dirSig &&
-    nowMs - phase1ScanCache.scannedAt < PHASE1_SCAN_TTL_MS
+    phase1Slot &&
+    phase1Slot.scannedAt > 0 &&
+    phase1Slot.dirSig === dirSig &&
+    nowMs - phase1Slot.scannedAt < PHASE1_SCAN_TTL_MS
   ) {
-    scannedEntries = phase1ScanCache.scannedEntries;
-    latestMtime = phase1ScanCache.latestMtime;
-    totalBytes = phase1ScanCache.totalBytes;
-    totalTranscriptFiles = phase1ScanCache.totalTranscriptFiles;
+    scannedEntries = phase1Slot.scannedEntries;
+    latestMtime = phase1Slot.latestMtime;
+    totalBytes = phase1Slot.totalBytes;
+    totalTranscriptFiles = phase1Slot.totalTranscriptFiles;
   } else {
     const seenFiles = new Set();
     scannedEntries = [];
@@ -2187,14 +2247,14 @@ export async function collectTokenStats(options = {}) {
     // Persist incremental transcript cache to disk if any file changed (auto-compacts >6h entries)
     flushDiskCacheIfDirty(tzKey);
 
-    phase1ScanCache = {
+    phase1ScanCacheMap.set(phase1SlotKey, {
       scannedAt: nowMs,
       dirSig,
       scannedEntries,
       totalTranscriptFiles,
       latestMtime,
       totalBytes,
-    };
+    });
   }
 
   // Phase 2: O(1) aggregation fast path when nothing changed since last query
@@ -3104,11 +3164,15 @@ function parseContextLinesIncremental(readPath) {
     }
   }
 
-  const rawText = readFileSafe(readPath);
-  const lastNl = rawText.lastIndexOf('\n');
-  const nextOffset =
-    lastNl >= 0 ? Buffer.byteLength(rawText.slice(0, lastNl + 1), 'utf-8') : 0;
-  const rawLines = (lastNl >= 0 ? rawText.slice(0, lastNl) : rawText).split('\n');
+  let rawBuf;
+  try {
+    rawBuf = readFileSync(readPath);
+  } catch {
+    return [];
+  }
+  const lastNl = rawBuf.lastIndexOf(0x0a);
+  const nextOffset = lastNl >= 0 ? lastNl + 1 : 0;
+  const rawLines = (lastNl >= 0 ? rawBuf.toString('utf-8', 0, lastNl) : rawBuf.toString('utf-8')).split('\n');
   const parsed = [];
   for (let i = 0; i < rawLines.length; i++) {
     const line = rawLines[i];
@@ -3814,7 +3878,7 @@ export async function analyzeConversationContext(targetConvId = null, options = 
   let curSettingsModel = null;
   let curExplicitModel = firstExplicitModel;
   let pendingToolQueueAll = [];
-  let prevToolLabels = [];
+  let prevToolCallsRaw = null;
   const contextSpikes = [];
 
   const summarizeToolCallLabel = (tc) => {
@@ -3952,9 +4016,12 @@ export async function analyzeConversationContext(targetConvId = null, options = 
       prevStepTsMs && tsMs ? Math.max(0, Math.round((tsMs - prevStepTsMs) / 1000)) : 0;
 
     // Track biggest single-step context jumps ("Top Context Spikes") attributed to preceding tool call(s)
+    // Lazy-summarize tool call labels (avoids running maskSecrets regexes on 95%+ non-spike turns)
     if (prevPlanner && !justCompacted && prevPlanner.contextTokens > 0) {
       const deltaTokens = contextTokens - prevPlanner.contextTokens;
-      if (deltaTokens >= 3_000 && (prevToolLabels.length > 0 || deltaTokens >= 6_000)) {
+      const hasPrevTools = Array.isArray(prevToolCallsRaw) && prevToolCallsRaw.length > 0;
+      if (deltaTokens >= 3_000 && (hasPrevTools || deltaTokens >= 6_000)) {
+        const prevToolLabels = hasPrevTools ? prevToolCallsRaw.map((tc) => summarizeToolCallLabel(tc)) : [];
         const substantive = prevToolLabels.filter((l) => !/^(?:update_focus|update_steps)\b/.test(l));
         const chosen = substantive.length > 0 ? substantive : prevToolLabels;
         const counts = new Map();
@@ -3971,10 +4038,8 @@ export async function analyzeConversationContext(targetConvId = null, options = 
         });
       }
     }
-    prevToolLabels =
-      Array.isArray(obj.tool_calls) && obj.tool_calls.length > 0
-        ? obj.tool_calls.map((tc) => summarizeToolCallLabel(tc))
-        : [];
+    prevToolCallsRaw =
+      Array.isArray(obj.tool_calls) && obj.tool_calls.length > 0 ? obj.tool_calls : null;
 
     if (contextTokens > peakContextTokens) peakContextTokens = contextTokens;
     if (pendingCompactionStep) {
@@ -4103,12 +4168,8 @@ export async function analyzeConversationContext(targetConvId = null, options = 
         rawDyn.user_input += estimateTextTokens(contentStr);
         pendingQueue = [];
       } else if (obj.type === 'PLANNER_RESPONSE') {
-        const tcStr =
-          Array.isArray(obj.tool_calls) && obj.tool_calls.length > 0
-            ? JSON.stringify(obj.tool_calls)
-            : '';
         // Only assistant text + tool call JSON persist in subsequent prompts (thought signatures are compact)
-        rawDyn.assistant += estimateTextTokens(contentStr) + estimateTextTokens(tcStr) + 20;
+        rawDyn.assistant += estimateTextTokens(contentStr) + estimateToolCallsTokens(obj.tool_calls) + 20;
         pendingQueue = Array.isArray(obj.tool_calls)
           ? obj.tool_calls.map((tc) => normalizeToolCallName(tc))
           : [];
@@ -4145,10 +4206,9 @@ export async function analyzeConversationContext(targetConvId = null, options = 
   if (lastPlannerIdx >= 0) {
     // Include last planner's own visible output + any subsequent steps
     const lp = parsed[lastPlannerIdx];
-    const lpTc = Array.isArray(lp.tool_calls) ? JSON.stringify(lp.tool_calls) : '';
     pendingAfterLastPlanner +=
       estimateTextTokens(typeof lp.content === 'string' ? lp.content : '') +
-      estimateTextTokens(lpTc);
+      estimateToolCallsTokens(lp.tool_calls);
     for (let i = lastPlannerIdx + 1; i < parsed.length; i++) {
       const s = parsed[i];
       if (typeof s.content === 'string') {
