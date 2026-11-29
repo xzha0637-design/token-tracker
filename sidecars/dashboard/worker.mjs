@@ -19,9 +19,9 @@ const PLUGIN_JSON_PATH = join(PLUGIN_ROOT, 'plugin.json');
 
 function readPluginVersion() {
   try {
-    return JSON.parse(readFileSync(PLUGIN_JSON_PATH, 'utf8')).version || '2.6.0';
+    return JSON.parse(readFileSync(PLUGIN_JSON_PATH, 'utf8')).version || '2.7.0';
   } catch {
-    return '2.6.0';
+    return '2.7.0';
   }
 }
 

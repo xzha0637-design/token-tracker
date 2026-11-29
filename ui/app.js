@@ -3727,7 +3727,7 @@
     }
     const gHint = $('codex-global-hint');
     if (gHint && data) {
-      const uiVer = '2.6.0';
+      const uiVer = '2.7.0';
       if (data.serverVersion !== uiVer) {
         gHint.classList.remove('hidden');
         gHint.textContent = T(

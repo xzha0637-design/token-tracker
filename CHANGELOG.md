@@ -2,6 +2,28 @@
 
 All notable changes to **Token Tracker for Antigravity** are documented in this file.
 
+## [2.7.0] - 2026-11-29
+
+### Added
+- **Zero-Tax `[P0 / P1 / P2]` Context Handoff & Memory Protocol**:
+  - **`[P0 Must-Read]`**: Prioritizes Session Start + Recent Request Trajectory (up to 3 turns), live disk Git state (branch drift warning + exact uncommitted files list), created/modified files (including `svg`/`png`/`csv`/`txt` artifacts written via scripts) with **file-level disk drift warnings**, real build/test failures, and an anti-compaction persistent archive pointer.
+  - **`[P1]` Focused History**: Preserves **100% of User queries verbatim**, collapses same-turn pre-tool Codex narration, keeps the **latest 5 final Codex turns** inline, and folds earlier Codex replies into 1-line archive `[Lx-Ly]` pointers with extracted code-entity tags (`mentions: ...`) to prevent Unknown Unknowns.
+  - **`[P2 On-Demand]`**: Provides exact `read_file(StartLine=L, EndLine=L+3)` JSONL lookup guidance and strips noisy read-only exploration (`rg`/`grep`/`ls`/`sed`) and inline heredoc file-write commands.
+  - **TOC-Indexed Persistent `.md` Archive**: Automatically writes `${PLUGIN_DATA}/migrated-transcripts/<id>.md` with a verified 1-based line-number Table of Contents so handoff context survives `/compact`.
+  - **Structured Warm-Up & Delta Receipts**: Warm-up migrations now emit a fixed 6-section handoff brief (including guarded Rejected Approaches & Guardrails); manual delta sync emits a concise 3-line structured receipt.
+  - **AGY → AGY Handoff Parity & Antigravity → Codex Rule Sync**: Unified `--handoff` to the same `[P0/P1/P2]` protocol; `send_to_codex` now supports `constraints` / `acceptanceCriteria` / `[P0 Acceptance Summary]` and auto-syncs Antigravity workspace rules (`.antigravityrules`, `.agents/rules/*.md`) on new Codex sessions.
+
+### Improved
+- **Zero-Friction Migration UX**: Removed obsolete `depth` (`full/deep/compact`) and `intent` (`warmup/resume`) toggles across UI, Sidecar, MCP, and CLI.
+- **Apple macOS HIG Visual Polish (All Tabs)**: Eliminated double `<select>` dropdown arrows and narrow-pane text overlap, flattened Codex Workbench header & inset session list, inverted Pairing Manager card hierarchy (title bold first, hex ID secondary), hid redundant banner on sub-page, and polished Context Monitor metadata strip.
+- **Performance**: Added 5s in-memory Git state cache + combined `git status --porcelain=v1 -b` (`78ms` → `0.016ms` warm), 4s Sidecar `/api/codex/detail` LRU cache (`48.9ms` → `0.006ms` warm), zero-disk-write read-only preview/dry-run, and eliminated redundant `/api/stats` polling while on the Context tab.
+
+### Fixed
+- Fixed Context Monitor right panel blank crash (`ReferenceError: compactAt is not defined`).
+- Fixed Sidecar `POST /api/codex/migrate` 500 error (`migrateCodexToAntigravity` typo) and surfaced real backend error messages in UI toast.
+- Fixed thorough unlink (`removeCodexPairLink` now clears orphaned `pairId`, records `unlinkedConvIds` so re-migration is never falsely skipped, and reuses the smallest unused `#1, #2, ...` pair ID).
+- Fixed missing `export` on `maskSecrets` for MCP rule-sync redaction and EN i18n for `Export MD` / `Export CSV` buttons.
+
 ## [2.6.0] - 2026-11-29
 
 ### Added

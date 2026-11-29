@@ -40,14 +40,14 @@
 
 Many Antigravity monitors patch `app.asar` or force `--remote-debugging-port=0` to inject scripts into the host Electron window. **Token Tracker stays 100% inside Antigravity's official plugin APIs** with zero binary patching and zero credential access:
 
-| Dimension | **Token Tracker (`v2.6.0`)** | `app.asar` Patch / CDP Injection Tools |
+| Dimension | **Token Tracker (`v2.7.0`)** | `app.asar` Patch / CDP Injection Tools |
 | :--- | :--- | :--- |
 | **Host Integration** | **100% Official Native Sidecar + MCP + Hooks** | Patches `app.asar` or injects into host Electron DOM |
 | **macOS Signing & Enterprise Safety** | **Zero risk** (no modified app bundle, no OS shortcut edits, no debug port) | Can break `ElectronAsarIntegrity` signing or expose local CDP port |
 | **OAuth / Account Credentials** | **Zero access** (strictly local logs + official local services) | Often reads local OAuth credentials or polls remote account APIs |
 | **Permanent Turn-0 Context Bloat** | **0 always-on rules** (no `rules/*.md`, 0-LLM instant slash hooks) | Varies |
-| **Warm Query Latency** | **`0.01 ms`** (Worker boot pre-warm + multi-endpoint LRU + hot-reload) | Varies |
-| **Antigravity ↔ Codex Workflow** | **Full loop** (chat-first dispatch + unbound hard gate + workspace inheritance + symmetrical `[Codex #N]` ↔ `[AGY #N]` naming) | Read-only monitoring only |
+| **Warm Query Latency** | **`0.01 ms`** (Worker boot pre-warm + multi-endpoint LRU + 5s Git cache) | Varies |
+| **Cross-Agent Handoff & Memory** | **Zero-Tax `[P0/P1/P2]` protocol** (-96% vs raw JSONL, -64% vs full dialogue, 100% user queries + last 5 Codex turns + TOC-indexed `.md` archive + live Git & file drift checks + Antigravity→Codex rule sync) | Read-only monitoring only |
 
 ---
 

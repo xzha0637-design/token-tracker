@@ -2025,7 +2025,7 @@ export async function renameCodexThread({ threadId, name, cwd = '', env = proces
     if (!conn.initialized) {
       await conn.callRpc(
         'initialize',
-        { clientInfo: { name: 'token-tracker', title: 'Token Tracker', version: '2.6.0' } },
+        { clientInfo: { name: 'token-tracker', title: 'Token Tracker', version: '2.7.0' } },
         8_000
       );
       conn.child.stdin.write(JSON.stringify({ jsonrpc: '2.0', method: 'initialized', params: {} }) + '\n');

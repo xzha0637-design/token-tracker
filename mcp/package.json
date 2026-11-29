@@ -1,6 +1,6 @@
 {
   "name": "token-tracker-mcp-app",
-  "version": "2.6.0",
+  "version": "2.7.0",
   "private": true,
   "type": "module",
   "description": "MCP App server exposing Token Tracker and Context Monitor across global sidebar, side panel, and inline chat cards in Antigravity",

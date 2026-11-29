@@ -5860,6 +5860,11 @@ export async function generateCodexHandoffBrief(target = '1', langOpt = null) {
       lines.push(
         `- **Current Disk Git State**: branch \`${gitLive.branch}\`${driftWarn} · ${gitLive.dirtyCount > 0 ? `${gitLive.dirtyCount} uncommitted change(s)` : 'clean working tree'}`
       );
+      if (gitLive.dirtyCount > 0 && Array.isArray(gitLive.dirtySample) && gitLive.dirtySample.length > 0) {
+        const shown = gitLive.dirtySample.slice(0, 6).map((f) => `\`${f}\``).join(' · ');
+        const more = gitLive.dirtyCount > 6 ? ` _(+${gitLive.dirtyCount - 6} more)_` : '';
+        lines.push(`- **Uncommitted Files on Disk**: ${shown}${more}`);
+      }
       if (gitLive.recentCommits.length > 0) {
         lines.push(`- **Latest Commits on Disk**: ${gitLive.recentCommits.map((c) => `\`${c}\``).join(' · ')}`);
       }
@@ -5936,6 +5941,11 @@ export async function generateCodexHandoffBrief(target = '1', langOpt = null) {
       lines.push(
         `- **当前磁盘 Git 现场**：分支 \`${gitLive.branch}\`${driftWarn} · ${gitLive.dirtyCount > 0 ? `${gitLive.dirtyCount} 个未提交改动` : '工作区干净'}`
       );
+      if (gitLive.dirtyCount > 0 && Array.isArray(gitLive.dirtySample) && gitLive.dirtySample.length > 0) {
+        const shown = gitLive.dirtySample.slice(0, 6).map((f) => `\`${f}\``).join(' · ');
+        const more = gitLive.dirtyCount > 6 ? ` _（其余 ${gitLive.dirtyCount - 6} 个）_` : '';
+        lines.push(`- **磁盘未提交文件**：${shown}${more}`);
+      }
       if (gitLive.recentCommits.length > 0) {
         lines.push(`- **磁盘最新提交**：${gitLive.recentCommits.map((c) => `\`${c}\``).join(' · ')}`);
       }
@@ -6342,6 +6352,22 @@ function isInlineFileWriteCmd(rawCmd = '') {
   return /(?:cat\s+>>?\s*\S+\s*<<|tee\s+(?:-a\s+)?\S+\s*<<|python3?\s+-\s*<<|node\s+-\s*<<)/i.test(s);
 }
 
+function extractFoldedEntityTags(text, maxTags = 5) {
+  const seen = new Set();
+  const out = [];
+  const skip = new Set(['true', 'false', 'null', 'undefined', 'ok', 'id', 'get', 'post', 'put', 'delete', 'json', 'md']);
+  for (const m of String(text || '').matchAll(/`([^`\n]{2,42})`/g)) {
+    const raw = m[1].trim();
+    if (!raw || /\s/.test(raw) || /^https?:\/\//i.test(raw)) continue;
+    const low = raw.toLowerCase();
+    if (skip.has(low) || seen.has(low)) continue;
+    seen.add(low);
+    out.push(raw);
+    if (out.length >= maxTags) break;
+  }
+  return out;
+}
+
 function isReadOnlyExploreCmd(rawCmd = '') {
   const cleaned = String(rawCmd || '')
     .trim()
@@ -6667,10 +6693,16 @@ export function buildCodexWarmupPrompt(detail, langOpt = null, options = {}) {
             : isEn
               ? 'see archive'
               : '详见归档';
+          const entities = extractFoldedEntityTags(m.text, 5);
+          const entSuffix = entities.length > 0
+            ? isEn
+              ? ` | mentions: ${entities.map((e) => `\`${e}\``).join(', ')}`
+              : `｜提及：${entities.map((e) => `\`${e}\``).join('、')}`
+            : '';
           out.push(
             isEn
-              ? `> _(Earlier Codex reply folded — read on demand via \`read_file\` at ${ptr}: ${clipped})_`
-              : `> _（早期 Codex 回复已折叠，${ptr} 按需 \`read_file\` 查阅：${clipped}）_`
+              ? `> _(Earlier Codex reply folded — read on demand via \`read_file\` at ${ptr}: ${clipped}${entSuffix})_`
+              : `> _（早期 Codex 回复已折叠，${ptr} 按需 \`read_file\` 查阅：${clipped}${entSuffix}）_`
           );
           out.push('');
         } else {
@@ -6782,6 +6814,11 @@ export function buildCodexWarmupPrompt(detail, langOpt = null, options = {}) {
       lines.push(
         `- **Current Disk Git State**: branch \`${gitLive.branch}\`${driftWarn} · ${gitLive.dirtyCount > 0 ? `${gitLive.dirtyCount} uncommitted change(s)` : 'clean working tree'}`
       );
+      if (gitLive.dirtyCount > 0 && Array.isArray(gitLive.dirtySample) && gitLive.dirtySample.length > 0) {
+        const shown = gitLive.dirtySample.slice(0, 6).map((f) => `\`${f}\``).join(' · ');
+        const more = gitLive.dirtyCount > 6 ? ` _(+${gitLive.dirtyCount - 6} more)_` : '';
+        lines.push(`- **Uncommitted Files on Disk**: ${shown}${more}`);
+      }
       if (gitLive.recentCommits.length > 0) {
         lines.push(`- **Latest Commits on Disk**: ${gitLive.recentCommits.map((c) => `\`${c}\``).join(' · ')}`);
       }
@@ -6881,6 +6918,11 @@ export function buildCodexWarmupPrompt(detail, langOpt = null, options = {}) {
       lines.push(
         `- **当前磁盘 Git 现场**：分支 \`${gitLive.branch}\`${driftWarn} · ${gitLive.dirtyCount > 0 ? `${gitLive.dirtyCount} 个未提交改动` : '工作区干净'}`
       );
+      if (gitLive.dirtyCount > 0 && Array.isArray(gitLive.dirtySample) && gitLive.dirtySample.length > 0) {
+        const shown = gitLive.dirtySample.slice(0, 6).map((f) => `\`${f}\``).join(' · ');
+        const more = gitLive.dirtyCount > 6 ? ` _（其余 ${gitLive.dirtyCount - 6} 个）_` : '';
+        lines.push(`- **磁盘未提交文件**：${shown}${more}`);
+      }
       if (gitLive.recentCommits.length > 0) {
         lines.push(`- **磁盘最新提交**：${gitLive.recentCommits.map((c) => `\`${c}\``).join(' · ')}`);
       }
