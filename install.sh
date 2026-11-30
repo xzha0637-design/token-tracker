@@ -121,6 +121,7 @@ Token Tracker for Antigravity 安装完成
    - 语言切换：面板右上角点「EN / 中文」，快捷指令输出语言会自动同步
    - 刷新缓存：升级后若界面未更新，在 Plugins 中关闭再开启一次 Token Tracker 即可
    - 更新 / 卸载：重跑一次安装命令即可更新；卸载请追加 -s -- --uninstall
+   - 支持开源：如果这个插件帮到了你，欢迎给 GitHub 仓库点个 Star，方便跟进后续更新
 ========================================================================
 EOF
 else
@@ -168,6 +169,7 @@ Quickstart Guide (No restart needed; if installed by an AI agent, please share w
    - Language: Toggle EN / 中文 in the top bar to sync slash command output language
    - Reload UI: After an update, toggle Token Tracker off/on in Plugins if needed
    - Update / Uninstall: Re-run the install command to update; uninstall with -s -- --uninstall
+   - Support: If this plugin saves you time, a GitHub Star helps others discover it!
 ========================================================================
 EOF
 fi
