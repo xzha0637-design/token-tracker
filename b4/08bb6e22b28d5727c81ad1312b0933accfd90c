@@ -1,0 +1,16 @@
+install.ps1
+  h_1cb2e8186c3d79 115,163
+install.sh
+  h_1cb2e8186c3d79 124,172
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.4",
+  "base_commit_sha": "b408bb6e22b28d5727c81ad1312b0933accfd90c",
+  "prompts": {},
+  "humans": {
+    "h_1cb2e8186c3d79": {
+      "author": "xzha0637-design <xzha0637-design@users.noreply.github.com>"
+    }
+  }
+}
